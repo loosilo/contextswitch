@@ -1,0 +1,64 @@
+#!/bin/sh
+# Starts Floci (https://github.com/floci-io/floci), a local AWS emulator, and gives it an AWS
+# organization signed in through IAM Identity Center: three accounts, two permission sets, one user,
+# and an EKS cluster in two of the accounts. Each cluster is a real k3s server in Docker, so kubectl
+# and `aws eks get-token` run for real. Needs Docker.
+#
+#   e2e/floci/start.sh            then point the AWS CLI at it: AWS_ENDPOINT_URL=http://localhost:4566
+#   e2e/floci/start.sh stop       removes the containers it started
+set -eu
+name=coswitch-floci
+principal=11111111-2222-3333-4444-555555555555 # the user Floci's local sign-in signs in as
+
+stop() {
+	ids=$(docker ps -aq --filter "name=^$name\$" --filter "name=^floci-aws-")
+	[ -z "$ids" ] || docker rm -f $ids >/dev/null
+	vols=$(docker volume ls -q --filter "name=^floci-aws-eks-")
+	[ -z "$vols" ] || docker volume rm $vols >/dev/null
+}
+if [ "${1:-}" = stop ]; then stop; exit 0; fi
+stop
+
+docker run -d --name "$name" -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock \
+	-e FLOCI_SERVICES_UI_ENABLED=false -e FLOCI_SERVICES_SSOOIDC_LOCAL_PRINCIPAL_ID=$principal \
+	floci/floci:2.5.0 >/dev/null
+for _ in $(seq 60); do curl -sf localhost:4566/_floci/health >/dev/null && break; sleep 1; done
+
+export AWS_ENDPOINT_URL=http://localhost:4566 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
+export AWS_REGION=eu-west-1 AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_PAGER=
+aws() { command aws "$@" --output text; }
+
+aws organizations create-organization --feature-set ALL >/dev/null
+instance=$(aws sso-admin list-instances --query 'Instances[0].InstanceArn')
+admin=$(aws sso-admin create-permission-set --instance-arn "$instance" --name AdministratorAccess --query PermissionSet.PermissionSetArn)
+readonly=$(aws sso-admin create-permission-set --instance-arn "$instance" --name ReadOnly --query PermissionSet.PermissionSetArn)
+
+account() { # name, roles...
+	id=$(aws organizations create-account --account-name "$1" --email "$1@example.com" --query CreateAccountStatus.AccountId)
+	shift
+	for ps in "$@"; do
+		aws sso-admin create-account-assignment --instance-arn "$instance" --target-id "$id" --target-type AWS_ACCOUNT \
+			--permission-set-arn "$ps" --principal-type USER --principal-id $principal >/dev/null
+	done
+	echo "$id"
+}
+cluster() { # account id, name
+	AWS_ACCESS_KEY_ID=$1 command aws iam create-role --role-name eks-cluster --output text --query Role.Arn \
+		--assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"eks.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
+	subnet=$(AWS_ACCESS_KEY_ID=$1 aws ec2 describe-subnets --query 'Subnets[0].SubnetId')
+	AWS_ACCESS_KEY_ID=$1 aws eks create-cluster --name "$2" --role-arn "arn:aws:iam::$1:role/eks-cluster" \
+		--resources-vpc-config "subnetIds=$subnet" >/dev/null
+}
+
+dev=$(account acme-dev "$admin" "$readonly")
+staging=$(account acme-staging "$admin")
+prod=$(account acme-prod "$admin" "$readonly")
+cluster "$dev" api
+cluster "$prod" api
+for id in $dev $prod; do
+	for _ in $(seq 120); do
+		[ "$(AWS_ACCESS_KEY_ID=$id aws eks describe-cluster --name api --query cluster.status)" = ACTIVE ] && break
+		sleep 2
+	done
+done
+echo "acme-dev=$dev acme-staging=$staging acme-prod=$prod"

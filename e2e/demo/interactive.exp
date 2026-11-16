@@ -1,0 +1,35 @@
+#!/usr/bin/expect -f
+# The picker and the panel in a real terminal. Run from the repository, after e2e/sandbox.sh:
+#   REC=/tmp/rec expect e2e/demo/interactive.exp && go run ./e2e/render /tmp/rec/a.raw /tmp/rec/frames
+source [file dirname [info script]]/lib.tcl
+
+term a
+run a "coswitch use acme-dev 2>/dev/null; clear"
+send -i $terms(a) "coswitch set namespace\r"
+wait_for a "esc cancel"
+quiet a
+frame a namespace-picker
+keys a "pay"
+frame a namespace-filtered
+send -i $terms(a) "\r"
+wait_prompt a
+frame a namespace-set
+run a "clear"
+send -i $terms(a) "coswitch\r"
+wait_for a "q quit"
+quiet a
+frame a panel
+keys a "\033\[C"
+keys a "\033\[B"
+keys a "\033\[B"
+keys a "\033\[B"
+frame a panel-namespace
+keys a "\r"
+frame a panel-picker
+keys a "payments"
+keys a "\r"
+frame a panel-saved
+send -i $terms(a) "q"
+wait_prompt a
+run a "clear; grep -n namespace ~/.config/coswitch/config.yaml"
+frame a yaml

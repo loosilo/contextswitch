@@ -143,14 +143,3 @@ func (s secretTool) Delete(item string) error {
 	}
 	return nil
 }
-
-// LooksSecret says whether a variable's name suggests its value should not be in plain text.
-func LooksSecret(name string) bool {
-	n := strings.ToUpper(name)
-	for _, w := range []string{"SECRET", "PASSWORD", "PASSWD", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL"} {
-		if strings.Contains(n, w) {
-			return true
-		}
-	}
-	return false
-}

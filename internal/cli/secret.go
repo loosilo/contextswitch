@@ -90,12 +90,13 @@ gets the new value.`,
 			if item == "" {
 				return fmt.Errorf("context %s has no secret %s", ctx, args[0])
 			}
-			if err := store.Delete(item); err != nil && !errors.Is(err, plugins.ErrNoSecret) {
-				return err
-			}
+			// The config first: it must never name an item that is gone.
 			a.cfg.Unset(ctx, key)
 			if err := a.cfg.Save(); err != nil {
 				return err
+			}
+			if err := store.Delete(item); err != nil && !errors.Is(err, plugins.ErrNoSecret) {
+				return fmt.Errorf("removed %s from %s, but could not delete %s: %v", key, ctx, item, err)
 			}
 			fmt.Fprintf(a.stderr, "Deleted %s from the %s.\nRemoved %s from %s in %s.\n", item, store.Where(), key, ctx, a.short(a.cfg.Path))
 			return nil

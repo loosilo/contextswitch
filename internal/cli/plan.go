@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/loosilo/contextswitch/internal/config"
@@ -136,6 +138,7 @@ type fileChange struct {
 }
 
 func (a *app) writeFiles(files []plugins.File) ([]fileChange, error) {
+	removeClosedTerminals(filepath.Join(a.env.StateDir, "kube"))
 	var out []fileChange
 	for _, f := range files {
 		old, err := os.ReadFile(f.Path)
@@ -148,6 +151,18 @@ func (a *app) writeFiles(files []plugins.File) ([]fileChange, error) {
 		out = append(out, fileChange{File: f, created: os.IsNotExist(err)})
 	}
 	return out, nil
+}
+
+// removeClosedTerminals deletes the kubeconfigs of terminals whose shell has exited. A file is named
+// after its shell's process ID.
+func removeClosedTerminals(dir string) {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	for _, f := range files {
+		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".yaml"))
+		if err == nil && syscall.Kill(pid, 0) == syscall.ESRCH {
+			os.Remove(f)
+		}
+	}
 }
 
 // removeOldFiles deletes this terminal's files that the new settings no longer need, such as its

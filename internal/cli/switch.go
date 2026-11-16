@@ -219,6 +219,10 @@ func (a *app) set(set map[string]string, order []string) error {
 		if !had {
 			old = saved[k]
 		}
+		shown, shownOld := v, old
+		if name, ok := strings.CutPrefix(k, "env."); ok && plugins.LooksSecret(name) {
+			shown, shownOld = maskValue(v), maskValue(old)
+		}
 		if v == old {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, show(v)))
 			continue
@@ -230,13 +234,13 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 		switch {
 		case v == saved[k] && cur.Context != "":
-			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", k, orNone(v), cur.Context, show(old)))
+			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", k, orNone(shown), cur.Context, show(shownOld)))
 		case v == "":
-			header = append(header, fmt.Sprintf("Unset %s in this terminal only (was %s).", k, old))
+			header = append(header, fmt.Sprintf("Unset %s in this terminal only (was %s).", k, shownOld))
 		case old == "":
-			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was not set).", k, v))
+			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was not set).", k, shown))
 		default:
-			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was %s).", k, v, old))
+			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was %s).", k, shown, shownOld))
 		}
 	}
 	if equalSets(cur.Set, next.Set) {
@@ -477,6 +481,13 @@ func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
 		items = append(items, ui.Item{Value: x.Value, Note: x.Note})
 	}
 	return items, nil
+}
+
+func maskValue(v string) string {
+	if v == "" {
+		return ""
+	}
+	return mask
 }
 
 func show(v string) string {

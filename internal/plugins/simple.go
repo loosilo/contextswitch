@@ -3,6 +3,7 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Env sets variables written by hand. Values can use other settings: GARDEN_NAMESPACE:
@@ -18,9 +19,24 @@ func (Env) Keys() []Key {
 
 func (Env) Apply(in *Input, out *Effect) error {
 	for _, kv := range in.Section("env") {
-		out.Set(kv[0], kv[1], "env."+kv[0])
+		if LooksSecret(kv[0]) { // masked when shown, and only hashed in the terminal's state
+			out.SetSecret(kv[0], kv[1], "env."+kv[0])
+		} else {
+			out.Set(kv[0], kv[1], "env."+kv[0])
+		}
 	}
 	return nil
+}
+
+// LooksSecret says whether a variable's name suggests its value is a secret.
+func LooksSecret(name string) bool {
+	n := strings.ToUpper(name)
+	for _, w := range []string{"SECRET", "PASSWORD", "PASSWD", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL"} {
+		if strings.Contains(n, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrNoSecret is what a SecretStore returns for an item it does not have.

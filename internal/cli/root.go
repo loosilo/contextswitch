@@ -31,6 +31,8 @@ type app struct {
 	stdout io.Writer // data: --json, lists for scripts
 	lookup func(string) (string, bool)
 	color  bool
+	width  int  // columns of the terminal people read; 0 when it is not one
+	full   bool // print values in full rather than shortened (show -v)
 }
 
 func newApp() (*app, error) {
@@ -40,6 +42,9 @@ func newApp() (*app, error) {
 	}
 	a := &app{home: home, stderr: os.Stderr, stdout: os.Stdout, lookup: os.LookupEnv}
 	a.color = term.IsTerminal(int(os.Stderr.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+	if w, _, err := term.GetSize(int(os.Stderr.Fd())); err == nil {
+		a.width = w
+	}
 	confDir := config.Dir(home)
 	a.env = plugins.World{
 		Home:     home,

@@ -3,15 +3,15 @@
 # pace, recorded by asciinema and drawn by cast2svg.py. Run from the repository, after
 # e2e/floci/start.sh and e2e/sandbox.sh DIR, with DIR/env.sh sourced:
 #
-#   asciinema rec --overwrite --cols 168 --rows 14 -c "expect $PWD/e2e/demo/readme.exp" /tmp/demo.cast
+#   asciinema rec --overwrite --cols 100 --rows 14 -c "expect $PWD/e2e/demo/readme.exp" /tmp/demo.cast
 #   python3 e2e/demo/cast2svg.py /tmp/demo.cast assets/demo.svg
 #
-# 168 columns, because the KUBECONFIG line of `coswitch use` is 166 wide and nothing should wrap.
+# 100 columns, an ordinary terminal: coswitch fits its report to it, and nothing should wrap.
 set timeout 60
 log_user 0
 
 spawn -noecho env DEMO_PROMPT=demo zsh -d -i
-stty rows 14 columns 168 < $spawn_out(slave,name)
+stty rows 14 columns 100 < $spawn_out(slave,name)
 
 # Waits for the prompt, answering the cursor-position query as a terminal would.
 proc prompt {} {

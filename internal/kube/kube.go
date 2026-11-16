@@ -200,36 +200,38 @@ func prune(v any) any {
 }
 
 // Describe says what a terminal's kubeconfig makes kubectl use, with what it was in the file it
-// replaces (old is nil when there is none). Within the same context, a changed cluster, user or
-// sign-in is named too: that is kubectl having been pointed elsewhere.
+// replaces (old is nil when there is none). Within the same context, it names only what changed:
+// a cluster, user or sign-in changed there is kubectl having been pointed elsewhere.
 func Describe(old, data []byte) string {
 	ctx, entry, users := parsed(data)
-	s := "kubectl uses context " + ctx
+	all := "kubectl uses context " + ctx + ", namespace " + orDefault(entry.Namespace)
 	if old == nil {
-		return s + ", namespace " + orDefault(entry.Namespace)
+		return all
 	}
 	oldCtx, oldEntry, oldUsers := parsed(old)
-	same := oldCtx == ctx
-	if !same {
-		s += " (was " + orNone(oldCtx) + ")"
+	if oldCtx != ctx {
+		return "kubectl uses context " + ctx + " (was " + orNone(oldCtx) + "), namespace " + orDefault(entry.Namespace)
 	}
-	if same && oldEntry.Cluster != entry.Cluster {
-		s += ", cluster " + entry.Cluster + " (was " + orNone(oldEntry.Cluster) + ")"
+	var changed []string
+	if oldEntry.Cluster != entry.Cluster {
+		changed = append(changed, "cluster "+entry.Cluster+" (was "+orNone(oldEntry.Cluster)+")")
 	}
-	if same && oldEntry.User != entry.User {
-		s += ", user " + entry.User + " (was " + orNone(oldEntry.User) + ")"
+	if oldEntry.User != entry.User {
+		changed = append(changed, "user "+entry.User+" (was "+orNone(oldEntry.User)+")")
 	}
-	s += ", namespace " + orDefault(entry.Namespace)
-	if same && orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
-		s += " (was " + orDefault(oldEntry.Namespace) + ")"
+	if orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
+		changed = append(changed, "namespace "+orDefault(entry.Namespace)+" (was "+orDefault(oldEntry.Namespace)+")")
 	}
-	if same && !reflect.DeepEqual(prune(oldUsers), prune(users)) {
-		s += ", with the sign-in coswitch set up (was another)"
+	if !reflect.DeepEqual(prune(oldUsers), prune(users)) {
+		changed = append(changed, "the sign-in coswitch set up (was another)")
 	}
-	if same && !strings.Contains(s, "(was ") && !SameTerminal(old, data) {
-		s += " (other entries of the file were changed)"
+	switch {
+	case len(changed) > 0:
+		return "kubectl uses " + strings.Join(changed, ", ")
+	case !SameTerminal(old, data):
+		return all + " (other entries of the file were changed)"
 	}
-	return s
+	return all
 }
 
 type contextEntry struct{ Cluster, User, Namespace string }

@@ -40,10 +40,10 @@ echo "== use"; coswitch use kube-local
 			preview, rest, _ := strings.Cut(rest, "== set")
 			set, use, _ := strings.Cut(rest, "== use")
 			contains(t, show, "was changed outside coswitch", was)
-			contains(t, preview, "Switching this terminal to it would change:", "kubectl uses context rancher-desktop, "+was+", namespace orders")
-			contains(t, set, "kubernetes.namespace is already orders in this terminal.", "kubectl uses context rancher-desktop, "+was+", namespace orders",
+			contains(t, preview, "Switching this terminal to it would change:", "kubectl uses "+was)
+			contains(t, set, "kubernetes.namespace is already orders in this terminal.", "kubectl uses "+was,
 				"rancher-desktop rancher-desktop orders <- kubectl")
-			contains(t, use, "kubectl uses context rancher-desktop, "+was+", namespace orders", "rancher-desktop rancher-desktop orders <- kubectl")
+			contains(t, use, "kubectl uses "+was, "rancher-desktop rancher-desktop orders <- kubectl")
 		})
 	}
 }
@@ -79,7 +79,7 @@ kubectl config view --kubeconfig "${KUBECONFIG%%:*}" --raw -o 'jsonpath={.users[
 kubectl get namespace orders -o name`)
 	preview, use, _ := strings.Cut(strings.SplitN(out, "== preview", 2)[1], "== use")
 	for _, part := range []string{preview, use} {
-		contains(t, part, "kubectl uses context acme-dev/api, namespace orders, with the sign-in coswitch set up (was another)")
+		contains(t, part, "kubectl uses the sign-in coswitch set up (was another)")
 	}
 	contains(t, use, "acme-dev/AdministratorAccess <- signs in as", "namespace/orders")
 }

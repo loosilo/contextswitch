@@ -31,6 +31,13 @@ const local = `contexts:
     kubernetes:
       context: rancher-desktop
       namespace: ${context}-ns
+  kube-region:
+    aws:
+      profile: local
+      region: eu-west-1
+    kubernetes:
+      context: rancher-desktop
+      namespace: orders
   kube-follow:
     kubernetes:
       context: rancher-desktop

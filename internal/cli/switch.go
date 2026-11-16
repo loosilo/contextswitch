@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -254,7 +255,7 @@ func (a *app) set(set map[string]string, order []string) error {
 	if cur.Context != "" && len(next.Set) == 0 {
 		footer = fmt.Sprintf("This terminal has %s as saved, with no changes.", cur.Context)
 	} else if cur.Context != "" {
-		footer = fmt.Sprintf("Context %s is unchanged in %s. Undo: coswitch back. Keep: coswitch save", cur.Context, a.short(a.cfg.Path))
+		footer = fmt.Sprintf("%s is unchanged in %s. Undo: coswitch back. Keep: coswitch save", cur.Context, a.short(a.cfg.Path))
 	}
 	return a.switchTo("set", next, switchOpts{push: true, header: header, footer: []string{footer}})
 }
@@ -300,7 +301,11 @@ func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []st
 		now, want = "context "+nowCtx+", "+now, "context "+wantCtx+", "+want
 	}
 	if ask(fmt.Sprintf("kubectl in this terminal uses %s. Move it to %s as well? [Y/n] ", now, want), true) {
-		return []string{"kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config: ${kubernetes.namespace} to always follow, or a namespace."}
+		if !a.firstTime("kubectl-question") {
+			return []string{"kubectl moves too."}
+		}
+		return []string{"kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config:",
+			"${kubernetes.namespace} to always follow, or a namespace."}
 	}
 	lines := []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", nowNs, now)}
 	next.Set[kns] = nowNs
@@ -309,6 +314,19 @@ func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []st
 		lines = append(lines, fmt.Sprintf("Set kubernetes.context to %s in this terminal only, where kubectl already is.", nowCtx))
 	}
 	return lines
+}
+
+// firstTime says whether this is the first time coswitch tells what, and remembers that it did,
+// so a tip shows once ever rather than on every run.
+func (a *app) firstTime(what string) bool {
+	mark := filepath.Join(a.env.StateDir, "told", what)
+	if _, err := os.Stat(mark); err == nil {
+		return false
+	}
+	if os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
+		_ = os.WriteFile(mark, nil, 0o600)
+	}
+	return true
 }
 
 func (a *app) savedSettings(context string) map[string]string {

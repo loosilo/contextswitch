@@ -82,10 +82,10 @@ current-context: dev
 		}
 	}
 	for old, want := range map[string]string{
-		string(Terminal(Context{Name: "dev", Cluster: "c2", User: "u1"}, "orders", user)):                   "kubectl uses context dev, cluster c1 (was c2), namespace orders",
-		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u2"}, "orders", user)):                   "kubectl uses context dev, user u1 (was u2), namespace orders",
-		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "payments", user)):                 "kubectl uses context dev, namespace orders (was payments)",
-		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "orders", WithProfile(user, "x"))): "kubectl uses context dev, namespace orders, with the sign-in coswitch set up (was another)",
+		string(Terminal(Context{Name: "dev", Cluster: "c2", User: "u1"}, "orders", user)):                   "kubectl uses cluster c1 (was c2)",
+		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u2"}, "orders", user)):                   "kubectl uses user u1 (was u2)",
+		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "payments", user)):                 "kubectl uses namespace orders (was payments)",
+		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "orders", WithProfile(user, "x"))): "kubectl uses the sign-in coswitch set up (was another)",
 		string(Terminal(Context{Name: "prod", Cluster: "c9", User: "u9"}, "", user)):                        "kubectl uses context dev (was prod), namespace orders",
 	} {
 		if got := Describe([]byte(old), base); got != want {

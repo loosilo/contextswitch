@@ -246,7 +246,7 @@ diff before.env after.env && echo "== same"
 				"Set kubernetes.namespace to payments in this terminal only (was orders).",
 				"~ APP_NAMESPACE=payments (was orders)",
 				"namespace payments (was orders)",
-				"Context acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save",
+				"acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save",
 				"== payments payments acme-dev*",
 				"Back to acme-dev (was acme-dev with changes).",
 				"== orders acme-dev",

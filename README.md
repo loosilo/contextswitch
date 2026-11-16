@@ -27,6 +27,7 @@ coswitch use acme-dev              # switch this terminal
 coswitch set namespace=payments    # change one setting, in this terminal only
 coswitch set namespace             # pick from the namespaces the cluster has
 coswitch show acme-prod            # what switching would change, without switching
+coswitch show -v                   # this terminal, with every variable in full
 coswitch save                      # keep this terminal's changes in the context
 coswitch back                      # undo the last switch or change
 coswitch off                       # every variable back as it was before coswitch

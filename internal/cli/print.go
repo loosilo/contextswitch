@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -19,18 +20,29 @@ func (a *app) paint(code, s string) string {
 func (a *app) dim(s string) string { return a.paint("2", s) }
 
 // printChanges prints one line per variable and file that changed, each with the setting behind it.
+// Variables one setting sets to the same value (AWS_REGION and AWS_DEFAULT_REGION) share a line.
 //
 //   - NAME=value             a variable set that was not set
 //     ~ NAME=value (was old)   a variable changed
 //   - NAME (was old)         a variable unset
 func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChange) {
 	var rows [][2]string
+	var shown []terminal.Change
+	names := map[int][]string{}
 	for _, c := range changes {
 		if c.Internal {
 			continue
 		}
+		if i := sameAs(shown, c); i >= 0 {
+			names[i] = append(names[i], c.Name)
+			continue
+		}
+		names[len(shown)] = []string{c.Name}
+		shown = append(shown, c)
+	}
+	for i, c := range shown {
 		from := a.source(p, c.From)
-		line := a.changeLine(c)
+		line := a.changeLine(c, strings.Join(names[i], ", "))
 		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
 			var first []string
 			for _, d := range p.effect.Path {
@@ -62,7 +74,22 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 	}
 }
 
-func (a *app) changeLine(c terminal.Change) string {
+// sameAs is the index of the change in shown that c can share a line with: the same setting moving
+// another variable the same way. -1 when there is none.
+func sameAs(shown []terminal.Change, c terminal.Change) int {
+	same := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	for i, s := range shown {
+		if c.From != "" && s.From == c.From && s.Name != "PATH" && c.Name != "PATH" &&
+			sensitiveVar(s.Name, s.Secret) == sensitiveVar(c.Name, c.Secret) &&
+			same(s.Old, c.Old) && same(s.New, c.New) {
+			return i
+		}
+	}
+	return -1
+}
+
+// changeLine is the line of a variable's change; name is its name, or the names sharing the line.
+func (a *app) changeLine(c terminal.Change, name string) string {
 	if c.Name == "PATH" {
 		var parts []string
 		for _, d := range c.Added {
@@ -82,13 +109,17 @@ func (a *app) changeLine(c terminal.Change) string {
 		}
 		return a.shortValue(*v)
 	}
+	if c.New != nil && c.Old != nil && !sensitiveVar(c.Name, c.Secret) && show(c.New) == show(c.Old) {
+		// Shortened, the two would look the same: say it in full.
+		show = func(v *string) string { return strings.ReplaceAll(*v, a.home+"/", "~/") }
+	}
 	switch {
 	case c.New == nil:
-		return a.paint("31", "-") + " " + c.Name + " (was " + show(c.Old) + ")"
+		return a.paint("31", "-") + " " + name + " (was " + show(c.Old) + ")"
 	case c.Old == nil:
-		return a.paint("32", "+") + " " + c.Name + "=" + show(c.New)
+		return a.paint("32", "+") + " " + name + "=" + show(c.New)
 	}
-	return a.paint("33", "~") + " " + c.Name + "=" + show(c.New) + " (was " + show(c.Old) + ")"
+	return a.paint("33", "~") + " " + name + "=" + show(c.New) + " (was " + show(c.Old) + ")"
 }
 
 // source says which setting set a variable: "aws.profile", or "env.X = ${kubernetes.namespace}".
@@ -124,13 +155,25 @@ func (a *app) pathSource(p *plan) string {
 	return strings.Join(parts, ", ")
 }
 
-// shortValue shows paths under the home directory with ~.
+// shortValue shows paths under the home directory with ~, and a list of files (KUBECONFIG) as its
+// first one, which is this terminal's own, and how many more: `coswitch show -v` has them all.
 func (a *app) shortValue(v string) string {
-	return strings.ReplaceAll(v, a.home+"/", "~/")
+	v = strings.ReplaceAll(v, a.home+"/", "~/")
+	parts := strings.Split(v, string(os.PathListSeparator))
+	if a.full || len(parts) < 2 {
+		return v
+	}
+	for _, part := range parts {
+		if !strings.HasPrefix(part, "/") && !strings.HasPrefix(part, "~/") {
+			return v
+		}
+	}
+	return fmt.Sprintf("%s +%d more", parts[0], len(parts)-1)
 }
 
 // columns prints rows as two columns, the second dimmed. A long first column pushes its second
-// one along rather than widening every row.
+// one along rather than widening every row. Where the second column would not fit on the
+// terminal's line, it goes on a line of its own below, indented, so nothing wraps.
 func (a *app) columns(rows [][2]string) {
 	width := 0
 	for _, r := range rows {
@@ -139,18 +182,23 @@ func (a *app) columns(rows [][2]string) {
 		}
 	}
 	for _, r := range rows {
-		line := "  " + r[0]
-		if r[0] == "" { // a second line for the row above
-			line = "  " + strings.Repeat(" ", width)
+		left := "  " + r[0]
+		if r[1] == "" {
+			fmt.Fprintln(a.stderr, left)
+			continue
 		}
-		if r[1] != "" {
-			pad := width - visible(r[0])
-			if pad < 0 {
-				pad = 0
+		at := 2 + max(width, visible(r[0])) + 3
+		if a.width == 0 || at+visible(r[1]) <= a.width {
+			if r[0] == "" { // a second line for the row above
+				left = ""
 			}
-			line += strings.Repeat(" ", pad+3) + a.dim(r[1])
+			fmt.Fprintln(a.stderr, left+strings.Repeat(" ", at-visible(left))+a.dim(r[1]))
+			continue
 		}
-		fmt.Fprintln(a.stderr, line)
+		if r[0] != "" {
+			fmt.Fprintln(a.stderr, left)
+		}
+		fmt.Fprintln(a.stderr, "    "+a.dim(r[1]))
 	}
 }
 

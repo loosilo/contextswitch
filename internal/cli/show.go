@@ -25,7 +25,7 @@ changed here, and anything changed behind coswitch's back.
 
 With a context, show its settings and every variable and file switching to it would change,
 without switching.`,
-		Example:           "  coswitch show\n  coswitch show acme-prod\n  coswitch show acme-prod namespace=payments",
+		Example:           "  coswitch show\n  coswitch show -v           # and every variable, in full\n  coswitch show acme-prod\n  coswitch show acme-prod namespace=payments",
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -46,6 +46,7 @@ without switching.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON on stdout (secrets masked)")
+	cmd.Flags().BoolVarP(&a.full, "verbose", "v", false, "show values in full, and the variables coswitch sets in this terminal")
 	return cmd
 }
 
@@ -145,6 +146,21 @@ func (a *app) showTerminal(asJSON bool) error {
 	}
 	fmt.Fprintln(a.stderr, head)
 	a.printRows(a.rows(p))
+	if a.full {
+		fmt.Fprintln(a.stderr, "\nVariables coswitch sets here:")
+		var rows [][2]string
+		for _, v := range p.vars() {
+			line := v.Name + "=" + mask
+			switch {
+			case v.Value == nil:
+				line = v.Name + " unset"
+			case !v.Secret:
+				line = v.Name + "=" + a.shortValue(*v.Value)
+			}
+			rows = append(rows, [2]string{line, a.source(p, v.From)})
+		}
+		a.columns(rows)
+	}
 	for _, d := range drift {
 		fmt.Fprintf(a.stderr, "%s %s was changed outside coswitch. `coswitch use %s` sets it again.\n", a.paint("31", "✗"), d, f.Context)
 	}

@@ -170,7 +170,7 @@ func (m *picker) render() string {
 	if m.multi {
 		help = "space tick · a all · ↑↓ move · enter accept · esc cancel"
 	}
-	fmt.Fprintf(&b, "%s  %s\n", m.title, dim(help))
+	fmt.Fprintf(&b, "%s\n%s\n", m.title, dim(help))
 	if !m.multi {
 		fmt.Fprintf(&b, "> %s\n", m.filter)
 	}

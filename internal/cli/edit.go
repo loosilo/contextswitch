@@ -208,7 +208,7 @@ contexts:
 				fmt.Fprintf(&b, "  #     %s\n", k.Example)
 				continue
 			}
-			fmt.Fprintf(&b, "  #     # %s; changes %s\n", k.Help, k.Changes)
+			fmt.Fprintf(&b, "  #     # %s\n  #     # changes %s\n", k.Help, k.Changes)
 			fmt.Fprintf(&b, "  #     %s: %s\n", name, k.Example)
 		}
 	}

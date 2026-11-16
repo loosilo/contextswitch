@@ -162,9 +162,10 @@ func accountOf(context string) string {
 func (a *app) printFound(awsPath, eksPath string, res found, known, keptClusters, goneClusters []aws.Cluster, regions []string) {
 	fmt.Fprintf(a.stderr, "%d AWS profiles in %s", len(res.Profiles), a.short(awsPath))
 	if len(res.Added)+len(res.Gone) == 0 {
-		fmt.Fprint(a.stderr, ", none new")
+		fmt.Fprintln(a.stderr, ", none new.")
+	} else {
+		fmt.Fprintln(a.stderr, ":")
 	}
-	fmt.Fprintln(a.stderr, ":")
 	for _, p := range res.Added {
 		fmt.Fprintln(a.stderr, "  + "+p)
 	}

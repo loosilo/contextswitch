@@ -139,7 +139,7 @@ func TestDiscoverIsStable(t *testing.T) {
 	discover(t)
 	before, _ := os.ReadFile(home(".aws/config"))
 	out := must(t, "zsh", "coswitch discover")
-	contains(t, out, "5 AWS profiles in ~/.aws/config, none new")
+	contains(t, out, "5 AWS profiles in ~/.aws/config, none new.")
 	after, _ := os.ReadFile(home(".aws/config"))
 	if string(before) != string(after) {
 		t.Errorf("a second discover changed ~/.aws/config")

@@ -1,7 +1,10 @@
 # contextswitch
 
-`coswitch` sets what one terminal points at (AWS profile, Kubernetes context and namespace, language
-versions, git identity, variables and secrets) from named contexts, and prints every change it makes.
+[![CI](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml)
+[![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+Switch one terminal's AWS profile, Kubernetes context and namespace, language versions, git identity and secrets with one command, and see every change it makes.
 
 ```text
 $ coswitch use acme-dev
@@ -9,25 +12,22 @@ Switched this terminal to acme-dev: day to day.
   + AWS_PROFILE=acme-dev/AdministratorAccess   aws.profile, signed in, 1h00m left
   + AWS_REGION=eu-west-1                       aws.region
   + AWS_DEFAULT_REGION=eu-west-1               aws.region
-  + KUBECONFIG=~/.local/state/coswitch/kube/39541.yaml:~/.kube/config:~/.config/coswitch/eks.kubeconfig   kubernetes.context, signs in as acme-dev/AdministratorAccess
+  + KUBECONFIG=…/kube/39541.yaml:~/.kube/config:…   kubernetes.context, signs in as acme-dev/AdministratorAccess
   + APP_NAMESPACE=orders                       env.APP_NAMESPACE = ${kubernetes.namespace}
-  ~ PATH +~/.pyenv/versions/3.11.9/bin +~/.nvm/versions/node/v20.11.1/bin   versions.python 3.11.9 (pyenv), versions.node 20.11.1 (nvm)
-  + ~/.local/state/coswitch/kube/39541.yaml: kubectl uses context acme-dev/api, namespace orders   this terminal's kubeconfig
+  ~ PATH +…/3.11.9/bin +…/v20.11.1/bin   versions.python 3.11.9 (pyenv), versions.node 20.11.1 (nvm)
+  + …/kube/39541.yaml: kubectl uses context acme-dev/api, namespace orders   this terminal's kubeconfig
 $ coswitch set namespace=payments
 kubectl in this terminal uses namespace orders. Move it to namespace payments as well? [Y/n]
 Set kubernetes.namespace to payments in this terminal only (was orders).
 kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config: ${kubernetes.namespace} to always follow, or a namespace.
   ~ APP_NAMESPACE=payments (was orders)   env.APP_NAMESPACE = ${kubernetes.namespace}
-  ~ ~/.local/state/coswitch/kube/39541.yaml: kubectl uses context acme-dev/api, namespace payments (was orders)   this terminal's kubeconfig
+  ~ …/kube/39541.yaml: kubectl uses context acme-dev/api, namespace payments (was orders)   this terminal's kubeconfig
 Context acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save
-$ kubectl get pods
-No resources found in payments namespace.
 ```
 
-Each line is one variable or file: `+` set, `~` changed, `-` unset, with the setting behind it on the
-right. In a script nothing is asked: kubectl follows the namespace, as by default. Other terminals keep
-what they had: the Kubernetes context lives in a kubeconfig file of this terminal's own, and
-`~/.kube/config` is never written. Nothing happens when you `cd`.
+`+` set, `~` changed, `-` unset, with the setting behind each line on the right. Other terminals keep
+what they had: each one gets its own kubeconfig, and `~/.kube/config` is never written. Nothing
+happens when you `cd`.
 
 ## Install
 
@@ -43,12 +43,11 @@ Then add one line to `~/.zshrc` (or `~/.bashrc` with `bash`) and open a new term
 eval "$(coswitch init zsh)"
 ```
 
-A program cannot change the variables of the shell that started it, so this defines a `coswitch`
-function that applies what the binary prints on file descriptor 3. Before each prompt it checks one
-variable, to switch back a context that has expired. That is all it does.
+This defines a `coswitch` function that applies what the binary prints, since a program cannot change
+its shell's variables. Before each prompt it checks one variable, to switch back an expired context.
 
-To use AWS you need the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
-and `kubectl` to use clusters.
+AWS needs the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
+and clusters need `kubectl`.
 
 ## Use
 
@@ -65,19 +64,14 @@ coswitch run acme-prod -- kubectl get pods   # one command in a context
 coswitch                           # the panel: browse, edit and switch contexts
 ```
 
-`coswitch set` with no arguments lists every key, its value in this terminal and what it changes.
-`coswitch show` says what this terminal has, and what was changed behind coswitch's back.
-
-`discover` reads each `[sso-session]` in `~/.aws/config` and signs in only when the token has expired.
-It writes one profile per account and role into a block of `~/.aws/config` marked as its own (profiles
-you wrote are reused, and everything outside the block is kept byte for byte), and the EKS clusters into
-`~/.config/coswitch/eks.kubeconfig`. In a terminal it then offers contexts for what it found.
+`discover` reads each `[sso-session]` in `~/.aws/config` and writes one profile per account and role
+into a block of that file marked as its own; everything outside the block is kept byte for byte. EKS
+clusters go to `~/.config/coswitch/eks.kubeconfig`.
 
 ## Config
 
-`~/.config/coswitch/config.yaml`. Each key of a context is a plugin, and each plugin has its own keys,
-so `namespace` sits under `kubernetes`. `coswitch edit` opens the file; with no file yet it starts from
-one that explains every key, and it never saves an edit that does not read.
+Contexts live in `~/.config/coswitch/config.yaml`, one plugin per key. `coswitch edit` opens it,
+starting from a file that explains every key, and refuses to save an edit that does not parse.
 
 ```yaml
 contexts:
@@ -108,16 +102,12 @@ contexts:
       context: acme-prod/api
 ```
 
-`${...}` in a value is another setting, so any setting can feed any variable: above, `APP_NAMESPACE`
-follows the namespace, in `use` and in `set`.
+`${...}` refers to another setting (`${kubernetes.namespace}`, or `${namespace}` when only one plugin
+has that key), `${context}` to the context's name, and anything else to a variable such as `${HOME}`.
 
-`kubernetes.namespace` is the namespace of the context, and kubectl uses it too. To keep kubectl apart,
-set `kubectl_namespace` (the namespace kubectl uses; `${kubernetes.namespace}` to always follow) or
-`kubectl: false` (coswitch leaves kubectl alone). While neither is set, `coswitch set namespace=...`
-asks in a terminal whether kubectl should move as well; answering no sets `kubectl_namespace` to where
-kubectl already is.
-`${namespace}` works when the short name belongs to one plugin only, `${context}` is the context's
-name, and `${HOME}` is a variable.
+kubectl follows `kubernetes.namespace` unless you set `kubectl_namespace` (its own namespace) or
+`kubectl: false` (leave kubectl alone). While neither is set, `coswitch set namespace=...` asks in a
+terminal and follows in a script.
 
 | Plugin | Keys | What it changes |
 | --- | --- | --- |
@@ -138,15 +128,14 @@ coswitch secret import .env         # every line of a .env file; then delete the
 coswitch secret ls
 ```
 
-The config names the keychain item, never the value. Values go to `security` (macOS) or `secret-tool`
-(Linux) on stdin, so they do not show in the process list, and the terminal's own state keeps only a
-hash of each one.
+The config names the keychain item, never the value. Values reach `security` (macOS) or
+`secret-tool` (Linux) on stdin, so they never show in the process list.
 
 ## Your own plugins
 
-A plugin is any executable named `~/.config/coswitch/plugins/<name>` or `coswitch-<name>` on your
-`PATH`. Asked `describe`, it prints its keys; asked `apply`, it gets its settings as `COSWITCH_<KEY>`
-variables and prints `NAME=value` lines. It shows up in `set`, `show` and the panel like the others.
+A plugin is any executable at `~/.config/coswitch/plugins/<name>` or named `coswitch-<name>` on your
+`PATH`. `describe` prints its keys; `apply` gets its settings as `COSWITCH_<KEY>` and prints
+`NAME=value` lines.
 
 ```sh
 #!/bin/sh

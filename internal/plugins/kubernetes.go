@@ -1,0 +1,145 @@
+package plugins
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/loosilo/contextswitch/internal/aws"
+	"github.com/loosilo/contextswitch/internal/kube"
+)
+
+// Kubernetes gives the terminal a kubeconfig file of its own, first in KUBECONFIG, naming the
+// context and namespace. ~/.kube/config is never written, so other terminals keep theirs.
+type Kubernetes struct{}
+
+func (Kubernetes) Name() string { return "kubernetes" }
+func (Kubernetes) About() string {
+	return "The cluster and namespace kubectl, helm and k9s use, in this terminal only"
+}
+func (Kubernetes) Keys() []Key {
+	return []Key{
+		{Name: "context", Help: "kube context; the current one of ~/.kube/config when not set",
+			Changes: "KUBECONFIG, and this terminal's kubeconfig file", Example: "acme-dev/api"},
+		{Name: "namespace", Help: "namespace kubectl uses; the context's own when not set",
+			Changes: "this terminal's kubeconfig file", Example: "payments"},
+	}
+}
+
+func (k Kubernetes) Apply(in *Input, out *Effect) error {
+	name, ns := in.Get("kubernetes", "context"), in.Get("kubernetes", "namespace")
+	if name == "" && ns == "" {
+		return nil
+	}
+	shared := k.shared(in)
+	files := kube.Read(shared)
+	if name == "" {
+		if files.Current == "" {
+			return fmt.Errorf("kubernetes.namespace needs a cluster: set kubernetes.context too (none is current in %s)", tildeAll(shared, in.World.Home))
+		}
+		name = files.Current
+		out.Note("kubernetes.context", "not set; the current context of "+tilde(files.Contexts[name].File, in.World.Home))
+	}
+	c, ok := files.Contexts[name]
+	if !ok {
+		return fmt.Errorf("kubernetes.context: no context %q in %s%s", name, tildeAll(shared, in.World.Home), suggest(name, files.Order))
+	}
+	if ns == "" {
+		ns = c.Namespace
+	}
+
+	var user map[string]any
+	if account, isEKS := kube.EKSAccount(c.User); isEKS {
+		signIn := kube.Profile(files.Users[c.User])
+		if prof := in.Get("aws", "profile"); prof != "" {
+			if cfg, err := aws.Load(in.World.Home); err == nil && cfg.Profiles[prof] != nil && cfg.Profiles[prof].AccountID == account {
+				signIn = prof
+				user = kube.WithProfile(files.Users[c.User], prof)
+			}
+		}
+		out.Note("kubernetes.context", "signs in as "+signIn)
+	}
+
+	path := filepath.Join(in.World.StateDir, "kube", in.Terminal+".yaml")
+	out.Files = append(out.Files, File{Path: path, Data: kube.Terminal(c, ns, user), From: "this terminal's kubeconfig", About: about(path, name, ns)})
+	out.Set("KUBECONFIG", strings.Join(append([]string{path}, shared...), string(filepath.ListSeparator)), "kubernetes.context")
+	return nil
+}
+
+// shared is the kubeconfig files this terminal had before coswitch, then the EKS clusters discover
+// found.
+func (Kubernetes) shared(in *Input) []string {
+	base, _ := in.Base("KUBECONFIG")
+	files := kube.Shared(base, in.World.Home)
+	if eks := filepath.Join(in.World.ConfDir, "eks.kubeconfig"); fileExists(eks) {
+		files = append(files, eks)
+	}
+	return files
+}
+
+// about says what the terminal's kubeconfig names, and what it named before.
+func about(path, context, ns string) string {
+	s := "context " + context
+	oldCtx, oldNs, had := kube.Current(path)
+	if had && oldCtx != context {
+		s += " (was " + oldCtx + ")"
+	}
+	if ns != "" {
+		s += ", namespace " + ns
+		if had && oldNs != ns && oldCtx == context {
+			s += " (was " + orDefault(oldNs) + ")"
+		}
+	} else if had && oldNs != "" && oldCtx == context {
+		s += ", namespace default (was " + oldNs + ")"
+	}
+	return s
+}
+
+func (k Kubernetes) Choices(in *Input, key string) ([]Choice, error) {
+	files := kube.Read(k.shared(in))
+	if key == "context" {
+		var out []Choice
+		for _, name := range files.Order {
+			out = append(out, Choice{name, tilde(files.Contexts[name].File, in.World.Home)})
+		}
+		return out, nil
+	}
+	name := in.Get("kubernetes", "context")
+	if name == "" {
+		name = files.Current
+	}
+	cmd := exec.Command("kubectl", "get", "namespaces", "--context", name, "--request-timeout", "5s",
+		"-o", "custom-columns=NAME:.metadata.name", "--no-headers")
+	cmd.Env = append(os.Environ(), "KUBECONFIG="+strings.Join(files.Paths, string(filepath.ListSeparator)))
+	b, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("could not list the namespaces of %s: %s", name, firstLine(err))
+	}
+	return lines(b), nil
+}
+
+func firstLine(err error) string {
+	if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) > 0 {
+		return strings.TrimSpace(strings.SplitN(string(ee.Stderr), "\n", 2)[0])
+	}
+	return err.Error()
+}
+
+func orDefault(ns string) string {
+	if ns == "" {
+		return "default"
+	}
+	return ns
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func tildeAll(paths []string, home string) string {
+	var out []string
+	for _, p := range paths {
+		out = append(out, tilde(p, home))
+	}
+	return strings.Join(out, ", ")
+}

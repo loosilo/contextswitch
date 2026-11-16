@@ -1,0 +1,123 @@
+package plugins
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/loosilo/contextswitch/internal/aws"
+)
+
+// AWS chooses the profile and region the AWS CLI and SDKs use in this terminal, and signs in to
+// AWS SSO first when the profile's token has expired.
+type AWS struct{}
+
+func (AWS) Name() string  { return "aws" }
+func (AWS) About() string { return "The AWS account and role, as a profile of ~/.aws/config" }
+func (AWS) Keys() []Key {
+	return []Key{
+		{Name: "profile", Help: "profile in ~/.aws/config; signs in to AWS SSO first when its token has expired",
+			Changes: "AWS_PROFILE; unsets AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN", Example: "acme-dev/AdministratorAccess"},
+		{Name: "region", Help: "region for the AWS CLI and SDKs; the profile's own when not set", Changes: "AWS_REGION, AWS_DEFAULT_REGION", Example: "eu-west-1"},
+	}
+}
+
+func (AWS) Apply(in *Input, out *Effect) error {
+	if name := in.Get("aws", "profile"); name != "" {
+		cfg, err := aws.Load(in.World.Home)
+		if err != nil {
+			return err
+		}
+		p := cfg.Profiles[name]
+		if p == nil {
+			hint := suggest(name, cfg.Order)
+			if hint == "" {
+				hint = "."
+			}
+			return fmt.Errorf("aws.profile: %s has no profile %q%s `coswitch discover` adds your SSO accounts",
+				tilde(cfg.Path, in.World.Home), name, hint)
+		}
+		out.Set("AWS_PROFILE", name, "aws.profile")
+		for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} {
+			if _, ok := in.Base(k); ok {
+				out.Unset(k, "aws.profile")
+			}
+		}
+		if key := cfg.TokenKey(p); key != "" {
+			t := aws.ReadToken(in.World.Home, key)
+			if t.Valid() {
+				out.Note("aws.profile", "signed in, "+left(time.Until(t.Expiry()))+" left")
+			} else {
+				out.Note("aws.profile", "signs in first")
+				out.Logins = append(out.Logins, login(p, key, t))
+			}
+		}
+	}
+	if region := in.Get("aws", "region"); region != "" {
+		out.Set("AWS_REGION", region, "aws.region")
+		out.Set("AWS_DEFAULT_REGION", region, "aws.region")
+	}
+	return nil
+}
+
+func (AWS) Choices(in *Input, key string) ([]Choice, error) {
+	if key != "profile" {
+		return nil, nil
+	}
+	cfg, err := aws.Load(in.World.Home)
+	if err != nil {
+		return nil, err
+	}
+	var out []Choice
+	for _, name := range cfg.Order {
+		p := cfg.Profiles[name]
+		note := p.AccountID
+		if p.Account != "" {
+			note = p.Account + " " + p.AccountID
+		}
+		out = append(out, Choice{name, note})
+	}
+	return out, nil
+}
+
+func login(p *aws.Profile, key string, t *aws.Token) Login {
+	about := "sign in to AWS SSO " + key
+	if t != nil && !t.Expiry().IsZero() {
+		about += " (the token expired " + left(time.Since(t.Expiry())) + " ago)"
+	}
+	return Login{About: about, Run: func() error {
+		// A refresh token renews the sign-in without a browser; the CLI does it on any call.
+		if t != nil && t.RefreshToken != "" {
+			if exec.Command("aws", "sts", "get-caller-identity", "--profile", p.Name).Run() == nil {
+				return nil
+			}
+		}
+		args := []string{"sso", "login", "--sso-session", p.Session}
+		if p.Session == "" {
+			args = []string{"sso", "login", "--profile", p.Name}
+		}
+		cmd := exec.Command("aws", args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return fmt.Errorf("aws %s failed: %v", strings.Join(args, " "), err)
+		}
+		return nil
+	}}
+}
+
+func left(d time.Duration) string {
+	d = d.Round(time.Minute)
+	if d >= time.Hour {
+		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("%dm", int(d.Minutes()))
+}
+
+func tilde(path, home string) string {
+	if home != "" && len(path) > len(home) && path[:len(home)] == home && path[len(home)] == '/' {
+		return "~" + path[len(home):]
+	}
+	return path
+}

@@ -1,0 +1,57 @@
+package terminal
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Code is the shell code that makes the changes, for zsh and bash.
+func Code(changes []Change) string {
+	var b strings.Builder
+	for _, c := range changes {
+		if c.New == nil {
+			fmt.Fprintf(&b, "unset %s\n", c.Name)
+		} else {
+			fmt.Fprintf(&b, "export %s=%s\n", c.Name, Quote(*c.New))
+		}
+	}
+	return b.String()
+}
+
+// Quote makes any value one single-quoted shell word.
+func Quote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
+
+// Init is the shell integration. A process cannot change its parent shell's variables, so one
+// function wraps the binary: what the binary writes to file descriptor 3 is shell code for this
+// terminal, and everything else passes through. Nothing touches the disk, and nothing runs on cd.
+// Before each prompt, a context that has expired switches back.
+func Init(shell string) (string, error) {
+	switch shell {
+	case "zsh":
+		return fmt.Sprintf(wrapper, "zsh") + zshHook, nil
+	case "bash":
+		return fmt.Sprintf(wrapper, "bash") + bashHook, nil
+	}
+	return "", fmt.Errorf("coswitch works with zsh and bash, not %q", shell)
+}
+
+const wrapper = `coswitch() {
+  local __cs_code __cs_rc
+  { __cs_code="$(COSWITCH_SHELL=%s COSWITCH_PID=$$ command coswitch "$@" 3>&1 1>&4 4>&-)"; __cs_rc=$?; } 4>&1
+  [ -n "$__cs_code" ] && eval "$__cs_code"
+  return $__cs_rc
+}
+`
+
+const zshHook = `zmodload zsh/datetime 2>/dev/null
+_coswitch_expire() {
+  [[ -n $COSWITCH_EXPIRES ]] && (( EPOCHSECONDS >= COSWITCH_EXPIRES )) && coswitch back --expired
+}
+autoload -Uz add-zsh-hook && add-zsh-hook precmd _coswitch_expire
+`
+
+const bashHook = `_coswitch_expire() {
+  [ -n "$COSWITCH_EXPIRES" ] && [ "$(date +%s)" -ge "$COSWITCH_EXPIRES" ] && coswitch back --expired
+}
+case ";${PROMPT_COMMAND:-};" in *";_coswitch_expire;"*) ;; *) PROMPT_COMMAND="_coswitch_expire${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac
+`

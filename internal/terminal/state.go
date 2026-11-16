@@ -1,0 +1,296 @@
+// Package terminal holds one terminal's state and works out the variables to change in it.
+//
+// The state lives in the terminal's own environment (COSWITCH_STATE), so it belongs to that
+// terminal by construction: another terminal cannot see it, and a shell started from this one
+// inherits it.
+package terminal
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Variables coswitch keeps for itself. Prompts can read COSWITCH_CONTEXT and COSWITCH_PROMPT.
+const (
+	VarState   = "COSWITCH_STATE"
+	VarContext = "COSWITCH_CONTEXT" // the context's name
+	VarPrompt  = "COSWITCH_PROMPT"  // the name, with * when changed here and ! when confirm is on
+	VarExpires = "COSWITCH_EXPIRES" // unix time the context expires at, read by the shell hook
+)
+
+// Frame is what the terminal was asked for: a context, and changes made in this terminal only.
+type Frame struct {
+	Context string            `json:"c,omitempty"`
+	Set     map[string]string `json:"s,omitempty"`
+	Reason  string            `json:"r,omitempty"`
+	At      int64             `json:"t,omitempty"`
+	Expires int64             `json:"x,omitempty"`
+	Guarded bool              `json:"g,omitempty"`
+}
+
+func (f Frame) Empty() bool { return f.Context == "" && len(f.Set) == 0 }
+
+// Prompt is the frame as COSWITCH_PROMPT shows it: acme-dev, acme-dev* or acme-prod!.
+func (f Frame) Prompt() string {
+	p := f.Context
+	if p == "" && len(f.Set) > 0 {
+		p = "-"
+	}
+	if len(f.Set) > 0 {
+		p += "*"
+	}
+	if f.Guarded {
+		p += "!"
+	}
+	return p
+}
+
+type State struct {
+	Frame
+	Back    []Frame            `json:"b,omitempty"` // earlier frames, for `coswitch back`
+	Base    map[string]*string `json:"o,omitempty"` // each variable's value before coswitch changed it
+	Applied map[string]string  `json:"a,omitempty"` // what coswitch set, for drift; secrets hashed
+	Path    []string           `json:"p,omitempty"` // directories coswitch put first on PATH
+}
+
+const maxBack = 20
+
+// Load reads the state from the environment. A state that cannot be read is an empty one.
+func Load(getenv func(string) string) *State {
+	s := &State{}
+	if raw := getenv(VarState); raw != "" {
+		if b, err := base64.RawURLEncoding.DecodeString(raw); err == nil {
+			_ = json.Unmarshal(b, s)
+		}
+	}
+	return s
+}
+
+// Push makes f the current frame and keeps the old one for back.
+func (s *State) Push(f Frame) {
+	s.Back = append(s.Back, s.Frame)
+	if len(s.Back) > maxBack {
+		s.Back = s.Back[len(s.Back)-maxBack:]
+	}
+	s.Frame = f
+}
+
+// Pop goes back to the previous frame.
+func (s *State) Pop() bool {
+	if len(s.Back) == 0 {
+		return false
+	}
+	s.Frame = s.Back[len(s.Back)-1]
+	s.Back = s.Back[:len(s.Back)-1]
+	return true
+}
+
+// BaseLookup returns a variable as it was before coswitch changed it.
+func (s *State) BaseLookup(lookup func(string) (string, bool)) func(string) (string, bool) {
+	return func(k string) (string, bool) {
+		if k == "PATH" {
+			v, ok := lookup(k)
+			return RemovePath(v, s.Path), ok
+		}
+		if old, managed := s.Base[k]; managed {
+			if old == nil {
+				return "", false
+			}
+			return *old, true
+		}
+		return lookup(k)
+	}
+}
+
+// Var is one variable the terminal should have; Value nil means unset.
+type Var struct {
+	Name   string
+	Value  *string
+	Secret bool
+	From   string
+}
+
+// Change is one variable going from Old to New (nil: unset).
+type Change struct {
+	Name     string
+	Old, New *string
+	Secret   bool
+	From     string   // the setting behind it; "" when coswitch puts back what was there before
+	Added    []string // for PATH: directories put first
+	Removed  []string // for PATH: directories taken out
+	Internal bool     // one of coswitch's own variables
+}
+
+// Apply moves the terminal to vars and path and returns what changes. Variables coswitch no longer
+// sets go back to the value they had before coswitch.
+func (s *State) Apply(vars []Var, path []string, lookup func(string) (string, bool)) []Change {
+	if s.Base == nil {
+		s.Base = map[string]*string{}
+	}
+	cur := func(k string) *string {
+		if v, ok := lookup(k); ok {
+			return &v
+		}
+		return nil
+	}
+	want := map[string]Var{}
+	for _, v := range vars {
+		want[v.Name] = v
+	}
+	var out []Change
+	for _, k := range sortedKeys(s.Applied) {
+		if _, still := want[k]; !still {
+			out = append(out, Change{Name: k, Old: cur(k), New: s.Base[k], Secret: strings.HasPrefix(s.Applied[k], "sha256:")})
+			delete(s.Base, k)
+		}
+	}
+	applied := map[string]string{}
+	for _, v := range vars {
+		old := cur(v.Name)
+		if _, ok := s.Base[v.Name]; !ok {
+			s.Base[v.Name] = old
+		}
+		out = append(out, Change{Name: v.Name, Old: old, New: v.Value, Secret: v.Secret || strings.HasPrefix(s.Applied[v.Name], "sha256:"), From: v.From})
+		applied[v.Name] = expect(v.Value, v.Secret)
+	}
+	s.Applied = applied
+	if len(s.Path) > 0 || len(path) > 0 {
+		old := cur("PATH")
+		next := PrependPath(RemovePath(deref(old), s.Path), path)
+		c := Change{Name: "PATH", Old: old, New: &next}
+		for _, d := range path {
+			if !contains(s.Path, d) {
+				c.Added = append(c.Added, d)
+			}
+		}
+		for _, d := range s.Path {
+			if !contains(path, d) {
+				c.Removed = append(c.Removed, d)
+			}
+		}
+		out = append(out, c)
+		s.Path = path
+	}
+	if len(s.Base) == 0 {
+		s.Base = nil
+	}
+	internal := map[string]string{VarContext: s.Context, VarPrompt: s.Frame.Prompt()}
+	if s.Expires > 0 {
+		internal[VarExpires] = fmt.Sprint(s.Expires)
+	}
+	if !(s.Frame.Empty() && len(s.Back) == 0 && s.Base == nil && len(s.Path) == 0) {
+		internal[VarState] = s.encode()
+	}
+	for _, k := range []string{VarContext, VarPrompt, VarExpires, VarState} {
+		var v *string
+		if x := internal[k]; x != "" {
+			v = &x
+		}
+		out = append(out, Change{Name: k, Old: cur(k), New: v, Internal: true})
+	}
+	var changed []Change
+	for _, c := range out {
+		if !same(c.Old, c.New) {
+			changed = append(changed, c)
+		}
+	}
+	return changed
+}
+
+// Drift lists the variables whose value changed since coswitch set them.
+func (s *State) Drift(lookup func(string) (string, bool)) []string {
+	var out []string
+	for _, k := range sortedKeys(s.Applied) {
+		want := s.Applied[k]
+		v, ok := lookup(k)
+		got := expect(nil, false)
+		if ok {
+			got = expect(&v, strings.HasPrefix(want, "sha256:"))
+		}
+		if got != want {
+			out = append(out, k)
+		}
+	}
+	if p, _ := lookup("PATH"); len(s.Path) > 0 && !strings.HasPrefix(p+":", strings.Join(s.Path, ":")+":") {
+		out = append(out, "PATH")
+	}
+	return out
+}
+
+func (s *State) encode() string {
+	b, _ := json.Marshal(s)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// expect is what drift compares: the value, or a short hash for a secret.
+func expect(v *string, secret bool) string {
+	if v == nil {
+		return "\x00unset"
+	}
+	if secret {
+		sum := sha256.Sum256([]byte(*v))
+		return "sha256:" + hex.EncodeToString(sum[:8])
+	}
+	return *v
+}
+
+// RemovePath takes one occurrence of each directory out of a PATH value.
+func RemovePath(path string, dirs []string) string {
+	parts := strings.Split(path, ":")
+	for _, d := range dirs {
+		for i, p := range parts {
+			if p == d {
+				parts = append(parts[:i], parts[i+1:]...)
+				break
+			}
+		}
+	}
+	return strings.Join(parts, ":")
+}
+
+func PrependPath(path string, dirs []string) string {
+	if len(dirs) == 0 {
+		return path
+	}
+	if path == "" {
+		return strings.Join(dirs, ":")
+	}
+	return strings.Join(dirs, ":") + ":" + path
+}
+
+func same(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

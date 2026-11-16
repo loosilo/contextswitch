@@ -1,0 +1,160 @@
+package plugins
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Registry is the plugins in use: the built-ins and the user's.
+type Registry struct {
+	List   []Plugin
+	byName map[string]Plugin
+}
+
+func NewRegistry(user []Plugin) *Registry {
+	r := &Registry{byName: map[string]Plugin{}}
+	for _, group := range [][]Plugin{Builtins(), user, Last()} {
+		for _, p := range group {
+			if _, dup := r.byName[p.Name()]; dup {
+				continue // a user plugin cannot replace a built-in
+			}
+			r.List = append(r.List, p)
+			r.byName[p.Name()] = p
+		}
+	}
+	return r
+}
+
+func (r *Registry) Get(name string) Plugin { return r.byName[name] }
+
+var varName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// IsVariable says whether a name is an environment variable's (UPPER_CASE).
+func IsVariable(name string) bool { return varName.MatchString(name) }
+
+// Resolve turns what a person typed into a setting's full name: "namespace" is
+// "kubernetes.namespace", "API_URL" is "env.API_URL". A short name must belong to one plugin only.
+func (r *Registry) Resolve(name string) (string, error) {
+	if plugin, key, ok := strings.Cut(name, "."); ok {
+		p := r.byName[plugin]
+		if p == nil {
+			hint := suggest(plugin, r.names())
+			if hint == "" {
+				hint = " (the plugins are " + strings.Join(r.names(), ", ") + ")"
+			}
+			return "", fmt.Errorf("%s is not a setting: there is no plugin %q%s", name, plugin, hint)
+		}
+		if hasKey(p, key) {
+			return name, nil
+		}
+		var keys []string
+		for _, k := range p.Keys() {
+			keys = append(keys, k.Name)
+		}
+		return "", fmt.Errorf("%s is not a setting: %s has %s%s", name, plugin, strings.Join(keys, ", "), suggest(key, keys))
+	}
+	if IsVariable(name) {
+		return "env." + name, nil
+	}
+	var found []string
+	for _, p := range r.List {
+		for _, k := range p.Keys() {
+			if k.Name == name {
+				found = append(found, p.Name()+"."+name)
+			}
+		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return "", fmt.Errorf("%s is not a setting%s", name, suggest(name, r.AllKeys()))
+	}
+	return "", fmt.Errorf("%s is ambiguous: say %s", name, strings.Join(found, " or "))
+}
+
+// Key returns the description of a setting given by its full name.
+func (r *Registry) Key(full string) (Plugin, Key, bool) {
+	plugin, key, _ := strings.Cut(full, ".")
+	p := r.byName[plugin]
+	if p == nil {
+		return nil, Key{}, false
+	}
+	for _, k := range p.Keys() {
+		if k.Name == key || k.Name == AnyName {
+			return p, k, true
+		}
+	}
+	return p, Key{}, false
+}
+
+func hasKey(p Plugin, key string) bool {
+	for _, k := range p.Keys() {
+		if k.Name == key || (k.Name == AnyName && IsVariable(key)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Registry) names() []string {
+	var out []string
+	for _, p := range r.List {
+		out = append(out, p.Name())
+	}
+	return out
+}
+
+// AllKeys lists every setting's full name and short name, for suggestions and completion.
+func (r *Registry) AllKeys() []string {
+	var out []string
+	for _, p := range r.List {
+		for _, k := range p.Keys() {
+			if k.Name != AnyName {
+				out = append(out, p.Name()+"."+k.Name, k.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// suggest returns ". Did you mean x?" for the closest of the candidates, if one is close.
+func suggest(typed string, candidates []string) string {
+	if s := Closest(typed, candidates); s != "" {
+		return fmt.Sprintf(". Did you mean %s?", s)
+	}
+	return ""
+}
+
+// Closest returns the candidate nearest to typed, or "" if none is near.
+func Closest(typed string, candidates []string) string {
+	best, bestD := "", len(typed)/2+1
+	for _, c := range candidates {
+		if d := distance(typed, c); d < bestD {
+			best, bestD = c, d
+		}
+	}
+	return best
+}
+
+func distance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := []int{i}
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur = append(cur, min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost))
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}

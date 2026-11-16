@@ -1,0 +1,117 @@
+package plugins
+
+import (
+	"errors"
+	"fmt"
+)
+
+// Env sets variables written by hand. Values can use other settings: GARDEN_NAMESPACE:
+// ${kubernetes.namespace}.
+type Env struct{}
+
+func (Env) Name() string  { return "env" }
+func (Env) About() string { return "Any environment variable" }
+func (Env) Keys() []Key {
+	return []Key{{Name: AnyName, Help: "sets the variable NAME; ${setting} in a value is that setting's value",
+		Changes: "NAME", Example: "GARDEN_NAMESPACE: ${kubernetes.namespace}"}}
+}
+
+func (Env) Apply(in *Input, out *Effect) error {
+	for _, kv := range in.Section("env") {
+		out.Set(kv[0], kv[1], "env."+kv[0])
+	}
+	return nil
+}
+
+// ErrNoSecret is what a SecretStore returns for an item it does not have.
+var ErrNoSecret = errors.New("not found")
+
+// Secrets sets variables from the system keychain. The config only names the item.
+type Secrets struct{}
+
+func (Secrets) Name() string { return "secrets" }
+func (Secrets) About() string {
+	return "Variables whose values live in the macOS Keychain or Secret Service"
+}
+func (Secrets) Keys() []Key {
+	return []Key{{Name: AnyName, Help: "sets NAME from the keychain item the value names; `coswitch secret set NAME` adds one",
+		Changes: "NAME", Example: "DB_PASSWORD: acme-dev/db-password"}}
+}
+
+func (Secrets) Apply(in *Input, out *Effect) error {
+	items := in.Section("secrets")
+	if len(items) == 0 {
+		return nil
+	}
+	store, err := in.World.Secrets()
+	if err != nil {
+		return err
+	}
+	for _, kv := range items {
+		v, err := store.Get(kv[1])
+		if errors.Is(err, ErrNoSecret) {
+			return fmt.Errorf("secrets.%s: %s has no item %q. Add it with `coswitch secret set %s`", kv[0], store.Where(), kv[1], kv[0])
+		}
+		if err != nil {
+			return fmt.Errorf("secrets.%s: %w", kv[0], err)
+		}
+		out.SetSecret(kv[0], v, "secrets."+kv[0])
+		out.Note("secrets."+kv[0], store.Where()+" item "+kv[1])
+	}
+	return nil
+}
+
+// Git sets the identity git uses in this terminal, through variables git reads before any config
+// file. `git config --global` is never run.
+type Git struct{}
+
+func (Git) Name() string  { return "git" }
+func (Git) About() string { return "The identity git commits with" }
+func (Git) Keys() []Key {
+	return []Key{
+		{Name: "name", Help: "author and committer name", Changes: "GIT_AUTHOR_NAME, GIT_COMMITTER_NAME", Example: "Ada Lovelace"},
+		{Name: "email", Help: "author and committer email", Changes: "GIT_AUTHOR_EMAIL, GIT_COMMITTER_EMAIL", Example: "ada@work.example"},
+		{Name: "signing_key", Help: "key to sign commits with (user.signingkey)", Changes: "GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0", Example: "~/.ssh/id_work.pub"},
+	}
+}
+
+func (Git) Apply(in *Input, out *Effect) error {
+	if v := in.Get("git", "name"); v != "" {
+		out.Set("GIT_AUTHOR_NAME", v, "git.name")
+		out.Set("GIT_COMMITTER_NAME", v, "git.name")
+	}
+	if v := in.Get("git", "email"); v != "" {
+		out.Set("GIT_AUTHOR_EMAIL", v, "git.email")
+		out.Set("GIT_COMMITTER_EMAIL", v, "git.email")
+	}
+	if v := in.Get("git", "signing_key"); v != "" {
+		out.Set("GIT_CONFIG_COUNT", "1", "git.signing_key")
+		out.Set("GIT_CONFIG_KEY_0", "user.signingkey", "git.signing_key")
+		out.Set("GIT_CONFIG_VALUE_0", expandHome(v, in.World.Home), "git.signing_key")
+	}
+	return nil
+}
+
+// Docker chooses the Docker context for this terminal. `docker context use` is never run.
+type Docker struct{}
+
+func (Docker) Name() string  { return "docker" }
+func (Docker) About() string { return "The Docker engine docker talks to" }
+func (Docker) Keys() []Key {
+	return []Key{{Name: "context", Help: "Docker context (see `docker context ls`)", Changes: "DOCKER_CONTEXT", Example: "colima"}}
+}
+
+func (Docker) Apply(in *Input, out *Effect) error {
+	if v := in.Get("docker", "context"); v != "" {
+		out.Set("DOCKER_CONTEXT", v, "docker.context")
+	}
+	return nil
+}
+
+func (Docker) Choices(in *Input, key string) ([]Choice, error) {
+	b, err := in.World.Run("docker", "context", "ls", "--format", "{{.Name}}")
+	if err != nil {
+		return nil, err
+	}
+	return lines(b), nil
+}

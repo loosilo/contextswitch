@@ -81,7 +81,8 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 
 	path := filepath.Join(in.World.StateDir, "kube", in.Terminal+".yaml")
 	data := kube.Terminal(c, ns, user)
-	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig", About: about(path, name, ns),
+	old, _ := os.ReadFile(path) // nil when there is none
+	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig", About: kube.Describe(old, data),
 		Same: func(old []byte) bool { return kube.SameTerminal(old, data) }})
 	out.Set("KUBECONFIG", strings.Join(append([]string{path}, shared...), string(filepath.ListSeparator)), "kubernetes.context")
 	return nil
@@ -96,24 +97,6 @@ func (Kubernetes) shared(in *Input) []string {
 		files = append(files, eks)
 	}
 	return files
-}
-
-// about says what the terminal's kubeconfig names, and what it named before.
-func about(path, context, ns string) string {
-	s := "kubectl uses context " + context
-	oldCtx, oldNs, had := kube.Current(path)
-	if had && oldCtx != context {
-		s += " (was " + oldCtx + ")"
-	}
-	if ns != "" {
-		s += ", namespace " + ns
-		if had && oldNs != ns && oldCtx == context {
-			s += " (was " + orDefault(oldNs) + ")"
-		}
-	} else if had && oldNs != "" && oldCtx == context {
-		s += ", namespace default (was " + oldNs + ")"
-	}
-	return s
 }
 
 func (k Kubernetes) Choices(in *Input, key string) ([]Choice, error) {

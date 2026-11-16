@@ -7,6 +7,7 @@ package kube
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -135,20 +136,133 @@ func CurrentOf(b []byte) (context, namespace string, ok bool) {
 	return c.CurrentContext, "", true
 }
 
-// SameTerminal says whether two terminal kubeconfigs make kubectl do the same: the same context,
-// namespace and sign-in, however kubectl has formatted the file since.
+// SameTerminal says whether two kubeconfigs mean the same to kubectl: every context, cluster, user
+// and sign-in, however kubectl has formatted or reordered the file since.
 func SameTerminal(a, b []byte) bool {
-	ca, na, oka := CurrentOf(a)
-	cb, nb, okb := CurrentOf(b)
-	return oka && okb && ca == cb && na == nb && signIn(a) == signIn(b)
+	ma, oka := meaning(a)
+	mb, okb := meaning(b)
+	return oka && okb && reflect.DeepEqual(ma, mb)
 }
 
-func signIn(b []byte) string {
-	var c config
-	if yaml.Unmarshal(b, &c) != nil || len(c.Users) == 0 {
-		return ""
+// meaning is a kubeconfig without its formatting: comments, key order, the order of named entries,
+// and empty values (kubectl adds `preferences: {}` and the like when it rewrites a file) are gone.
+func meaning(b []byte) (any, bool) {
+	var v any
+	if yaml.Unmarshal(b, &v) != nil {
+		return nil, false
 	}
-	return c.Users[0].Name + "|" + Profile(c.Users[0].User)
+	return prune(v), true
+}
+
+func prune(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for k, e := range x {
+			if p := prune(e); p != nil {
+				out[k] = p
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case []any:
+		named := map[string]any{} // kubeconfig lists are keyed by name; their order means nothing
+		var list []any
+		for _, e := range x {
+			p := prune(e)
+			if p == nil {
+				continue
+			}
+			list = append(list, p)
+			if m, ok := p.(map[string]any); ok {
+				if n, ok := m["name"].(string); ok {
+					named[n] = m
+				}
+			}
+		}
+		switch {
+		case len(list) == 0:
+			return nil
+		case len(named) == len(list):
+			return named
+		}
+		return list
+	case string:
+		if x == "" {
+			return nil
+		}
+	case nil:
+		return nil
+	}
+	return v
+}
+
+// Describe says what a terminal's kubeconfig makes kubectl use, with what it was in the file it
+// replaces (old is nil when there is none). Within the same context, a changed cluster, user or
+// sign-in is named too: that is kubectl having been pointed elsewhere.
+func Describe(old, data []byte) string {
+	ctx, entry, users := parsed(data)
+	s := "kubectl uses context " + ctx
+	if old == nil {
+		return s + ", namespace " + orDefault(entry.Namespace)
+	}
+	oldCtx, oldEntry, oldUsers := parsed(old)
+	same := oldCtx == ctx
+	if !same {
+		s += " (was " + orNone(oldCtx) + ")"
+	}
+	if same && oldEntry.Cluster != entry.Cluster {
+		s += ", cluster " + entry.Cluster + " (was " + orNone(oldEntry.Cluster) + ")"
+	}
+	if same && oldEntry.User != entry.User {
+		s += ", user " + entry.User + " (was " + orNone(oldEntry.User) + ")"
+	}
+	s += ", namespace " + orDefault(entry.Namespace)
+	if same && orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
+		s += " (was " + orDefault(oldEntry.Namespace) + ")"
+	}
+	if same && !reflect.DeepEqual(prune(oldUsers), prune(users)) {
+		s += ", with the sign-in coswitch set up (was another)"
+	}
+	if same && !strings.Contains(s, "(was ") && !SameTerminal(old, data) {
+		s += " (other entries of the file were changed)"
+	}
+	return s
+}
+
+type contextEntry struct{ Cluster, User, Namespace string }
+
+func parsed(b []byte) (current string, entry contextEntry, users any) {
+	var c config
+	if yaml.Unmarshal(b, &c) != nil {
+		return "", entry, nil
+	}
+	for _, x := range c.Contexts {
+		if x.Name == c.CurrentContext {
+			entry = contextEntry{x.Context.Cluster, x.Context.User, x.Context.Namespace}
+		}
+	}
+	var signIns []any // what each user entry signs in with, whatever it is named
+	for _, u := range c.Users {
+		signIns = append(signIns, u.User)
+	}
+	return c.CurrentContext, entry, signIns
+}
+
+func orDefault(ns string) string {
+	if ns == "" {
+		return "default"
+	}
+	return ns
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 // Using is what kubectl uses with these files: the current context and its namespace ("default"

@@ -123,11 +123,9 @@ func (a *app) showTerminal(asJSON bool) error {
 	}
 	drift := a.state.Drift(a.lookup)
 	var fileDrift []string
-	for _, file := range p.effect.Files {
-		if old, err := os.ReadFile(file.Path); err != nil || string(old) != string(file.Data) {
-			if strings.Contains(file.About, "(was ") {
-				fileDrift = append(fileDrift, a.short(file.Path)+" now names something else; coswitch would write: "+file.About)
-			}
+	for _, c := range a.fileChanges(p.effect.Files) {
+		if !c.removed {
+			fileDrift = append(fileDrift, fmt.Sprintf("%s was changed outside coswitch. `coswitch use %s` makes it: %s", a.short(c.Path), f.Context, c.About))
 		}
 	}
 	if asJSON {

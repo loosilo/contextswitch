@@ -245,10 +245,9 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 	}
 	if equalSets(cur.Set, next.Set) {
-		for _, h := range header {
-			fmt.Fprintln(a.stderr, h)
-		}
-		return nil
+		// Nothing to change in the settings, but what they drive may have drifted: set it again, and
+		// say so only if something was off.
+		return a.switchTo("set", next, switchOpts{header: header, quiet: true})
 	}
 	header = append(header, a.askKubectl(cur, next, saved)...)
 	footer := "No context: these settings live in this terminal only. Undo: coswitch back. Keep them as a context: coswitch save NAME"

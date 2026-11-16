@@ -30,10 +30,18 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 			continue
 		}
 		from := a.source(p, c.From)
-		if c.Name == "PATH" && len(c.Added) > 0 {
+		line := a.changeLine(c)
+		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
+			var first []string
+			for _, d := range p.effect.Path {
+				first = append(first, a.short(d.Path))
+			}
+			line = a.paint("33", "~") + " PATH puts " + strings.Join(first, " ") + " first again"
+		}
+		if c.Name == "PATH" && len(p.effect.Path) > 0 {
 			from = a.pathSource(p)
 		}
-		rows = append(rows, [2]string{a.changeLine(c), from})
+		rows = append(rows, [2]string{line, from})
 	}
 	for _, f := range files {
 		switch {

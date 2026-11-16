@@ -43,3 +43,56 @@ func TestFirstDefinitionWins(t *testing.T) {
 		t.Errorf("%+v", f)
 	}
 }
+
+func TestSameTerminalComparesMeaning(t *testing.T) {
+	user := map[string]any{"exec": map[string]any{"command": "aws", "env": []any{map[string]any{"name": "AWS_PROFILE", "value": "dev/Admin"}}}}
+	base := Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "orders", user)
+
+	// kubectl's own rewrite: other key order, an empty preferences, no comment.
+	reformatted := []byte(`kind: Config
+apiVersion: v1
+preferences: {}
+users:
+- user:
+    exec:
+      env:
+      - value: dev/Admin
+        name: AWS_PROFILE
+      command: aws
+  name: u1
+contexts:
+- context:
+    namespace: orders
+    user: u1
+    cluster: c1
+  name: dev
+current-context: dev
+`)
+	if !SameTerminal(base, reformatted) {
+		t.Error("a reformatted file counts as changed")
+	}
+	for what, other := range map[string][]byte{
+		"cluster":   Terminal(Context{Name: "dev", Cluster: "c2", User: "u1"}, "orders", user),
+		"user":      Terminal(Context{Name: "dev", Cluster: "c1", User: "u2"}, "orders", user),
+		"namespace": Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "payments", user),
+		"sign-in":   Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "orders", WithProfile(user, "dev/ReadOnly")),
+	} {
+		if SameTerminal(base, other) {
+			t.Errorf("a different %s counts as the same", what)
+		}
+	}
+	for old, want := range map[string]string{
+		string(Terminal(Context{Name: "dev", Cluster: "c2", User: "u1"}, "orders", user)):                   "kubectl uses context dev, cluster c1 (was c2), namespace orders",
+		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u2"}, "orders", user)):                   "kubectl uses context dev, user u1 (was u2), namespace orders",
+		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "payments", user)):                 "kubectl uses context dev, namespace orders (was payments)",
+		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "orders", WithProfile(user, "x"))): "kubectl uses context dev, namespace orders, with the sign-in coswitch set up (was another)",
+		string(Terminal(Context{Name: "prod", Cluster: "c9", User: "u9"}, "", user)):                        "kubectl uses context dev (was prod), namespace orders",
+	} {
+		if got := Describe([]byte(old), base); got != want {
+			t.Errorf("Describe = %q, want %q", got, want)
+		}
+	}
+	if got := Describe(reformatted, base); got != "kubectl uses context dev, namespace orders" {
+		t.Errorf("Describe of a reformatted file = %q", got)
+	}
+}

@@ -36,6 +36,13 @@ const local = `contexts:
       context: rancher-desktop
       namespace: orders
       kubectl_namespace: ${kubernetes.namespace}
+  drift-local:
+    aws:
+      profile: local
+    versions:
+      python: "3.11"
+    env:
+      VISIBLE: plain-value
   plain:
     env:
       A: b

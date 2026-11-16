@@ -22,11 +22,18 @@ stop
 docker run -d --name "$name" -p 4566:4566 -v /var/run/docker.sock:/var/run/docker.sock \
 	-e FLOCI_SERVICES_UI_ENABLED=false -e FLOCI_SERVICES_SSOOIDC_LOCAL_PRINCIPAL_ID=$principal \
 	floci/floci:2.5.0 >/dev/null
-for _ in $(seq 60); do curl -sf localhost:4566/_floci/health >/dev/null && break; sleep 1; done
+deadline=$(($(date +%s) + 30))
+until curl --connect-timeout 1 --max-time 2 -sf localhost:4566/_floci/health >/dev/null; do
+	if [ "$(date +%s)" -ge "$deadline" ]; then
+		echo "Floci is not healthy at localhost:4566 after 30s; check docker logs $name" >&2
+		exit 1
+	fi
+	sleep 1
+done
 
 export AWS_ENDPOINT_URL=http://localhost:4566 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test
-export AWS_REGION=eu-west-1 AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_PAGER=
-aws() { command aws "$@" --output text; }
+export AWS_REGION=eu-west-1 AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_PAGER= AWS_MAX_ATTEMPTS=1
+aws() { command aws "$@" --cli-connect-timeout 2 --cli-read-timeout 5 --output text; }
 
 aws organizations create-organization --feature-set ALL >/dev/null
 instance=$(aws sso-admin list-instances --query 'Instances[0].InstanceArn')
@@ -43,10 +50,10 @@ account() { # name, roles...
 	echo "$id"
 }
 cluster() { # account id, name
-	AWS_ACCESS_KEY_ID=$1 command aws iam create-role --role-name eks-cluster --output text --query Role.Arn \
+	AWS_ACCESS_KEY_ID=$1 command aws --cli-connect-timeout 2 --cli-read-timeout 5 iam create-role --role-name eks-cluster --output text --query Role.Arn \
 		--assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"eks.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
 	subnet=$(AWS_ACCESS_KEY_ID=$1 aws ec2 describe-subnets --query 'Subnets[0].SubnetId')
-	AWS_ACCESS_KEY_ID=$1 aws eks create-cluster --name "$2" --role-arn "arn:aws:iam::$1:role/eks-cluster" \
+	AWS_ACCESS_KEY_ID=$1 command aws --cli-connect-timeout 2 --cli-read-timeout 30 eks create-cluster --name "$2" --role-arn "arn:aws:iam::$1:role/eks-cluster" \
 		--resources-vpc-config "subnetIds=$subnet" >/dev/null
 }
 
@@ -56,9 +63,14 @@ prod=$(account acme-prod "$admin" "$readonly")
 cluster "$dev" api
 cluster "$prod" api
 for id in $dev $prod; do
-	for _ in $(seq 120); do
+	deadline=$(($(date +%s) + 45))
+	while :; do
 		[ "$(AWS_ACCESS_KEY_ID=$id aws eks describe-cluster --name api --query cluster.status)" = ACTIVE ] && break
-		sleep 2
+		if [ "$(date +%s)" -ge "$deadline" ]; then
+			echo "Floci EKS cluster api in account $id is not ACTIVE after 45s; check docker logs $name" >&2
+			exit 1
+		fi
+		sleep 1
 	done
 done
 echo "acme-dev=$dev acme-staging=$staging acme-prod=$prod"

@@ -23,8 +23,22 @@ for tool in aws kubectl; do
 	[ -n "$path" ] || path=$(command -v $tool || true)
 	if [ -n "$path" ]; then ln -sf "$path" "$dir/bin/$tool"; else echo "sandbox: no $tool (set \$$(echo $tool | tr a-z A-Z))" >&2; fi
 done
+# Floci 2.5 rejects the dynamic loopback redirect used by the CLI's PKCE flow.
+# Keep the real CLI, using its device flow when that option exists (AWS CLI 2.22+).
+if [ -x "$dir/bin/aws" ]; then
+	version=$("$dir/bin/aws" --version 2>&1)
+	version=${version#aws-cli/}
+	major=${version%%.*}
+	minor=${version#*.}
+	minor=${minor%%.*}
+	if [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -ge 22 ]; }; then
+		mv "$dir/bin/aws" "$dir/bin/aws-real"
+		cp "$repo/e2e/aws-device-login.sh" "$dir/bin/aws"
+		chmod +x "$dir/bin/aws"
+	fi
+fi
 # The device page of Floci's sign-in: opening it approves the code.
-printf '#!/bin/sh\ncurl -sf "$1" >/dev/null\n' > "$dir/bin/approve-sso"
+cp "$repo/e2e/approve-sso.sh" "$dir/bin/approve-sso"
 chmod +x "$dir/bin/approve-sso"
 
 cat > "$home/.aws/config" <<'INI'
@@ -90,7 +104,8 @@ BASH
 
 cat > "$dir/env.sh" <<ENV
 export HOME='$home' ZDOTDIR='$home' PATH='$dir/bin:/usr/bin:/bin:/usr/sbin:/sbin'
-export AWS_ENDPOINT_URL=http://localhost:4566 BROWSER='$dir/bin/approve-sso %s' COSWITCH_KEYCHAIN='$keychain'
+export AWS_ENDPOINT_URL=http://localhost:4566 BROWSER='$dir/bin/approve-sso' COSWITCH_KEYCHAIN='$keychain'
+export AWS_MAX_ATTEMPTS=1 AWS_PAGER=
 export HOMEBREW_PREFIX='$dir/brew' MISE_DATA_DIR='$dir/mise' SHELL=/bin/zsh TERM=xterm-256color EDITOR=vi
 unset KUBECONFIG AWS_PROFILE AWS_CONFIG_FILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY COSWITCH_STATE COSWITCH_CONTEXT COSWITCH_PROMPT
 unset COSWITCH_CONFIG XDG_CONFIG_HOME XDG_STATE_HOME VIRTUAL_ENV

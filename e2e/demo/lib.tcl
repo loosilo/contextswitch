@@ -6,7 +6,8 @@ log_user 0
 
 proc term {name} {
 	global spawn_id spawn_out terms
-	spawn -noecho env DEMO_PROMPT=$name zsh -i
+	# Keep machine-wide completion setup and its prompts out of the sandbox.
+	spawn -noecho env DEMO_PROMPT=$name zsh -d -i
 	stty rows 34 columns 110 < $spawn_out(slave,name)
 	set terms($name) $spawn_id
 	close [open "$::env(REC)/$name.raw" w]
@@ -25,7 +26,7 @@ proc wait_prompt {name} {
 	global terms
 	expect {
 		-i $terms($name) -re "\033\\\[6n" { keep $name $expect_out(buffer); send -i $terms($name) "\033\[1;1R"; exp_continue }
-		-i $terms($name) -re "$name\[^\n\]*% " { keep $name $expect_out(buffer) }
+		-i $terms($name) -re "$name\[^\n\]*\[%#] " { keep $name $expect_out(buffer) }
 		-i $terms($name) timeout { puts stderr "timeout waiting for the $name prompt"; exit 1 }
 	}
 }

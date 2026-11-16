@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 var escapes = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\r`)
@@ -26,11 +27,12 @@ func terminal(t *testing.T, script string) string {
 	dir := t.TempDir()
 	lib, _ := filepath.Abs("demo/lib.tcl")
 	path := filepath.Join(dir, "t.exp")
-	os.WriteFile(path, []byte("source "+lib+"\nterm a\n"+script), 0o600)
+	os.WriteFile(path, []byte("source "+lib+"\nlog_user 1\nterm a\n"+script), 0o600)
 	cmd := exec.Command("sh", "-c", ". "+world+"/env.sh; exec expect "+path)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "REC=" + dir}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("expect: %v\n%s", err, out)
+	if out, err := boundedOutput(cmd, 30*time.Second); err != nil {
+		raw, _ := os.ReadFile(filepath.Join(dir, "a.raw"))
+		t.Fatalf("expect: %v\n%s\n%s", err, out, escapes.ReplaceAllString(string(raw), ""))
 	}
 	b, _ := os.ReadFile(filepath.Join(dir, "a.raw"))
 	return escapes.ReplaceAllString(string(b), "")

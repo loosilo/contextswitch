@@ -7,6 +7,7 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,33 +26,56 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	if _, err := http.Get("http://localhost:4566/_floci/health"); err == nil {
+	if err := flociHealth("http://localhost:4566/_floci/health", 2*time.Second); err == nil {
 		flociUp = true
+	} else if os.Getenv("COSWITCH_REQUIRE_FLOCI") == "1" {
+		fmt.Printf("%v; run e2e/floci/start.sh\n", err)
+		os.Exit(1)
 	} else {
-		fmt.Println("Floci is not running, so the tests that need AWS are skipped (start it with e2e/floci/start.sh)")
+		fmt.Printf("%v; AWS tests need e2e/floci/start.sh\n", err)
 	}
+
 	dir, err := os.MkdirTemp("", "coswitch-e2e-")
 	if err != nil {
 		panic(err)
 	}
 	world = dir
-	out, err := exec.Command("./sandbox.sh", dir).CombinedOutput()
+	setup := exec.Command("./sandbox.sh", dir)
+	out, err := boundedOutput(setup, 60*time.Second)
 	if err != nil {
 		fmt.Printf("sandbox: %v\n%s", err, out)
 		os.Exit(1)
 	}
 	code := m.Run()
 	if kc := filepath.Join(dir, "coswitch.keychain-db"); fileExists(kc) {
-		exec.Command("security", "delete-keychain", kc).Run()
+		boundedOutput(exec.Command("security", "delete-keychain", kc), 5*time.Second)
 	}
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+func flociHealth(url string, limit time.Duration) error {
+	client := &http.Client{Timeout: limit}
+	resp, err := client.Get(url)
+	if err != nil {
+		return fmt.Errorf("Floci is not ready at %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Floci is not ready at %s: HTTP %d", url, resp.StatusCode)
+	}
+	return nil
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // run runs a script in a new terminal of the given shell, with coswitch's shell function.
 func run(t *testing.T, shell, script string) (string, int) {
+	t.Helper()
+	return runWithTimeout(t, shell, script, 30*time.Second)
+}
+
+func runWithTimeout(t *testing.T, shell, script string, limit time.Duration) (string, int) {
 	t.Helper()
 	pre := fmt.Sprintf(". %s/env.sh\neval \"$(coswitch init %s)\"\n", world, shell)
 	args := []string{"-f", "-c", pre + script}
@@ -59,19 +84,40 @@ func run(t *testing.T, shell, script string) (string, int) {
 	}
 	cmd := exec.Command(shell, args...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	out, err := cmd.CombinedOutput()
+	out, err := boundedOutput(cmd, limit)
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
 		code = ee.ExitCode()
 	} else if err != nil {
-		t.Fatal(err)
+		t.Fatalf("%s: %v\n%s", script, err, out)
 	}
 	return string(out), code
 }
 
+// boundedOutput kills the whole shell's process group, including aws and kubectl children.
+func boundedOutput(cmd *exec.Cmd, limit time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	bounded := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
+	bounded.Env, bounded.Dir, bounded.Stdin = cmd.Env, cmd.Dir, cmd.Stdin
+	bounded.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	bounded.Cancel = func() error { return syscall.Kill(-bounded.Process.Pid, syscall.SIGKILL) }
+	bounded.WaitDelay = time.Second
+	out, err := bounded.CombinedOutput()
+	if ctx.Err() != nil {
+		return out, fmt.Errorf("command exceeded %s: %s", limit, strings.Join(cmd.Args, " "))
+	}
+	return out, err
+}
+
 func must(t *testing.T, shell, script string) string {
 	t.Helper()
-	out, code := run(t, shell, script)
+	return mustWithTimeout(t, shell, script, 30*time.Second)
+}
+
+func mustWithTimeout(t *testing.T, shell, script string, limit time.Duration) string {
+	t.Helper()
+	out, code := runWithTimeout(t, shell, script, limit)
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
@@ -124,6 +170,7 @@ func writeConfig(t *testing.T, text string) {
 }
 
 var discovered bool
+var discoveryStarted bool
 
 // discover runs once: it signs in through Floci and writes the profiles and clusters.
 func discover(t *testing.T) {
@@ -134,7 +181,16 @@ func discover(t *testing.T) {
 	if discovered {
 		return
 	}
-	out := must(t, "zsh", "coswitch discover")
+	for _, tool := range []string{"aws", "kubectl"} {
+		if !fileExists(filepath.Join(world, "bin", tool)) {
+			t.Fatalf("Floci tests need %s on PATH or $%s set to its binary; then run go test ./e2e again", tool, strings.ToUpper(tool))
+		}
+	}
+	if discoveryStarted {
+		t.Fatal("Floci discovery failed earlier; see the first discovery failure above")
+	}
+	discoveryStarted = true
+	out := mustWithTimeout(t, "zsh", "coswitch discover", 45*time.Second)
 	contains(t, out, "Successfully logged into Start URL", "+ acme-dev/AdministratorAccess", "+ acme-prod/ReadOnly",
 		"+ acme-staging/AdministratorAccess", "2 EKS clusters", "acme-dev/api", "acme-prod/api")
 	must(t, "zsh", "coswitch use acme-dev >/dev/null 2>&1 && for ns in orders payments; do kubectl create namespace $ns --dry-run=client -o yaml | kubectl apply -f - >/dev/null; done")

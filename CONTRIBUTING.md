@@ -1,0 +1,44 @@
+# Contributing
+
+## Where things are
+
+| Path | What it is |
+| --- | --- |
+| `internal/plugins/` | One file per part of a context (`aws.go`, `kubernetes.go`, `versions.go`, ...), all behind the `Plugin` interface in `plugin.go`. `external.go` runs your own plugins |
+| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `show.go`, `run.go`, `edit.go`, `secret.go`, `discover.go`, `panel.go`. `plan.go` turns a context into changes, `print.go` prints them |
+| `internal/config/` | Reads and edits `config.yaml`, and fills in `${...}` |
+| `internal/terminal/` | A terminal's state (kept in its own `COSWITCH_STATE` variable) and the shell function |
+| `internal/aws/`, `internal/kube/` | The AWS CLI's files and SSO discovery; kubeconfig files |
+| `internal/secret/` | The macOS Keychain and Secret Service |
+| `internal/ui/` | The picker and the panel |
+
+A plugin never changes anything itself. `Apply` says which variables, `PATH` entries and files a terminal
+needs; the caller writes them, so `coswitch show` can print the same changes without making them.
+
+## Testing
+
+```sh
+go test ./...                   # unit tests
+e2e/floci/start.sh              # then go test ./e2e/ runs the end-to-end tests
+e2e/floci/start.sh stop
+```
+
+The end-to-end tests run coswitch in real zsh and bash, with the real `aws` CLI and `kubectl`, against
+[Floci](https://github.com/floci-io/floci), a local AWS emulator. `start.sh` gives it an organization with
+IAM Identity Center and two EKS clusters, which are real k3s servers in Docker. They need Docker, the AWS
+CLI v2 and kubectl (set `$KUBECTL` if it is not on your `PATH`). Without Floci running they are skipped.
+
+To try coswitch by hand in the same made-up world:
+
+```sh
+e2e/sandbox.sh /tmp/cs && . /tmp/cs/env.sh && zsh -i
+```
+
+It has a `HOME` of its own and a throwaway keychain, so nothing of yours is read or changed.
+`e2e/demo/interactive.exp` drives the picker and the panel with `expect`, and `e2e/render` turns the
+recording into the screens a terminal showed.
+
+## Pull requests
+
+Say what was wrong or missing and what changed, in a few sentences. Run `go vet ./...`, `gofmt -l .` and
+the tests first.

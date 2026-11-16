@@ -17,10 +17,11 @@ mkdir -p "$dir/bin" "$home/.aws" "$home/.kube"
 
 (cd "$repo" && go build -o "$dir/bin/coswitch" ./cmd/coswitch)
 # $AWS and $KUBECTL name the binaries when they are not on PATH as aws and kubectl.
-ln -sf "${AWS:-$(command -v aws)}" "$dir/bin/aws"
-ln -sf "${KUBECTL:-$(command -v kubectl)}" "$dir/bin/kubectl"
+# Without them, only what needs no AWS or cluster works.
 for tool in aws kubectl; do
-	[ -x "$dir/bin/$tool" ] || { echo "sandbox: $tool is not installed (or set \$$(echo $tool | tr a-z A-Z))" >&2; exit 1; }
+	path=$(eval echo "\${$(echo $tool | tr a-z A-Z):-}")
+	[ -n "$path" ] || path=$(command -v $tool || true)
+	if [ -n "$path" ]; then ln -sf "$path" "$dir/bin/$tool"; else echo "sandbox: no $tool (set \$$(echo $tool | tr a-z A-Z))" >&2; fi
 done
 # The device page of Floci's sign-in: opening it approves the code.
 printf '#!/bin/sh\ncurl -sf "$1" >/dev/null\n' > "$dir/bin/approve-sso"

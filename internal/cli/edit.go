@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,17 +29,18 @@ With no config yet, it starts from one that explains every key.`,
 			path := config.DefaultPath(a.home)
 			old, err := config.Load(path)
 			if err != nil {
-				// A broken file can still be opened, to fix it.
-				old = &config.Config{Path: path, Contexts: map[string]*config.Context{}}
+				// A file that does not read is opened as it is, to fix it; it is never replaced.
+				fmt.Fprintf(a.stderr, "coswitch: %s\n", a.shortValue(err.Error()))
+				old = nil
 			}
-			if !old.Exists {
+			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 				if err := safefile.Write(path, []byte(a.defaultConfig()), 0o600); err != nil {
 					return err
 				}
 				fmt.Fprintf(a.stderr, "Created %s, with every key explained in comments.\n", a.short(path))
 			}
 			line := 0
-			if len(args) == 1 {
+			if len(args) == 1 && old != nil {
 				if ctx := old.Contexts[args[0]]; ctx != nil {
 					line = ctx.Line
 				}
@@ -126,6 +128,10 @@ func ask(prompt string, yes bool) bool {
 
 // printConfigChanges says what an edit changed, context by context.
 func (a *app) printConfigChanges(old, next *config.Config) {
+	if old == nil || !old.Exists {
+		fmt.Fprintf(a.stderr, "Saved %s; it reads correctly now.\n", a.short(next.Path))
+		return
+	}
 	fmt.Fprintf(a.stderr, "Saved %s.\n", a.short(next.Path))
 	touched := false
 	for _, name := range next.Order {
@@ -139,11 +145,11 @@ func (a *app) printConfigChanges(old, next *config.Config) {
 			nv, nOK := n.Settings[k]
 			switch {
 			case !oOK:
-				fmt.Fprintf(a.stderr, "  %s: + %s = %s\n", name, k, nv)
+				fmt.Fprintf(a.stderr, "  %s: + %s = %s\n", name, k, shownSetting(k, nv))
 			case !nOK:
-				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, ov)
+				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, shownSetting(k, ov))
 			case ov != nv:
-				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, ov, nv)
+				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, shownSetting(k, ov), shownSetting(k, nv))
 			default:
 				continue
 			}

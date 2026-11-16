@@ -3,7 +3,7 @@
 //
 //	e2e/floci/start.sh && go test ./e2e/
 //
-// Without Floci the tests are skipped.
+// Without Floci, the tests that need AWS are skipped.
 package e2e
 
 import (
@@ -18,12 +18,16 @@ import (
 	"time"
 )
 
-var world string // the sandbox directory
+var (
+	world   string // the sandbox directory
+	flociUp bool
+)
 
 func TestMain(m *testing.M) {
-	if _, err := http.Get("http://localhost:4566/_floci/health"); err != nil {
-		fmt.Println("skipping e2e: Floci is not running (start it with e2e/floci/start.sh)")
-		os.Exit(0)
+	if _, err := http.Get("http://localhost:4566/_floci/health"); err == nil {
+		flociUp = true
+	} else {
+		fmt.Println("Floci is not running, so the tests that need AWS are skipped (start it with e2e/floci/start.sh)")
 	}
 	dir, err := os.MkdirTemp("", "coswitch-e2e-")
 	if err != nil {
@@ -97,7 +101,7 @@ contexts:
     versions:
       python: "3.11"
     env:
-      GARDEN_NAMESPACE: ${kubernetes.namespace}
+      APP_NAMESPACE: ${kubernetes.namespace}
   acme-prod:
     extends: acme-dev
     confirm: true
@@ -124,6 +128,9 @@ var discovered bool
 // discover runs once: it signs in through Floci and writes the profiles and clusters.
 func discover(t *testing.T) {
 	t.Helper()
+	if !flociUp {
+		t.Skip("needs Floci: e2e/floci/start.sh")
+	}
 	if discovered {
 		return
 	}
@@ -159,13 +166,13 @@ func TestSwitchChangeUndo(t *testing.T) {
 			out := must(t, shell, `cd `+tmp+`
 env | sort > before.env
 coswitch use acme-dev
-echo "== $AWS_PROFILE $GARDEN_NAMESPACE $(kubectl config current-context) $(python)"
+echo "== $AWS_PROFILE $APP_NAMESPACE $(kubectl config current-context) $(python)"
 kubectl get namespace orders -o name
 aws sts get-caller-identity --query Arn --output text
 coswitch set namespace=payments
-echo "== $GARDEN_NAMESPACE $(kubectl config view --minify -o 'jsonpath={..namespace}') $COSWITCH_PROMPT"
+echo "== $APP_NAMESPACE $(kubectl config view --minify -o 'jsonpath={..namespace}') $COSWITCH_PROMPT"
 coswitch back
-echo "== $GARDEN_NAMESPACE $COSWITCH_PROMPT"
+echo "== $APP_NAMESPACE $COSWITCH_PROMPT"
 coswitch off
 env | sort > after.env
 diff before.env after.env && echo "== same"
@@ -174,14 +181,14 @@ diff before.env after.env && echo "== same"
 				"Switched this terminal to acme-dev: day to day.",
 				"+ AWS_PROFILE=acme-dev/AdministratorAccess",
 				"aws.profile, signed in",
-				"+ GARDEN_NAMESPACE=orders",
-				"env.GARDEN_NAMESPACE = ${kubernetes.namespace}",
+				"+ APP_NAMESPACE=orders",
+				"env.APP_NAMESPACE = ${kubernetes.namespace}",
 				"signs in as acme-dev/AdministratorAccess",
 				"== acme-dev/AdministratorAccess orders acme-dev/api Python 3.11.9",
 				"namespace/orders",
 				"assumed-role/AWSReservedSSO_AdministratorAccess",
 				"Set kubernetes.namespace to payments in this terminal only (was orders).",
-				"~ GARDEN_NAMESPACE=payments (was orders)",
+				"~ APP_NAMESPACE=payments (was orders)",
 				"namespace payments (was orders)",
 				"Context acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save",
 				"== payments payments acme-dev*",

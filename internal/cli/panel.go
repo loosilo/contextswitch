@@ -78,13 +78,17 @@ func (d panelData) Rows(context string) ([]ui.PanelRow, string) {
 	}
 	notes := map[string]string{}
 	problem := ""
+	show := func(k, v string) string { return shownSetting(k, v) }
 	if p, err := a.plan(terminal.Frame{Context: context}, a.state.BaseLookup(a.lookup), "panel"); err != nil {
 		problem = err.Error()
 	} else {
-		notes = p.effect.Notes
+		for k, v := range p.effect.Notes {
+			notes[k] = v
+		}
+		show = p.show
 		for k, v := range p.settings {
 			if len(config.Refs(raw[k])) > 0 {
-				notes[k] = strings.TrimSpace("= " + v + " " + notes[k])
+				notes[k] = strings.TrimSpace("= " + p.show(k, v) + " " + notes[k])
 			}
 		}
 	}
@@ -95,13 +99,13 @@ func (d panelData) Rows(context string) ([]ui.PanelRow, string) {
 			if k.Name == plugins.AnyName {
 				for _, full := range sortedKeys(raw) {
 					if name, ok := strings.CutPrefix(full, pl.Name()+"."); ok {
-						rows = append(rows, ui.PanelRow{Plugin: pl.Name(), Key: full, Value: raw[full], Note: notes[full], Help: strings.ReplaceAll(help, "NAME", name)})
+						rows = append(rows, ui.PanelRow{Plugin: pl.Name(), Key: full, Value: show(full, raw[full]), Note: notes[full], Help: strings.ReplaceAll(help, "NAME", name)})
 					}
 				}
 				continue
 			}
 			full := pl.Name() + "." + k.Name
-			rows = append(rows, ui.PanelRow{Plugin: pl.Name(), Key: full, Value: raw[full], Note: notes[full], Help: help})
+			rows = append(rows, ui.PanelRow{Plugin: pl.Name(), Key: full, Value: show(full, raw[full]), Note: notes[full], Help: help})
 		}
 	}
 	return rows, problem
@@ -128,7 +132,7 @@ func (d panelData) Save(context, key, value string) (string, error) {
 	if err := a.load(); err != nil {
 		return "", err
 	}
-	msg := fmt.Sprintf("Saved %s: %s in %s (was %s).", key, value, context, orNone(old))
+	msg := fmt.Sprintf("Saved %s: %s in %s (was %s).", key, shownSetting(key, value), context, orNone(shownSetting(key, old)))
 	if context == a.state.Context {
 		msg += " `coswitch use " + context + "` applies it here."
 	}

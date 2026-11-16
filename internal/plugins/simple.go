@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Env sets variables written by hand. Values can use other settings: GARDEN_NAMESPACE:
+// Env sets variables written by hand. Values can use other settings, as in APP_NAMESPACE:
 // ${kubernetes.namespace}.
 type Env struct{}
 
@@ -14,7 +14,7 @@ func (Env) Name() string  { return "env" }
 func (Env) About() string { return "Any environment variable" }
 func (Env) Keys() []Key {
 	return []Key{{Name: AnyName, Help: "sets the variable NAME; ${setting} in a value is that setting's value",
-		Changes: "NAME", Example: "GARDEN_NAMESPACE: ${kubernetes.namespace}"}}
+		Changes: "NAME", Example: "APP_NAMESPACE: ${kubernetes.namespace}"}}
 }
 
 func (Env) Apply(in *Input, out *Effect) error {

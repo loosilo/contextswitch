@@ -71,6 +71,21 @@ func Load(getenv func(string) string) *State {
 	return s
 }
 
+// Copy returns a state that can be changed without changing s, for previews.
+func (s *State) Copy() *State {
+	c := *s
+	c.Back = append([]Frame(nil), s.Back...)
+	c.Path = append([]string(nil), s.Path...)
+	c.Base, c.Applied = map[string]*string{}, map[string]string{}
+	for k, v := range s.Base {
+		c.Base[k] = v
+	}
+	for k, v := range s.Applied {
+		c.Applied[k] = v
+	}
+	return &c
+}
+
 // Push makes f the current frame and keeps the old one for back.
 func (s *State) Push(f Frame) {
 	s.Back = append(s.Back, s.Frame)

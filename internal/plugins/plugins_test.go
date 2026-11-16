@@ -125,3 +125,32 @@ func TestExternalPlugin(t *testing.T) {
 		t.Errorf("vars %+v", e.Vars)
 	}
 }
+
+func TestKubectlFollowsOnlyWhenAsked(t *testing.T) {
+	w := world(t)
+	os.MkdirAll(filepath.Join(w.Home, ".kube"), 0o700)
+	os.WriteFile(filepath.Join(w.Home, ".kube", "config"), []byte("current-context: dev\ncontexts:\n- name: dev\n  context: {cluster: c, user: u}\n"), 0o600)
+
+	var e Effect
+	in := input(w, map[string]string{"kubernetes.context": "dev", "kubernetes.namespace": "payments", "kubernetes.kubectl_namespace": "orders"})
+	if err := (Kubernetes{}).Apply(in, &e); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(e.Files[0].Data), "namespace: orders") {
+		t.Errorf("kubectl_namespace was not used:\n%s", e.Files[0].Data)
+	}
+
+	e = Effect{}
+	in = input(w, map[string]string{"kubernetes.context": "dev", "kubernetes.namespace": "payments", "kubernetes.kubectl": "false"})
+	if err := (Kubernetes{}).Apply(in, &e); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Files)+len(e.Vars) != 0 || e.Notes["kubernetes.kubectl"] == "" {
+		t.Errorf("kubectl: false still changed kubectl: %+v", e)
+	}
+
+	err := (Kubernetes{}).Apply(input(w, map[string]string{"kubernetes.namespace": "x", "kubernetes.kubectl": "maybe"}), &Effect{})
+	if err == nil || !strings.Contains(err.Error(), "it can be true or false") {
+		t.Errorf("err = %v", err)
+	}
+}

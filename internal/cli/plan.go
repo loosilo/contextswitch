@@ -25,6 +25,8 @@ type plan struct {
 	settings config.Settings // with ${...} filled in
 	effect   plugins.Effect
 	input    *plugins.Input
+	resolve  func(string) (string, error)
+	hide     map[string]bool
 }
 
 // terminalID names this terminal's own files.
@@ -40,7 +42,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	if err := a.load(); err != nil {
 		return nil, err
 	}
-	p := &plan{frame: f, saved: config.Settings{}, raw: config.Settings{}}
+	p := &plan{frame: f, saved: config.Settings{}, raw: config.Settings{}, resolve: a.reg.Resolve}
 	if f.Context != "" {
 		ctx, s, err := a.cfg.Resolve(f.Context)
 		if err != nil {
@@ -99,8 +101,8 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 			return fmt.Errorf("%v; this terminal is unchanged", err)
 		}
 	}
-	files, err := a.writeFiles(p.effect.Files)
-	if err != nil {
+	files := a.fileChanges(p.effect.Files)
+	if err := a.applyFiles(files); err != nil {
 		return fmt.Errorf("%v; this terminal is unchanged", err)
 	}
 	if o.push {
@@ -108,8 +110,7 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	} else {
 		a.state.Frame = p.frame
 	}
-	changes := a.state.Apply(vars(p.effect), dirs(p.effect), a.lookup)
-	files = append(files, a.removeOldFiles(p.effect.Files)...)
+	changes := a.state.Apply(p.vars(), dirs(p.effect), a.lookup)
 
 	for _, h := range o.header {
 		fmt.Fprintln(a.stderr, h)
@@ -137,20 +138,49 @@ type fileChange struct {
 	created, removed bool
 }
 
-func (a *app) writeFiles(files []plugins.File) ([]fileChange, error) {
-	removeClosedTerminals(filepath.Join(a.env.StateDir, "kube"))
+// fileChanges is what a plan does to this terminal's files: the files it writes, and its old
+// kubeconfig when nothing needs it any more. `show` prints it; `use` and the others apply it.
+func (a *app) fileChanges(want []plugins.File) []fileChange {
 	var out []fileChange
-	for _, f := range files {
+	for _, f := range want {
 		old, err := os.ReadFile(f.Path)
 		if bytes.Equal(old, f.Data) {
 			continue
 		}
-		if err := safefile.Write(f.Path, f.Data, 0o600); err != nil {
-			return nil, fmt.Errorf("could not write %s: %v", a.short(f.Path), err)
-		}
 		out = append(out, fileChange{File: f, created: os.IsNotExist(err)})
 	}
-	return out, nil
+	path := a.terminalKubeconfig()
+	for _, f := range want {
+		if f.Path == path {
+			return out
+		}
+	}
+	if _, err := os.Stat(path); err == nil {
+		out = append(out, fileChange{File: plugins.File{Path: path}, removed: true})
+	}
+	return out
+}
+
+func (a *app) terminalKubeconfig() string {
+	return filepath.Join(a.env.StateDir, "kube", terminalID()+".yaml")
+}
+
+// applyFiles writes the new files, then removes the old ones.
+func (a *app) applyFiles(changes []fileChange) error {
+	removeClosedTerminals(filepath.Join(a.env.StateDir, "kube"))
+	for _, c := range changes {
+		if !c.removed {
+			if err := safefile.Write(c.Path, c.Data, 0o600); err != nil {
+				return fmt.Errorf("could not write %s: %v", a.short(c.Path), err)
+			}
+		}
+	}
+	for _, c := range changes {
+		if c.removed {
+			os.Remove(c.Path)
+		}
+	}
+	return nil
 }
 
 // removeClosedTerminals deletes the kubeconfigs of terminals whose shell has exited. A file is named
@@ -165,21 +195,6 @@ func removeClosedTerminals(dir string) {
 	}
 }
 
-// removeOldFiles deletes this terminal's files that the new settings no longer need, such as its
-// kubeconfig after `off`.
-func (a *app) removeOldFiles(keep []plugins.File) []fileChange {
-	path := a.env.StateDir + "/kube/" + terminalID() + ".yaml"
-	for _, f := range keep {
-		if f.Path == path {
-			return nil
-		}
-	}
-	if err := os.Remove(path); err != nil {
-		return nil
-	}
-	return []fileChange{{File: plugins.File{Path: path}, removed: true}}
-}
-
 func hasVisible(changes []terminal.Change) bool {
 	for _, c := range changes {
 		if !c.Internal {
@@ -189,10 +204,13 @@ func hasVisible(changes []terminal.Change) bool {
 	return false
 }
 
-func vars(e plugins.Effect) []terminal.Var {
+// vars are the variables a plan sets. Sensitive ones are masked when shown and hashed in the
+// terminal's state.
+func (p *plan) vars() []terminal.Var {
 	var out []terminal.Var
-	for _, v := range e.Vars {
-		out = append(out, terminal.Var{Name: v.Name, Value: v.Value, Secret: v.Secret, From: v.From})
+	for _, v := range p.effect.Vars {
+		secret := sensitiveVar(v.Name, v.Secret) || p.hidden(v.From)
+		out = append(out, terminal.Var{Name: v.Name, Value: v.Value, Secret: secret, From: v.From})
 	}
 	return out
 }

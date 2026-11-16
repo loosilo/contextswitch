@@ -23,13 +23,30 @@ func (Kubernetes) Keys() []Key {
 	return []Key{
 		{Name: "context", Help: "kube context; the current one of ~/.kube/config when not set",
 			Changes: "KUBECONFIG, and this terminal's kubeconfig file", Example: "acme-dev/api"},
-		{Name: "namespace", Help: "namespace kubectl uses; the context's own when not set",
-			Changes: "this terminal's kubeconfig file", Example: "payments"},
+		{Name: "namespace", Help: "namespace in this terminal, for kubectl and for ${kubernetes.namespace}; the context's own when not set",
+			Changes: "this terminal's kubeconfig file, unless kubectl_namespace is set", Example: "payments"},
+		{Name: "kubectl_namespace", Help: "namespace kubectl uses, when it should differ from namespace; ${kubernetes.namespace} to always follow it",
+			Changes: "this terminal's kubeconfig file", Example: "default"},
+		{Name: "kubectl", Help: "true (the default): kubectl, helm and k9s in this terminal use this context; false: coswitch leaves kubectl alone",
+			Changes: "whether coswitch writes this terminal's kubeconfig and sets KUBECONFIG", Example: "true"},
 	}
 }
 
 func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	name, ns := in.Get("kubernetes", "context"), in.Get("kubernetes", "namespace")
+	switch in.Get("kubernetes", "kubectl") {
+	case "", "true":
+	case "false":
+		if name != "" || ns != "" {
+			out.Note("kubernetes.kubectl", "kubectl is left as it is in this terminal")
+		}
+		return nil
+	default:
+		return fmt.Errorf("kubernetes.kubectl is %q; it can be true or false", in.Get("kubernetes", "kubectl"))
+	}
+	if kns := in.Get("kubernetes", "kubectl_namespace"); kns != "" {
+		ns = kns
+	}
 	if name == "" && ns == "" {
 		return nil
 	}
@@ -81,7 +98,7 @@ func (Kubernetes) shared(in *Input) []string {
 
 // about says what the terminal's kubeconfig names, and what it named before.
 func about(path, context, ns string) string {
-	s := "context " + context
+	s := "kubectl uses context " + context
 	oldCtx, oldNs, had := kube.Current(path)
 	if had && oldCtx != context {
 		s += " (was " + oldCtx + ")"

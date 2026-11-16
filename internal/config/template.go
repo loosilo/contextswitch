@@ -45,7 +45,7 @@ func Expand(s Settings, context string, resolve func(string) (string, error), en
 			}
 			end := strings.IndexByte(rest[i:], '}')
 			if end < 0 {
-				return "", fmt.Errorf("%s: %q has ${ without a closing }", key, raw)
+				return "", fmt.Errorf("%s has ${ without a closing }", key)
 			}
 			name := strings.TrimSpace(rest[i+2 : i+end])
 			b.WriteString(rest[:i])

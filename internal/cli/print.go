@@ -9,8 +9,6 @@ import (
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
-const mask = "••••••"
-
 func (a *app) paint(code, s string) string {
 	if !a.color || s == "" {
 		return s
@@ -71,7 +69,7 @@ func (a *app) changeLine(c terminal.Change) string {
 		return a.paint("33", "~") + " PATH " + strings.Join(parts, " ")
 	}
 	show := func(v *string) string {
-		if c.Secret {
+		if sensitiveVar(c.Name, c.Secret) {
 			return mask
 		}
 		return a.shortValue(*v)

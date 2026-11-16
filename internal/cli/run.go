@@ -58,7 +58,13 @@ coswitch, with the context's variables and secrets; the terminal itself is not c
 					return err
 				}
 			}
-			if _, err := a.writeFiles(p.effect.Files); err != nil {
+			var writes []fileChange
+			for _, c := range a.fileChanges(p.effect.Files) {
+				if !c.removed { // the terminal's own kubeconfig is not this command's to remove
+					writes = append(writes, c)
+				}
+			}
+			if err := a.applyFiles(writes); err != nil {
 				return err
 			}
 			defer func() {
@@ -88,9 +94,17 @@ coswitch, with the context's variables and secrets; the terminal itself is not c
 // runEnv is the environment for a command run in a context: this terminal before coswitch, with
 // the context's variables.
 func (a *app) runEnv(p *plan, base func(string) (string, bool)) []string {
-	env := map[string]string{}
+	// Every variable the terminal has, and every one coswitch changed or unset in it.
+	names := map[string]bool{}
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
+		names[k] = true
+	}
+	for k := range a.state.Base {
+		names[k] = true
+	}
+	env := map[string]string{}
+	for k := range names {
 		if strings.HasPrefix(k, "COSWITCH_") {
 			continue
 		}
@@ -125,7 +139,11 @@ type historyEntry struct {
 func (a *app) historyPath() string { return filepath.Join(a.env.StateDir, "history.jsonl") }
 
 func (a *app) logHistory(command string, f terminal.Frame) {
-	b, _ := json.Marshal(historyEntry{time.Now(), command, f.Context, f.Set, f.Reason, terminalID()})
+	set := map[string]string{}
+	for k, v := range f.Set {
+		set[k] = shownSetting(k, v)
+	}
+	b, _ := json.Marshal(historyEntry{time.Now(), command, f.Context, set, f.Reason, terminalID()})
 	_ = os.MkdirAll(a.env.StateDir, 0o700)
 	if file, err := os.OpenFile(a.historyPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		file.Write(append(b, '\n'))

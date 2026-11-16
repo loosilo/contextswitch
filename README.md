@@ -6,25 +6,28 @@ versions, git identity, variables and secrets) from named contexts, and prints e
 ```text
 $ coswitch use acme-dev
 Switched this terminal to acme-dev: day to day.
-  + AWS_PROFILE=acme-dev/AdministratorAccess   aws.profile, signed in, 43m left
+  + AWS_PROFILE=acme-dev/AdministratorAccess   aws.profile, signed in, 59m left
   + AWS_REGION=eu-west-1                       aws.region
   + AWS_DEFAULT_REGION=eu-west-1               aws.region
-  + KUBECONFIG=~/.local/state/coswitch/kube/14323.yaml:~/.kube/config:~/.config/coswitch/eks.kubeconfig   kubernetes.context, signs in as acme-dev/AdministratorAccess
-  + GARDEN_NAMESPACE=orders                    env.GARDEN_NAMESPACE = ${kubernetes.namespace}
+  + KUBECONFIG=~/.local/state/coswitch/kube/32177.yaml:~/.kube/config:~/.config/coswitch/eks.kubeconfig   kubernetes.context, signs in as acme-dev/AdministratorAccess
+  + APP_NAMESPACE=orders                       env.APP_NAMESPACE = ${kubernetes.namespace}
   ~ PATH +~/.pyenv/versions/3.11.9/bin +~/.nvm/versions/node/v20.11.1/bin   versions.python 3.11.9 (pyenv), versions.node 20.11.1 (nvm)
-  + ~/.local/state/coswitch/kube/14323.yaml: context acme-dev/api, namespace orders   this terminal's kubeconfig
+  + ~/.local/state/coswitch/kube/32177.yaml: kubectl uses context acme-dev/api, namespace orders   this terminal's kubeconfig
 $ coswitch set namespace=payments
+kubectl in this terminal uses namespace orders. Move it to payments as well? [Y/n]
 Set kubernetes.namespace to payments in this terminal only (was orders).
-  ~ GARDEN_NAMESPACE=payments (was orders)   env.GARDEN_NAMESPACE = ${kubernetes.namespace}
-  ~ ~/.local/state/coswitch/kube/14323.yaml: context acme-dev/api, namespace payments (was orders)   this terminal's kubeconfig
+kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config: ${kubernetes.namespace} to always follow, or a namespace.
+  ~ APP_NAMESPACE=payments (was orders)   env.APP_NAMESPACE = ${kubernetes.namespace}
+  ~ ~/.local/state/coswitch/kube/32177.yaml: kubectl uses context acme-dev/api, namespace payments (was orders)   this terminal's kubeconfig
 Context acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save
 $ kubectl get pods
 No resources found in payments namespace.
 ```
 
 Each line is one variable or file: `+` set, `~` changed, `-` unset, with the setting behind it on the
-right. Other terminals keep what they had: the Kubernetes context lives in a kubeconfig file of this
-terminal's own, and `~/.kube/config` is never written. Nothing happens when you `cd`.
+right. In a script nothing is asked: kubectl follows the namespace, as by default. Other terminals keep
+what they had: the Kubernetes context lives in a kubeconfig file of this terminal's own, and
+`~/.kube/config` is never written. Nothing happens when you `cd`.
 
 ## Install
 
@@ -90,7 +93,7 @@ contexts:
       python: "3.11"
       node: "20"
     env:
-      GARDEN_NAMESPACE: ${kubernetes.namespace}   # garden deploys where kubectl points
+      APP_NAMESPACE: ${kubernetes.namespace}   # for your own scripts and tools
     secrets:
       DB_PASSWORD: acme-dev/DB_PASSWORD           # the value is in the keychain, under this name
 
@@ -105,16 +108,23 @@ contexts:
       context: acme-prod/api
 ```
 
-`${...}` in a value is another setting, so any setting can feed any variable:
-`AWS_PROFILE: ${kubernetes.namespace}` under `env` follows the namespace, in `use` and in `set`.
+`${...}` in a value is another setting, so any setting can feed any variable: above, `APP_NAMESPACE`
+follows the namespace, in `use` and in `set`.
+
+`kubernetes.namespace` is the namespace of the context, and kubectl uses it too. To keep kubectl apart,
+set `kubectl_namespace` (the namespace kubectl uses; `${kubernetes.namespace}` to always follow) or
+`kubectl: false` (coswitch leaves kubectl alone). While neither is set, `coswitch set namespace=...`
+asks in a terminal whether kubectl should move as well; answering no sets `kubectl_namespace` to where
+kubectl already is.
 `${namespace}` works when the short name belongs to one plugin only, `${context}` is the context's
 name, and `${HOME}` is a variable.
 
 | Plugin | Keys | What it changes |
 | --- | --- | --- |
 | aws | profile, region | `AWS_PROFILE`, `AWS_REGION`, `AWS_DEFAULT_REGION`; signs in to AWS SSO first when the token has expired |
-| kubernetes | context, namespace | `KUBECONFIG`, with this terminal's own kubeconfig first; EKS clusters sign in with this terminal's AWS role when it is in the cluster's account |
-| versions | python, node, go, venv | `PATH`, from what pyenv, uv, mise, nvm, fnm or Homebrew installed; `VIRTUAL_ENV` |
+| kubernetes | context, namespace, kubectl_namespace, kubectl | `KUBECONFIG`, with this terminal's own kubeconfig first; EKS clusters sign in with this terminal's AWS role when it is in the cluster's account |
+| versions | python, node, go | `PATH`, from what pyenv, uv, mise, nvm, fnm or Homebrew installed |
+| venv | path | `VIRTUAL_ENV` and `PATH`, as `bin/activate` would |
 | git | name, email, signing_key | `GIT_AUTHOR_*`, `GIT_COMMITTER_*`, `GIT_CONFIG_*`; never `git config --global` |
 | docker | context | `DOCKER_CONTEXT` |
 | env | any NAME | that variable |

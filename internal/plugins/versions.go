@@ -22,7 +22,6 @@ func (Versions) Keys() []Key {
 		{Name: "python", Help: "newest installed Python matching this version", Changes: "PATH", Example: `"3.11"`},
 		{Name: "node", Help: "newest installed Node.js matching this version", Changes: "PATH", Example: `"20"`},
 		{Name: "go", Help: "newest installed Go matching this version", Changes: "PATH", Example: `"1.26"`},
-		{Name: "venv", Help: "Python virtual environment to activate", Changes: "VIRTUAL_ENV, PATH", Example: "~/.venvs/api"},
 	}
 }
 
@@ -48,14 +47,29 @@ func (v Versions) Apply(in *Input, out *Effect) error {
 		out.PathFirst(got.Bin, "versions."+lang)
 		out.Note("versions."+lang, got.Version+" ("+got.By+")")
 	}
-	if venv := in.Get("versions", "venv"); venv != "" {
-		dir := expandHome(venv, in.World.Home)
-		if _, err := os.Stat(filepath.Join(dir, "bin", "activate")); err != nil {
-			return fmt.Errorf("versions.venv: %s is not a virtual environment (no bin/activate)", venv)
-		}
-		out.Set("VIRTUAL_ENV", dir, "versions.venv")
-		out.PathFirst(filepath.Join(dir, "bin"), "versions.venv")
+	return nil
+}
+
+// Venv activates a Python virtual environment, as its bin/activate would.
+type Venv struct{}
+
+func (Venv) Name() string  { return "venv" }
+func (Venv) About() string { return "A Python virtual environment" }
+func (Venv) Keys() []Key {
+	return []Key{{Name: "path", Help: "virtual environment to activate", Changes: "VIRTUAL_ENV, PATH", Example: "~/.venvs/api"}}
+}
+
+func (Venv) Apply(in *Input, out *Effect) error {
+	venv := in.Get("venv", "path")
+	if venv == "" {
+		return nil
 	}
+	dir := expandHome(venv, in.World.Home)
+	if _, err := os.Stat(filepath.Join(dir, "bin", "activate")); err != nil {
+		return fmt.Errorf("venv.path: %s is not a virtual environment (no bin/activate)", venv)
+	}
+	out.Set("VIRTUAL_ENV", dir, "venv.path")
+	out.PathFirst(filepath.Join(dir, "bin"), "venv.path")
 	return nil
 }
 

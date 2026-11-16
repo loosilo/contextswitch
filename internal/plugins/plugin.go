@@ -145,7 +145,7 @@ func (e *Effect) Note(setting, text string) {
 // Builtins are the plugins that ship with coswitch, in the order they apply. env and secrets come
 // last so a variable written by hand wins over one a plugin sets.
 func Builtins() []Plugin {
-	return []Plugin{AWS{}, Kubernetes{}, Versions{}, Git{}, Docker{}}
+	return []Plugin{AWS{}, Kubernetes{}, Versions{}, Venv{}, Git{}, Docker{}}
 }
 
 // Last are applied after every other plugin, the user's included.

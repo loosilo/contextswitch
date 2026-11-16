@@ -38,7 +38,10 @@ logs the reason; one with expires: 1h switches back after that long.`,
 			if len(args) > 0 && !strings.Contains(args[0], "=") {
 				name, args = args[0], args[1:]
 			}
-			if name == "" && len(args) == 0 {
+			if name == "" && len(args) > 0 {
+				return fmt.Errorf("name the context first: coswitch use NAME %s. To change this terminal's settings, coswitch set %s", strings.Join(args, " "), strings.Join(args, " "))
+			}
+			if name == "" {
 				picked, err := a.pickContext()
 				if err != nil || picked == "" {
 					return err
@@ -81,7 +84,7 @@ func (a *app) use(name string, args []string, reason string) error {
 	}
 	lines := []string{header + "."}
 	for _, k := range order {
-		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, show(set[k])))
+		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, show(shownSetting(k, set[k]))))
 	}
 	if err := a.switchTo("use", f, switchOpts{push: true, header: lines, footer: a.expiryNote(name, describe(a.state.Frame))}); err != nil {
 		return err
@@ -219,10 +222,7 @@ func (a *app) set(set map[string]string, order []string) error {
 		if !had {
 			old = saved[k]
 		}
-		shown, shownOld := v, old
-		if name, ok := strings.CutPrefix(k, "env."); ok && plugins.LooksSecret(name) {
-			shown, shownOld = maskValue(v), maskValue(old)
-		}
+		shown, shownOld := shownSetting(k, v), shownSetting(k, old)
 		if v == old {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, show(v)))
 			continue
@@ -249,6 +249,7 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 		return nil
 	}
+	header = append(header, a.askKubectl(cur, next, saved)...)
 	footer := "No context: these settings live in this terminal only. Undo: coswitch back. Keep them as a context: coswitch save NAME"
 	if cur.Context != "" && len(next.Set) == 0 {
 		footer = fmt.Sprintf("This terminal has %s as saved, with no changes.", cur.Context)
@@ -256,6 +257,28 @@ func (a *app) set(set map[string]string, order []string) error {
 		footer = fmt.Sprintf("Context %s is unchanged in %s. Undo: coswitch back. Keep: coswitch save", cur.Context, a.short(a.cfg.Path))
 	}
 	return a.switchTo("set", next, switchOpts{push: true, header: header, footer: []string{footer}})
+}
+
+// askKubectl asks, when the namespace changes and nothing says which namespace kubectl uses,
+// whether kubectl in this terminal should move too. "No" keeps kubectl where it is, through
+// kubectl_namespace. Without a terminal to ask, kubectl follows the namespace, as by default.
+func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []string {
+	const ns, kns, kc = "kubernetes.namespace", "kubernetes.kubectl_namespace", "kubernetes.kubectl"
+	value := func(f terminal.Frame, k string) string {
+		if v, ok := f.Set[k]; ok {
+			return v
+		}
+		return saved[k]
+	}
+	old, now := value(cur, ns), value(next, ns)
+	if old == now || old == "" || value(next, kns) != "" || value(next, kc) == "false" || !isTerminal() {
+		return nil
+	}
+	if ask(fmt.Sprintf("kubectl in this terminal uses namespace %s. Move it to %s as well? [Y/n] ", old, orNone(now)), true) {
+		return []string{"kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config: ${kubernetes.namespace} to always follow, or a namespace."}
+	}
+	next.Set[kns] = old
+	return []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", old, old)}
 }
 
 func (a *app) savedSettings(context string) map[string]string {
@@ -347,10 +370,14 @@ with a name, into a new context that extends it. It prints each key it writes.`,
 			}
 			for _, k := range sortedKeys(cur.Set) {
 				a.cfg.Set(target, k, cur.Set[k])
+				v, was := show(shownSetting(k, cur.Set[k])), show(shownSetting(k, saved[k]))
 				if isNew {
-					lines = append(lines, fmt.Sprintf("  %s: %s", k, show(cur.Set[k])))
+					lines = append(lines, fmt.Sprintf("  %s: %s", k, v))
 				} else {
-					lines = append(lines, fmt.Sprintf("  %s: %s → %s", k, show(saved[k]), show(cur.Set[k])))
+					lines = append(lines, fmt.Sprintf("  %s: %s → %s", k, was, v))
+				}
+				if name, ok := strings.CutPrefix(k, "env."); ok && sensitiveSetting(k) {
+					lines = append(lines, fmt.Sprintf("  note: %s is now in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", k, name))
 				}
 			}
 			if err := a.cfg.Save(); err != nil {
@@ -428,7 +455,11 @@ func (a *app) off(header []string) error {
 	for _, h := range header {
 		fmt.Fprintln(a.stderr, h)
 	}
-	a.printChanges(&plan{}, changes, a.removeOldFiles(nil))
+	files := a.fileChanges(nil)
+	if err := a.applyFiles(files); err != nil {
+		return err
+	}
+	a.printChanges(&plan{}, changes, files)
 	_, err := code.WriteString(terminal.Code(changes))
 	return err
 }
@@ -481,13 +512,6 @@ func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
 		items = append(items, ui.Item{Value: x.Value, Note: x.Note})
 	}
 	return items, nil
-}
-
-func maskValue(v string) string {
-	if v == "" {
-		return ""
-	}
-	return mask
 }
 
 func show(v string) string {

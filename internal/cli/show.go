@@ -62,12 +62,12 @@ type settingRow struct {
 func (a *app) rows(p *plan) []settingRow {
 	var out []settingRow
 	add := func(k string) {
-		r := settingRow{Key: k, Value: p.settings[k], Note: p.effect.Notes[k]}
+		r := settingRow{Key: k, Value: p.show(k, p.settings[k]), Note: p.effect.Notes[k]}
 		if len(config.Refs(p.raw[k])) > 0 {
-			r.Written = p.raw[k]
+			r.Written = p.raw[k] // as written, ${...} shows no value
 		}
 		if _, ok := p.frame.Set[k]; ok {
-			r.Changed, r.Saved = true, p.saved[k]
+			r.Changed, r.Saved = true, p.show(k, p.saved[k])
 		}
 		out = append(out, r)
 	}
@@ -131,7 +131,11 @@ func (a *app) showTerminal(asJSON bool) error {
 		}
 	}
 	if asJSON {
-		return a.json(map[string]any{"context": f.Context, "changed_here": f.Set, "since": time.Unix(f.At, 0),
+		changed := map[string]string{}
+		for k, v := range f.Set {
+			changed[k] = shownSetting(k, v)
+		}
+		return a.json(map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
 			"settings": a.rows(p), "drift": append(drift, fileDrift...)})
 	}
 	head := "This terminal: " + describe(f)
@@ -158,15 +162,10 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	sim := *a.state
+	sim := a.state.Copy()
 	sim.Push(f)
-	changes := sim.Apply(vars(p.effect), dirs(p.effect), a.lookup)
-	var files []fileChange
-	for _, file := range p.effect.Files {
-		if old, _ := os.ReadFile(file.Path); string(old) != string(file.Data) {
-			files = append(files, fileChange{File: file})
-		}
-	}
+	changes := sim.Apply(p.vars(), dirs(p.effect), a.lookup)
+	files := a.fileChanges(p.effect.Files)
 	if asJSON {
 		var vs []map[string]any
 		for _, c := range changes {
@@ -174,12 +173,16 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 				continue
 			}
 			v := map[string]any{"name": c.Name, "from": c.From, "value": c.New, "was": c.Old}
-			if c.Secret {
+			if sensitiveVar(c.Name, c.Secret) {
 				v["value"], v["was"] = mask, mask
 			}
 			vs = append(vs, v)
 		}
-		return a.json(map[string]any{"context": f.Context, "settings": a.rows(p), "changes": vs})
+		var fs []map[string]any
+		for _, c := range files {
+			fs = append(fs, map[string]any{"path": c.Path, "removed": c.removed, "created": c.created, "about": c.About})
+		}
+		return a.json(map[string]any{"context": f.Context, "settings": a.rows(p), "changes": vs, "files": fs})
 	}
 	head := f.Context
 	if p.context.Description != "" {
@@ -230,7 +233,7 @@ func (a *app) listKeys() error {
 			full := pl.Name() + "." + k.Name
 			val := "-"
 			if p != nil && p.settings[full] != "" {
-				val = p.settings[full]
+				val = p.show(full, p.settings[full])
 				if _, changed := p.frame.Set[full]; changed {
 					val += "*"
 				}

@@ -1,33 +1,38 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="coswitch: one command switches a terminal's AWS, Kubernetes, versions and secrets" width="100%">
+</p>
+
 # contextswitch
+
+> Switch a terminal's whole working environment with one command, and see every change it makes.
 
 [![CI](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml)
 [![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
+[![macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)](#limits)
+[![zsh | bash](https://img.shields.io/badge/shell-zsh%20%7C%20bash-4EAA25?logo=gnubash&logoColor=white)](#install)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Switch one terminal's AWS profile, Kubernetes context and namespace, language versions, git identity and secrets with one command, and see every change it makes.
+<p align="center">
+  <img src="assets/demo.svg" alt="A terminal runs coswitch use acme-dev, which sets AWS_PROFILE, KUBECONFIG and PATH, then coswitch set namespace=payments, which moves kubectl to the payments namespace in that terminal only" width="100%">
+</p>
 
-```text
-$ coswitch use acme-dev
-Switched this terminal to acme-dev: day to day.
-  + AWS_PROFILE=acme-dev/AdministratorAccess   aws.profile, signed in, 1h00m left
-  + AWS_REGION=eu-west-1                       aws.region
-  + AWS_DEFAULT_REGION=eu-west-1               aws.region
-  + KUBECONFIG=…/kube/39541.yaml:~/.kube/config:…   kubernetes.context, signs in as acme-dev/AdministratorAccess
-  + APP_NAMESPACE=orders                       env.APP_NAMESPACE = ${kubernetes.namespace}
-  ~ PATH +…/3.11.9/bin +…/v20.11.1/bin   versions.python 3.11.9 (pyenv), versions.node 20.11.1 (nvm)
-  + …/kube/39541.yaml: kubectl uses context acme-dev/api, namespace orders   this terminal's kubeconfig
-$ coswitch set namespace=payments
-kubectl in this terminal uses namespace orders. Move it to namespace payments as well? [Y/n]
-Set kubernetes.namespace to payments in this terminal only (was orders).
-kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config: ${kubernetes.namespace} to always follow, or a namespace.
-  ~ APP_NAMESPACE=payments (was orders)   env.APP_NAMESPACE = ${kubernetes.namespace}
-  ~ …/kube/39541.yaml: kubectl uses context acme-dev/api, namespace payments (was orders)   this terminal's kubeconfig
-Context acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save
+**coswitch** puts an AWS profile, a Kubernetes context and namespace, language versions, a git identity,
+variables and keychain secrets under one name, and switches one terminal to all of them at once. It prints
+one line per change, with the setting behind it. Other terminals keep what they had, `~/.kube/config` is
+never written, and nothing happens when you `cd`.
+
+```sh
+coswitch discover                  # find your AWS SSO accounts, roles and EKS clusters
+coswitch use acme-dev              # switch this terminal
+coswitch set namespace=payments    # change one setting, in this terminal only
+coswitch set namespace             # pick from the namespaces the cluster has
+coswitch show acme-prod            # what switching would change, without switching
+coswitch save                      # keep this terminal's changes in the context
+coswitch back                      # undo the last switch or change
+coswitch off                       # every variable back as it was before coswitch
+coswitch run acme-prod -- kubectl get pods   # one command in a context
+coswitch                           # the panel: browse, edit and switch contexts
 ```
-
-`+` set, `~` changed, `-` unset, with the setting behind each line on the right. Other terminals keep
-what they had: each one gets its own kubeconfig, and `~/.kube/config` is never written. Nothing
-happens when you `cd`.
 
 ## Install
 
@@ -48,21 +53,6 @@ its shell's variables. Before each prompt it checks one variable, to switch back
 
 AWS needs the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
 and clusters need `kubectl`.
-
-## Use
-
-```sh
-coswitch discover                  # find your AWS SSO accounts, roles and EKS clusters
-coswitch use acme-dev              # switch this terminal
-coswitch set namespace=payments    # change one setting, in this terminal only
-coswitch set namespace             # pick from the namespaces the cluster has
-coswitch show acme-prod            # what switching would change, without switching
-coswitch save                      # keep this terminal's changes in the context
-coswitch back                      # undo the last switch or change
-coswitch off                       # every variable back as it was before coswitch
-coswitch run acme-prod -- kubectl get pods   # one command in a context
-coswitch                           # the panel: browse, edit and switch contexts
-```
 
 `discover` reads each `[sso-session]` in `~/.aws/config` and writes one profile per account and role
 into a block of that file marked as its own; everything outside the block is kept byte for byte. EKS

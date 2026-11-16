@@ -1,0 +1,11 @@
+# The config of the README's demo (e2e/demo/readme.exp).
+contexts:
+  acme-dev:
+    description: day to day
+    aws:
+      profile: acme-dev/AdministratorAccess
+    kubernetes:
+      context: acme-dev/api
+      namespace: orders
+    versions:
+      python: "3.11"

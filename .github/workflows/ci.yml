@@ -18,5 +18,5 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       # The end-to-end tests need Docker for Floci, so they run on Linux only.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zsh && e2e/floci/start.sh
+        run: sudo apt-get update && sudo apt-get install -y zsh expect && e2e/floci/start.sh
       - run: go test ./...

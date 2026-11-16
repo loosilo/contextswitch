@@ -144,7 +144,7 @@ func (a *app) fileChanges(want []plugins.File) []fileChange {
 	var out []fileChange
 	for _, f := range want {
 		old, err := os.ReadFile(f.Path)
-		if bytes.Equal(old, f.Data) {
+		if bytes.Equal(old, f.Data) || (err == nil && f.Same != nil && f.Same(old)) {
 			continue
 		}
 		out = append(out, fileChange{File: f, created: os.IsNotExist(err)})

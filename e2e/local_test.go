@@ -24,6 +24,18 @@ const local = `contexts:
       namespace: orders
     env:
       APP_NAMESPACE: ${kubernetes.namespace}
+  kube-nons:
+    kubernetes:
+      context: rancher-desktop
+  kube-ref:
+    kubernetes:
+      context: rancher-desktop
+      namespace: ${context}-ns
+  kube-follow:
+    kubernetes:
+      context: rancher-desktop
+      namespace: orders
+      kubectl_namespace: ${kubernetes.namespace}
   plain:
     env:
       A: b
@@ -56,7 +68,10 @@ coswitch show sensitive
 coswitch show sensitive --json
 coswitch set
 coswitch set API_TOKEN=another-dummy-value
+coswitch set API_TOKEN=another-dummy-value
 coswitch back
+coswitch back
+coswitch set API_TOKEN=review-dummy-token
 coswitch history
 cat ~/.local/state/coswitch/history.jsonl
 `)
@@ -65,7 +80,7 @@ cat ~/.local/state/coswitch/history.jsonl
 				t.Errorf("%s: %q was shown:\n%s", shell, leak, out)
 			}
 		}
-		contains(t, out, "- AWS_SECRET_ACCESS_KEY (was ••••••)", "+ AWS_SECRET_ACCESS_KEY=••••••", "+ API_TOKEN=••••••",
+		contains(t, out, "env.API_TOKEN is already •••••• in this terminal.", "- AWS_SECRET_ACCESS_KEY (was ••••••)", "+ AWS_SECRET_ACCESS_KEY=••••••", "+ API_TOKEN=••••••",
 			"Set env.API_TOKEN to •••••• in this terminal only.", "+ VISIBLE=plain-value", "+ LINKED=••••••")
 	}
 	// The values themselves still reach the shell.

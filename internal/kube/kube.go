@@ -118,6 +118,11 @@ func Current(path string) (context, namespace string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
+	return CurrentOf(b)
+}
+
+// CurrentOf reads the context and namespace a kubeconfig names.
+func CurrentOf(b []byte) (context, namespace string, ok bool) {
 	var c config
 	if yaml.Unmarshal(b, &c) != nil {
 		return "", "", false
@@ -128,6 +133,35 @@ func Current(path string) (context, namespace string, ok bool) {
 		}
 	}
 	return c.CurrentContext, "", true
+}
+
+// SameTerminal says whether two terminal kubeconfigs make kubectl do the same: the same context,
+// namespace and sign-in, however kubectl has formatted the file since.
+func SameTerminal(a, b []byte) bool {
+	ca, na, oka := CurrentOf(a)
+	cb, nb, okb := CurrentOf(b)
+	return oka && okb && ca == cb && na == nb && signIn(a) == signIn(b)
+}
+
+func signIn(b []byte) string {
+	var c config
+	if yaml.Unmarshal(b, &c) != nil || len(c.Users) == 0 {
+		return ""
+	}
+	return c.Users[0].Name + "|" + Profile(c.Users[0].User)
+}
+
+// Using is what kubectl uses with these files: the current context and its namespace ("default"
+// when the context names none), merged as kubectl merges them.
+func (f Files) Using() (context, namespace string, ok bool) {
+	if f.Current == "" {
+		return "", "", false
+	}
+	ns := f.Contexts[f.Current].Namespace
+	if ns == "" {
+		ns = "default"
+	}
+	return f.Current, ns, true
 }
 
 // EKSUser is the user name discover gives an EKS cluster's sign-in: it carries the account, so a

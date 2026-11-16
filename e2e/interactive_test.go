@@ -1,0 +1,92 @@
+package e2e
+
+// Tests that answer coswitch's questions in a real terminal, driven by expect.
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var escapes = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\r`)
+
+// terminal runs an expect script (see demo/lib.tcl) in a new zsh of the sandbox and returns what
+// the terminal received, without escapes.
+func terminal(t *testing.T, script string) string {
+	t.Helper()
+	if _, err := exec.LookPath("expect"); err != nil {
+		t.Skip("needs expect")
+	}
+	if !fileExists(filepath.Join(world, "bin", "kubectl")) {
+		t.Skip("needs kubectl (set $KUBECTL)")
+	}
+	dir := t.TempDir()
+	lib, _ := filepath.Abs("demo/lib.tcl")
+	path := filepath.Join(dir, "t.exp")
+	os.WriteFile(path, []byte("source "+lib+"\nterm a\n"+script), 0o600)
+	cmd := exec.Command("sh", "-c", ". "+world+"/env.sh; exec expect "+path)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "REC=" + dir}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("expect: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "a.raw"))
+	return escapes.ReplaceAllString(string(b), "")
+}
+
+const (
+	answer = `send -i $terms(a) "coswitch set namespace=payments\r"
+wait_for a "Y/n\\\] "
+`
+	kubectlNs = `run a {kubectl config view --minify -o 'jsonpath={..namespace}'; echo ' <- kubectl namespace'}
+`
+)
+
+func TestNoKeepsKubectlWhereItIs(t *testing.T) {
+	localWorld(t)
+	// kubectl itself moved to another namespace since the switch.
+	out := terminal(t, `run a "coswitch use kube-local >/dev/null 2>&1"
+run a "kubectl config set-context --current --namespace=manual >/dev/null"
+`+answer+`send -i $terms(a) "n\r"
+wait_prompt a
+`+kubectlNs)
+	contains(t, out, "kubectl in this terminal uses namespace manual. Move it to namespace payments as well? [Y/n]",
+		"Set kubernetes.kubectl_namespace to manual in this terminal only: kubectl stays on namespace manual.",
+		"~ APP_NAMESPACE=payments (was orders)", "manual <- kubectl namespace")
+	if strings.Contains(out, "(was manual)") {
+		t.Errorf("kubectl was moved after answering no:\n%s", out)
+	}
+}
+
+func TestOmittedNamespace(t *testing.T) {
+	localWorld(t)
+	out := terminal(t, `run a "coswitch use kube-nons >/dev/null 2>&1"
+`+answer+`send -i $terms(a) "n\r"
+wait_prompt a
+`+kubectlNs)
+	contains(t, out, "kubectl in this terminal uses namespace default. Move it to namespace payments as well?",
+		"kubectl stays on namespace default.", "default <- kubectl namespace")
+}
+
+func TestNamespaceFromAReference(t *testing.T) {
+	localWorld(t)
+	out := terminal(t, `run a "coswitch use kube-ref >/dev/null 2>&1"
+`+answer+`send -i $terms(a) "y\r"
+wait_prompt a
+`+kubectlNs)
+	contains(t, out, "kubectl in this terminal uses namespace kube-ref-ns. Move it to namespace payments as well?",
+		"kubectl moves too.", "namespace payments (was kube-ref-ns)", "payments <- kubectl namespace")
+}
+
+func TestAlwaysFollowAsksNothing(t *testing.T) {
+	localWorld(t)
+	out := terminal(t, `run a "coswitch use kube-follow >/dev/null 2>&1"
+run a "coswitch set namespace=payments"
+`+kubectlNs)
+	if strings.Contains(out, "Y/n") {
+		t.Errorf("asked although kubectl_namespace says to follow:\n%s", out)
+	}
+	contains(t, out, "namespace payments (was orders)", "payments <- kubectl namespace")
+}

@@ -80,7 +80,9 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	}
 
 	path := filepath.Join(in.World.StateDir, "kube", in.Terminal+".yaml")
-	out.Files = append(out.Files, File{Path: path, Data: kube.Terminal(c, ns, user), From: "this terminal's kubeconfig", About: about(path, name, ns)})
+	data := kube.Terminal(c, ns, user)
+	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig", About: about(path, name, ns),
+		Same: func(old []byte) bool { return kube.SameTerminal(old, data) }})
 	out.Set("KUBECONFIG", strings.Join(append([]string{path}, shared...), string(filepath.ListSeparator)), "kubernetes.context")
 	return nil
 }

@@ -108,6 +108,7 @@ type File struct {
 	Data  []byte
 	About string
 	From  string
+	Same  func(old []byte) bool // optional: whether an existing file already does what Data does
 }
 
 // Login is a sign-in needed before the switch, like an expired AWS SSO token.

@@ -6,19 +6,19 @@ versions, git identity, variables and secrets) from named contexts, and prints e
 ```text
 $ coswitch use acme-dev
 Switched this terminal to acme-dev: day to day.
-  + AWS_PROFILE=acme-dev/AdministratorAccess   aws.profile, signed in, 59m left
+  + AWS_PROFILE=acme-dev/AdministratorAccess   aws.profile, signed in, 1h00m left
   + AWS_REGION=eu-west-1                       aws.region
   + AWS_DEFAULT_REGION=eu-west-1               aws.region
-  + KUBECONFIG=~/.local/state/coswitch/kube/32177.yaml:~/.kube/config:~/.config/coswitch/eks.kubeconfig   kubernetes.context, signs in as acme-dev/AdministratorAccess
+  + KUBECONFIG=~/.local/state/coswitch/kube/39541.yaml:~/.kube/config:~/.config/coswitch/eks.kubeconfig   kubernetes.context, signs in as acme-dev/AdministratorAccess
   + APP_NAMESPACE=orders                       env.APP_NAMESPACE = ${kubernetes.namespace}
   ~ PATH +~/.pyenv/versions/3.11.9/bin +~/.nvm/versions/node/v20.11.1/bin   versions.python 3.11.9 (pyenv), versions.node 20.11.1 (nvm)
-  + ~/.local/state/coswitch/kube/32177.yaml: kubectl uses context acme-dev/api, namespace orders   this terminal's kubeconfig
+  + ~/.local/state/coswitch/kube/39541.yaml: kubectl uses context acme-dev/api, namespace orders   this terminal's kubeconfig
 $ coswitch set namespace=payments
-kubectl in this terminal uses namespace orders. Move it to payments as well? [Y/n]
+kubectl in this terminal uses namespace orders. Move it to namespace payments as well? [Y/n]
 Set kubernetes.namespace to payments in this terminal only (was orders).
 kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config: ${kubernetes.namespace} to always follow, or a namespace.
   ~ APP_NAMESPACE=payments (was orders)   env.APP_NAMESPACE = ${kubernetes.namespace}
-  ~ ~/.local/state/coswitch/kube/32177.yaml: kubectl uses context acme-dev/api, namespace payments (was orders)   this terminal's kubeconfig
+  ~ ~/.local/state/coswitch/kube/39541.yaml: kubectl uses context acme-dev/api, namespace payments (was orders)   this terminal's kubeconfig
 Context acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save
 $ kubectl get pods
 No resources found in payments namespace.

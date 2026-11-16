@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
@@ -224,7 +225,7 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 		shown, shownOld := shownSetting(k, v), shownSetting(k, old)
 		if v == old {
-			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, show(v)))
+			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, show(shown)))
 			continue
 		}
 		if v == saved[k] {
@@ -260,8 +261,9 @@ func (a *app) set(set map[string]string, order []string) error {
 }
 
 // askKubectl asks, when the namespace changes and nothing says which namespace kubectl uses,
-// whether kubectl in this terminal should move too. "No" keeps kubectl where it is, through
-// kubectl_namespace. Without a terminal to ask, kubectl follows the namespace, as by default.
+// whether kubectl in this terminal should move too. It compares what kubectl uses right now (which
+// kubectl itself may have changed) with what the change would make it use. "No" keeps kubectl
+// exactly where it is. Without a terminal to ask, kubectl follows, as by default.
 func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []string {
 	const ns, kns, kc = "kubernetes.namespace", "kubernetes.kubectl_namespace", "kubernetes.kubectl"
 	value := func(f terminal.Frame, k string) string {
@@ -270,15 +272,44 @@ func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []st
 		}
 		return saved[k]
 	}
-	old, now := value(cur, ns), value(next, ns)
-	if old == now || old == "" || value(next, kns) != "" || value(next, kc) == "false" || !isTerminal() {
+	if !isTerminal() || value(next, ns) == value(cur, ns) || value(next, kns) != "" || value(next, kc) == "false" {
 		return nil
 	}
-	if ask(fmt.Sprintf("kubectl in this terminal uses namespace %s. Move it to %s as well? [Y/n] ", old, orNone(now)), true) {
+	p, err := a.plan(next, a.state.BaseLookup(a.lookup), terminalID())
+	if err != nil {
+		return nil // the switch itself reports it
+	}
+	var wantCtx, wantNs string
+	for _, f := range p.effect.Files {
+		if f.Path == a.terminalKubeconfig() {
+			wantCtx, wantNs, _ = kube.CurrentOf(f.Data)
+		}
+	}
+	kubeconfig, _ := a.lookup("KUBECONFIG")
+	nowCtx, nowNs, ok := kube.Read(kube.Shared(kubeconfig, a.home)).Using()
+	if wantCtx == "" || !ok {
+		return nil
+	}
+	if wantNs == "" {
+		wantNs = "default"
+	}
+	if nowCtx == wantCtx && nowNs == wantNs {
+		return nil
+	}
+	now, want := "namespace "+nowNs, "namespace "+wantNs
+	if nowCtx != wantCtx {
+		now, want = "context "+nowCtx+", "+now, "context "+wantCtx+", "+want
+	}
+	if ask(fmt.Sprintf("kubectl in this terminal uses %s. Move it to %s as well? [Y/n] ", now, want), true) {
 		return []string{"kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config: ${kubernetes.namespace} to always follow, or a namespace."}
 	}
-	next.Set[kns] = old
-	return []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", old, old)}
+	lines := []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", nowNs, now)}
+	next.Set[kns] = nowNs
+	if nowCtx != wantCtx {
+		next.Set["kubernetes.context"] = nowCtx
+		lines = append(lines, fmt.Sprintf("Set kubernetes.context to %s in this terminal only, where kubectl already is.", nowCtx))
+	}
+	return lines
 }
 
 func (a *app) savedSettings(context string) map[string]string {
@@ -494,7 +525,7 @@ func (a *app) pickValue(key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ui.Pick(full+" in this terminal (now: "+orNone(p.raw[full])+")", items, true)
+	return ui.Pick(full+" in this terminal (now: "+orNone(p.show(full, p.raw[full]))+")", items, true)
 }
 
 func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {

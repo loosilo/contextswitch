@@ -210,7 +210,11 @@ func Describe(old, data []byte) string {
 	}
 	oldCtx, oldEntry, oldUsers := parsed(old)
 	if oldCtx != ctx {
-		return "kubectl uses context " + ctx + " (was " + orNone(oldCtx) + "), namespace " + orDefault(entry.Namespace)
+		s := "kubectl uses context " + ctx + " (was " + orNone(oldCtx) + "), namespace " + orDefault(entry.Namespace)
+		if orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
+			s += " (was " + orDefault(oldEntry.Namespace) + ")"
+		}
+		return s
 	}
 	var changed []string
 	if oldEntry.Cluster != entry.Cluster {

@@ -77,6 +77,7 @@ coswitch use aws-local
 coswitch off
 coswitch use sensitive API_TOKEN=review-dummy-override
 coswitch show
+coswitch show -v
 coswitch show --json
 coswitch show sensitive
 coswitch show sensitive --json
@@ -121,6 +122,13 @@ echo "== use"; coswitch use plain
 		contains(t, part, "~/.local/state/coswitch/kube/", "removed, nothing needs it now", "- KUBECONFIG (was", "- APP_NAMESPACE (was orders)", "+ A=b")
 	}
 	contains(t, preview, `"removed": true`)
+}
+
+func TestVerboseShowIncludesManagedPath(t *testing.T) {
+	localWorld(t)
+	out := must(t, "zsh", `coswitch use drift-local >/dev/null 2>&1
+coswitch show -v`)
+	contains(t, out, "PATH=~/.pyenv/versions/3.11.9/bin:", "VISIBLE=plain-value", "AWS_PROFILE=local")
 }
 
 func TestEditNeverReplacesABrokenFile(t *testing.T) {

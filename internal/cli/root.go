@@ -32,7 +32,7 @@ type app struct {
 	lookup func(string) (string, bool)
 	color  bool
 	width  int  // columns of the terminal people read; 0 when it is not one
-	full   bool // print values in full rather than shortened (show -v)
+	full   bool // include every managed variable (show -v)
 }
 
 func newApp() (*app, error) {

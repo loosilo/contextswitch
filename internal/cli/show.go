@@ -159,6 +159,11 @@ func (a *app) showTerminal(asJSON bool) error {
 			}
 			rows = append(rows, [2]string{line, a.source(p, v.From)})
 		}
+		if len(p.effect.Path) > 0 {
+			base, _ := a.state.BaseLookup(a.lookup)("PATH")
+			path := terminal.PrependPath(base, dirs(p.effect))
+			rows = append(rows, [2]string{"PATH=" + a.shortValue(path), a.pathSource(p)})
+		}
 		a.columns(rows)
 	}
 	for _, d := range drift {

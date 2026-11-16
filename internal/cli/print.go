@@ -2,10 +2,10 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
@@ -33,7 +33,7 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		if c.Internal {
 			continue
 		}
-		if i := sameAs(shown, c); i >= 0 {
+		if i := sameAs(shown, c); a.width > 0 && i >= 0 {
 			names[i] = append(names[i], c.Name)
 			continue
 		}
@@ -109,10 +109,6 @@ func (a *app) changeLine(c terminal.Change, name string) string {
 		}
 		return a.shortValue(*v)
 	}
-	if c.New != nil && c.Old != nil && !sensitiveVar(c.Name, c.Secret) && show(c.New) == show(c.Old) {
-		// Shortened, the two would look the same: say it in full.
-		show = func(v *string) string { return strings.ReplaceAll(*v, a.home+"/", "~/") }
-	}
 	switch {
 	case c.New == nil:
 		return a.paint("31", "-") + " " + name + " (was " + show(c.Old) + ")"
@@ -155,20 +151,9 @@ func (a *app) pathSource(p *plan) string {
 	return strings.Join(parts, ", ")
 }
 
-// shortValue shows paths under the home directory with ~, and a list of files (KUBECONFIG) as its
-// first one, which is this terminal's own, and how many more: `coswitch show -v` has them all.
+// shortValue shows paths under the home directory with ~ without dropping any entries.
 func (a *app) shortValue(v string) string {
-	v = strings.ReplaceAll(v, a.home+"/", "~/")
-	parts := strings.Split(v, string(os.PathListSeparator))
-	if a.full || len(parts) < 2 {
-		return v
-	}
-	for _, part := range parts {
-		if !strings.HasPrefix(part, "/") && !strings.HasPrefix(part, "~/") {
-			return v
-		}
-	}
-	return fmt.Sprintf("%s +%d more", parts[0], len(parts)-1)
+	return strings.ReplaceAll(v, a.home+"/", "~/")
 }
 
 // columns prints rows as two columns, the second dimmed. A long first column pushes its second
@@ -184,7 +169,7 @@ func (a *app) columns(rows [][2]string) {
 	for _, r := range rows {
 		left := "  " + r[0]
 		if r[1] == "" {
-			fmt.Fprintln(a.stderr, left)
+			a.reportLine(left)
 			continue
 		}
 		at := 2 + max(width, visible(r[0])) + 3
@@ -192,32 +177,26 @@ func (a *app) columns(rows [][2]string) {
 			if r[0] == "" { // a second line for the row above
 				left = ""
 			}
-			fmt.Fprintln(a.stderr, left+strings.Repeat(" ", at-visible(left))+a.dim(r[1]))
+			a.reportLine(left + strings.Repeat(" ", at-visible(left)) + a.dim(r[1]))
 			continue
 		}
 		if r[0] != "" {
-			fmt.Fprintln(a.stderr, left)
+			a.reportLine(left)
 		}
-		fmt.Fprintln(a.stderr, "    "+a.dim(r[1]))
+		a.reportLine("    " + a.dim(r[1]))
 	}
+}
+
+func (a *app) reportLine(s string) {
+	if a.width > 0 {
+		s = ansi.Hardwrap(s, a.width, true)
+	}
+	fmt.Fprintln(a.stderr, s)
 }
 
 // visible is the width of s on screen, without color codes.
 func visible(s string) int {
-	n, esc := 0, false
-	for _, r := range s {
-		switch {
-		case r == '\033':
-			esc = true
-		case esc:
-			if r == 'm' {
-				esc = false
-			}
-		default:
-			n++
-		}
-	}
-	return n
+	return ansi.StringWidth(s)
 }
 
 // human prints a duration the way people write it: 1h, 1h30m, 45m.

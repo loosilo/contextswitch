@@ -86,7 +86,7 @@ current-context: dev
 		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u2"}, "orders", user)):                   "kubectl uses user u1 (was u2)",
 		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "payments", user)):                 "kubectl uses namespace orders (was payments)",
 		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "orders", WithProfile(user, "x"))): "kubectl uses the sign-in coswitch set up (was another)",
-		string(Terminal(Context{Name: "prod", Cluster: "c9", User: "u9"}, "", user)):                        "kubectl uses context dev (was prod), namespace orders",
+		string(Terminal(Context{Name: "prod", Cluster: "c9", User: "u9"}, "", user)):                        "kubectl uses context dev (was prod), namespace orders (was default)",
 	} {
 		if got := Describe([]byte(old), base); got != want {
 			t.Errorf("Describe = %q, want %q", got, want)

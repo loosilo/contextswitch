@@ -94,9 +94,8 @@ run a "coswitch set namespace=payments"
 }
 
 // The report of a switch fits the terminal (demo/lib.tcl's is 110 columns wide) without hiding
-// anything: a list of kubeconfigs shows this terminal's own and how many more (show -v has them
-// all), variables one setting sets alike share a line, and the tip after the kubectl question
-// shows once ever.
+// anything: every kubeconfig is shown, variables one setting sets alike share a line, and the tip
+// after the kubectl question shows once ever.
 func TestReportFitsTheTerminal(t *testing.T) {
 	localWorld(t)
 	out := terminal(t, `run a "rm -rf ~/.local/state/coswitch/told; coswitch off >/dev/null 2>&1; coswitch use kube-region"
@@ -115,8 +114,8 @@ run a "coswitch show -v"
 	}
 	contains(t, out, "+ AWS_REGION, AWS_DEFAULT_REGION=eu-west-1", "kubectl uses namespace payments (was orders)",
 		":~/.kube/config")
-	if !regexp.MustCompile(`KUBECONFIG=~/.local/state/coswitch/kube/\w+\.yaml \+\d more`).MatchString(out) {
-		t.Errorf("KUBECONFIG not shortened to this terminal's file:\n%s", out)
+	if strings.Contains(out, " more") || !regexp.MustCompile(`KUBECONFIG=~/.local/state/coswitch/kube/\w+\.yaml`).MatchString(out) {
+		t.Errorf("KUBECONFIG entries hidden:\n%s", out)
 	}
 	if n := strings.Count(out, "To stop this question"); n != 1 {
 		t.Errorf("the tip showed %d times:\n%s", n, out)

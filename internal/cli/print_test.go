@@ -1,0 +1,150 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/loosilo/contextswitch/internal/plugins"
+	"github.com/loosilo/contextswitch/internal/terminal"
+)
+
+func TestReportKeepsValuesAtEveryWidth(t *testing.T) {
+	old, next := "/old/first:/old/second", "/new/first:/new/second:/new/third"
+	p := &plan{effect: plugins.Effect{}}
+	for _, width := range []int{0, 20, 80, 100} {
+		var out bytes.Buffer
+		a := &app{home: "/home/user", stderr: &out, width: width, color: true}
+		a.printChanges(p, []terminal.Change{{Name: "KUBECONFIG", Old: &old, New: &next, From: "kubernetes.context"}},
+			[]fileChange{{File: plugins.File{Path: "/some/very/long/file.yaml", About: "namespace new (was old)"}}})
+		plain := ansi.Strip(out.String())
+		joined := strings.ReplaceAll(plain, "\n", "")
+		for _, want := range []string{next, "(was " + old + ")", "/some/very/long/file.yaml", "namespace new (was old)", "kubernetes.context"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("width %d lost %q: %s", width, want, plain)
+			}
+		}
+		if width > 0 {
+			for _, line := range strings.Split(out.String(), "\n") {
+				if ansi.StringWidth(line) > width {
+					t.Errorf("width %d overflow: %q", width, line)
+				}
+			}
+		} else if strings.Count(plain, "\n") != 2 {
+			t.Errorf("redirected report was wrapped: %q", plain)
+		}
+	}
+}
+
+func TestGroupingKeepsSecretsSeparate(t *testing.T) {
+	value, old := "dummy-secret", "old-dummy-secret"
+	changes := []terminal.Change{
+		{Name: "PUBLIC", New: &value, Old: &old, From: "plugin.value"},
+		{Name: "API_TOKEN", New: &value, Old: &old, From: "plugin.value"},
+		{Name: "LINKED", Secret: true, New: &value, Old: &old, From: "plugin.value"},
+	}
+	var out bytes.Buffer
+	a := &app{stderr: &out, width: 100}
+	a.printChanges(&plan{}, changes, nil)
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "API_TOKEN") || strings.Contains(line, "LINKED") {
+			if strings.Contains(line, "PUBLIC") || strings.Contains(line, value) || strings.Contains(line, old) || !strings.Contains(line, mask) {
+				t.Errorf("unsafe secret line: %q", line)
+			}
+		}
+	}
+	if !strings.Contains(out.String(), "PUBLIC=dummy-secret (was old-dummy-secret)") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestColumnsUseDisplayWidth(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{stderr: &out, width: 20, color: true}
+	a.columns([][2]string{{"界界界界界界界界界界界", "é context"}})
+	for _, line := range strings.Split(out.String(), "\n") {
+		if ansi.StringWidth(line) > a.width {
+			t.Errorf("line overflowed: %q", line)
+		}
+	}
+	if got := strings.ReplaceAll(ansi.Strip(out.String()), "\n", ""); !strings.Contains(got, "界界界界界界界界界界界") {
+		t.Fatal(got)
+	}
+}
+
+func TestGroupingIsOnlyForTerminalsAndEqualChanges(t *testing.T) {
+	value, old, other := "eu-west-1", "eu-west-2", "us-east-1"
+	for _, width := range []int{0, 100} {
+		var out bytes.Buffer
+		a := &app{stderr: &out, width: width}
+		a.printChanges(&plan{}, []terminal.Change{
+			{Name: "AWS_REGION", New: &value, Old: &old, From: "aws.region"},
+			{Name: "AWS_DEFAULT_REGION", New: &value, Old: &old, From: "aws.region"},
+			{Name: "OTHER_REGION", New: &value, Old: &other, From: "aws.region"},
+		}, nil)
+		grouped := strings.Contains(out.String(), "AWS_REGION, AWS_DEFAULT_REGION=")
+		if grouped != (width > 0) || !strings.Contains(out.String(), "OTHER_REGION=eu-west-1 (was us-east-1)") {
+			t.Fatalf("width %d: %s", width, out.String())
+		}
+	}
+}
+
+func TestTipClaimIsExclusive(t *testing.T) {
+	a := &app{env: plugins.World{StateDir: t.TempDir()}}
+	var winners atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 32 {
+		wg.Go(func() {
+			<-start
+			if a.firstTime("kubectl-question") {
+				winners.Add(1)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if winners.Load() != 1 || a.firstTime("kubectl-question") {
+		t.Fatalf("tip claimed %d times", winners.Load())
+	}
+	info, err := os.Stat(filepath.Join(a.env.StateDir, "told", "kubectl-question"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("marker permissions: %v, %v", info, err)
+	}
+}
+
+func TestTipDoesNotFollowDanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	a := &app{env: plugins.World{StateDir: dir}}
+	if err := os.Mkdir(filepath.Join(dir, "told"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "must-not-create")
+	if err := os.Symlink(target, filepath.Join(dir, "told", "kubectl-question")); err != nil {
+		t.Fatal(err)
+	}
+	a.firstTime("kubectl-question")
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("marker wrote through a symlink: %v", err)
+	}
+}
+
+func TestTipStorageFailureStillShowsTip(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "told"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{env: plugins.World{StateDir: dir}}
+	if !a.firstTime("kubectl-question") {
+		t.Fatal("tip suppressed without saving its marker")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "told"))
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+}

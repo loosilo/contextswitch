@@ -320,11 +320,15 @@ func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []st
 // so a tip shows once ever rather than on every run.
 func (a *app) firstTime(what string) bool {
 	mark := filepath.Join(a.env.StateDir, "told", what)
-	if _, err := os.Stat(mark); err == nil {
+	if err := os.MkdirAll(filepath.Dir(mark), 0o700); err != nil {
+		return true
+	}
+	f, err := os.OpenFile(mark, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if os.IsExist(err) {
 		return false
 	}
-	if os.MkdirAll(filepath.Dir(mark), 0o700) == nil {
-		_ = os.WriteFile(mark, nil, 0o600)
+	if err == nil {
+		f.Close()
 	}
 	return true
 }

@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"strings"
-
 	"github.com/spf13/cobra"
+
+	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
 func (a *app) completeContexts(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
@@ -25,7 +25,7 @@ func (a *app) completeKeysEq() []string {
 	var out []string
 	for _, p := range a.reg.List {
 		for _, k := range p.Keys() {
-			if !strings.Contains(k.Name, "NAME") {
+			if k.Name != plugins.AnyName {
 				out = append(out, p.Name()+"."+k.Name+"=\t"+k.Help)
 			}
 		}

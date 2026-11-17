@@ -6,7 +6,7 @@ terminal zsh env.sh
 stdout '^  PATH=~/.pyenv/versions/3.11.9/bin:'
 stdout '^  VISIBLE=plain-value +env.VISIBLE$'
 stdout '^  AWS_PROFILE=local +aws.profile$'
-stdout '^✗ AWS_PROFILE was changed outside coswitch. `coswitch use drift` sets it again.$'
+stdout '^✗ AWS_PROFILE was changed outside coswitch. `coswitch use ''drift''` sets it again.$'
 stdout '^✗ VISIBLE was changed outside coswitch.'
 stdout '^✗ PATH was changed outside coswitch.'
 stdout -count=2 '^  ~ AWS_PROFILE=local \(was someone-else\) '
@@ -19,7 +19,7 @@ stdout '^== now local plain-value ~/.pyenv/versions/3.11.9/bin$'
 [!kubectl] stop 'the rest needs kubectl (set $KUBECTL)'
 env CHANGE=--cluster=other-cluster
 terminal zsh kube.sh
-stdout '^✗ ~/.local/state/coswitch/kube/\$\$.yaml was changed outside coswitch. `coswitch use kube` makes it: kubectl uses cluster rancher-desktop \(was other-cluster\)$'
+stdout '^✗ ~/.local/state/coswitch/kube/\$\$.yaml was changed outside coswitch. `coswitch use ''kube''` makes it: kubectl uses cluster rancher-desktop \(was other-cluster\)$'
 stdout -count=3 '^  ~ ~/.local/state/coswitch/kube/\$\$.yaml: kubectl uses cluster rancher-desktop \(was other-cluster\)   this terminal''s kubeconfig$'
 stdout '^kubernetes.namespace is already orders in this terminal.$'
 stdout -count=2 '^rancher-desktop rancher-desktop orders <- kubectl$'

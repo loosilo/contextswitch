@@ -379,7 +379,7 @@ with a name, into a new context that extends it. It prints each key it writes.`,
 			}
 			isNew := a.cfg.Contexts[target] == nil
 			if !isNew && target != cur.Context {
-				return fmt.Errorf("context %s exists; switch to it first (coswitch use %s), or choose a new name", target, target)
+				return fmt.Errorf("context %s exists; switch to it first (`coswitch use %s`), or choose a new name", target, terminal.Quote(target))
 			}
 			saved := a.savedSettings(cur.Context)
 			lines := []string{fmt.Sprintf("Saved to %s in %s:", target, a.short(a.cfg.Path))}

@@ -47,7 +47,7 @@ func (v Versions) Apply(in *Input, out *Effect) error {
 			for _, p := range versionPlaces(lang, in.World.Home) {
 				searched = append(searched, filepath.Join(p.glob, p.bin))
 			}
-			return fmt.Errorf("versions.%s: %s is not installed (%s); looked in %s", lang, want, msg, strings.Join(searched, ", "))
+			return fmt.Errorf("versions.%s: %s is not installed (%s)\nlooked in:\n  %s", lang, want, msg, strings.Join(searched, "\n  "))
 		}
 		out.PathFirst(got.Bin, "versions."+lang)
 		out.Note("versions."+lang, got.Version+" ("+got.By+")")

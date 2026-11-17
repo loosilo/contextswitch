@@ -13,6 +13,7 @@ import (
 
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/secret"
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 func (a *app) secretCmd() *cobra.Command {
@@ -131,7 +132,18 @@ gets the new value.`,
 				}
 			}
 			if len(rows) == 0 {
-				fmt.Fprintln(a.stderr, "No context has secrets. Add one with `coswitch secret set NAME`.")
+				target := a.state.Context
+				if a.cfg.Contexts[target] == nil {
+					target = ""
+					if len(a.cfg.Order) > 0 {
+						target = a.cfg.Order[0]
+					}
+				}
+				if target == "" {
+					fmt.Fprintln(a.stderr, "No context has secrets. Create a context before adding one.")
+				} else {
+					fmt.Fprintf(a.stderr, "No context has secrets. Add one with `coswitch secret set NAME --context %s`.\n", terminal.Quote(target))
+				}
 				return nil
 			}
 			a.columns(rows)
@@ -182,7 +194,7 @@ func (a *app) storeSecrets(ctx string, store secret.Store, pairs [][2]string) er
 		return fmt.Errorf("the keychain has the values, but %s could not be saved: %v", a.short(a.cfg.Path), err)
 	}
 	if ctx == a.state.Context {
-		fmt.Fprintf(a.stderr, "This terminal gets them on the next `coswitch use %s`.\n", ctx)
+		fmt.Fprintf(a.stderr, "This terminal gets them on the next `coswitch use %s`.\n", terminal.Quote(ctx))
 	}
 	return nil
 }

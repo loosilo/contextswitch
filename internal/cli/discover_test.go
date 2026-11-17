@@ -45,3 +45,15 @@ func TestDiscoverDoesNotOfferWhatAContextInherits(t *testing.T) {
 		t.Errorf("offered %+v, which web already switches to", got)
 	}
 }
+
+func TestDiscoverQuotesContextInEditHint(t *testing.T) {
+	var out bytes.Buffer
+	a := inheritingApp(t, &out)
+	a.cfg.Contexts["first user's"] = a.cfg.Contexts["web"]
+	delete(a.cfg.Contexts, "web")
+	a.cfg.Order[1] = "first user's"
+	a.warnGone(found{Gone: []string{"acme-dev/Admin"}})
+	if !strings.Contains(out.String(), "`coswitch edit "+terminal.Quote("first user's")+"`") {
+		t.Fatalf("unquoted edit hint: %s", out.String())
+	}
+}

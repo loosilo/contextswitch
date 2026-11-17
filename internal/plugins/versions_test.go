@@ -66,3 +66,18 @@ func TestInstalledHomebrewVersions(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingVersionListsSearchPlacesOnSeparateLines(t *testing.T) {
+	w := world(t)
+	t.Setenv("HOMEBREW_PREFIX", filepath.Join(w.Home, "brew"))
+	err := (Versions{}).Apply(input(w, map[string]string{"versions.python": "999"}), &Effect{})
+	if err == nil {
+		t.Fatal("missing version succeeded")
+	}
+	for _, p := range versionPlaces("python", w.Home) {
+		line := "\n  " + filepath.Join(p.glob, p.bin) + "\n"
+		if !strings.Contains(err.Error()+"\n", line) {
+			t.Errorf("missing separate search line %q in %v", line, err)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/safefile"
+	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
 )
 
@@ -210,7 +211,7 @@ func (a *app) warnGone(res found) {
 	}
 	for _, name := range a.cfg.Order {
 		if p := a.settingsOf(name)["aws.profile"]; gone[p] {
-			fmt.Fprintf(a.stderr, "Context %s uses aws.profile %s, which is gone. `coswitch edit %s` to change it.\n", name, p, name)
+			fmt.Fprintf(a.stderr, "Context %s uses aws.profile %s, which is gone. `coswitch edit %s` to change it.\n", name, p, terminal.Quote(name))
 		}
 	}
 }
@@ -322,7 +323,7 @@ func (a *app) offerContexts(profiles []*aws.Profile, clusters []kube.Cluster) er
 	for _, i := range picked {
 		fmt.Fprintf(a.stderr, "  + %-24s %s\n", shown[i].name, items[i].Note)
 	}
-	fmt.Fprintf(a.stderr, "Switch to one with `coswitch use %s`.\n", shown[picked[0]].name)
+	fmt.Fprintf(a.stderr, "Switch to one with `coswitch use %s`.\n", terminal.Quote(shown[picked[0]].name))
 	return nil
 }
 

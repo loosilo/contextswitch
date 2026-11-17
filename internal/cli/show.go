@@ -117,7 +117,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
 		if !c.removed {
-			fileDrift = append(fileDrift, fmt.Sprintf("%s was changed outside coswitch. `coswitch use %s` makes it: %s", a.short(c.Path), f.Context, c.About))
+			fileDrift = append(fileDrift, fmt.Sprintf("%s was changed outside coswitch. `coswitch use %s` makes it: %s", a.short(c.Path), terminal.Quote(f.Context), c.About))
 		}
 	}
 	if asJSON {
@@ -158,7 +158,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		a.columns(rows)
 	}
 	for _, d := range drift {
-		fmt.Fprintf(a.stderr, "%s %s was changed outside coswitch. `coswitch use %s` sets it again.\n", a.paint("31", "✗"), d, f.Context)
+		fmt.Fprintf(a.stderr, "%s %s was changed outside coswitch. `coswitch use %s` sets it again.\n", a.paint("31", "✗"), d, terminal.Quote(f.Context))
 	}
 	for _, d := range fileDrift {
 		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), d)

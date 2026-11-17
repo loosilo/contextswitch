@@ -4,18 +4,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestSecretServiceRequiresPassingScript(t *testing.T) {
+	const passed = "--- PASS: TestScripts/secrets (0.1s)\n--- PASS: TestScripts/secret-fix (0.1s)\n--- PASS: TestScripts/first-hints (0.1s)\n"
 	for _, tc := range []struct {
 		name, output, status string
 		wantOK               bool
 	}{
 		{"no matching tests", "testing: warning: no tests to run", "0", false},
-		{"passed", "--- PASS: TestScripts/secrets (0.1s)", "0", true},
-		{"failed after pass", "--- PASS: TestScripts/secrets (0.1s)", "1", false},
+		{"passed", passed, "0", true},
+		{"only original scenario", "--- PASS: TestScripts/secrets (0.1s)", "0", false},
+		{"missing secrets", strings.ReplaceAll(passed, "--- PASS: TestScripts/secrets (0.1s)\n", ""), "0", false},
+		{"missing secret fix", strings.ReplaceAll(passed, "--- PASS: TestScripts/secret-fix (0.1s)\n", ""), "0", false},
+		{"missing first hints", strings.ReplaceAll(passed, "--- PASS: TestScripts/first-hints (0.1s)\n", ""), "0", false},
+		{"failed after pass", passed, "1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

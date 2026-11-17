@@ -14,6 +14,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/safefile"
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 func (a *app) editCmd() *cobra.Command {
@@ -164,7 +165,7 @@ func (a *app) printConfigChanges(old, next *config.Config) {
 		}
 	}
 	if touched {
-		fmt.Fprintf(a.stderr, "This terminal uses %s and still has the old values; `coswitch use %s` applies the new ones.\n", a.state.Context, a.state.Context)
+		fmt.Fprintf(a.stderr, "This terminal uses %s and still has the old values; `coswitch use %s` applies the new ones.\n", a.state.Context, terminal.Quote(a.state.Context))
 	}
 }
 

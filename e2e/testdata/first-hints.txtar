@@ -1,0 +1,54 @@
+# Every concrete hint in these first-command reports runs verbatim.
+[!keychain] skip 'needs a system secret store'
+terminal bash hints.sh
+stdout -count=6 '^hint exit 0$'
+stdout '^empty contexts have no command$'
+! stdout '^hint exit [1-9]'
+
+-- hint-value --
+hint-value
+-- hints.sh --
+run_hints() {
+  printf '%s\n' "$1"
+  printf '%s\n' "$1" | sed -n 's/.*`\(coswitch [^`]*\)`.*/\1/p' > hints
+  [ -s hints ] || exit 1
+  while IFS= read -r hint; do
+    printf '$ %s\n' "$hint"
+    eval "$hint" < hint-value
+    echo "hint exit $?"
+  done < hints
+}
+coswitch off
+run_hints "$(coswitch secret ls 2>&1)"
+coswitch secret rm NAME --context "hint other"
+coswitch use "hint other"
+run_hints "$(coswitch save "first user's" 2>&1)"
+[ "$APP" = before ] || exit 1
+coswitch use "first user's"
+run_hints "$(coswitch secret ls 2>&1)"
+coswitch secret ls 2>&1 | grep -F "first user's/NAME" >/dev/null || exit 1
+# Adding a secret to the active context also prints a switch hint.
+run_hints "$(printf 'another-value\n' | coswitch secret set NAME 2>&1)"
+[ "$NAME" = another-value ] || exit 1
+export APP=drift
+run_hints "$(coswitch show 2>&1)"
+[ "$APP" = before ] || exit 1
+export EDITOR='sh -c '\''cp edited.yaml "$1"'\'' editor'
+run_hints "$(coswitch edit 2>&1)"
+[ "$APP" = after ] || exit 1
+coswitch secret rm NAME --context "first user's"
+coswitch off
+printf 'contexts: {}\n' > "$HOME/.config/coswitch/config.yaml"
+message=$(coswitch secret ls 2>&1) || exit 1
+printf '%s\n' "$message"
+case "$message" in *'`coswitch secret set'*) exit 1;; esac
+echo 'empty contexts have no command'
+-- home/.config/coswitch/config.yaml --
+contexts:
+  hint other: {}
+  first user's: {env: {APP: before}}
+-- edited.yaml --
+contexts:
+  first user's:
+    env: {APP: after}
+    secrets: {NAME: "first user's/NAME"}

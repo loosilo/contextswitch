@@ -125,7 +125,7 @@ func (d panelData) Save(context, key, value string) (string, error) {
 	}
 	msg := fmt.Sprintf("Saved %s: %s in %s (was %s).", key, shownSetting(key, value), context, orNone(shownSetting(key, old)))
 	if context == a.state.Context {
-		msg += " `coswitch use " + context + "` applies it here."
+		msg += " `coswitch use " + terminal.Quote(context) + "` applies it here."
 	}
 	return msg, nil
 }

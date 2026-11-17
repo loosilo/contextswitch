@@ -11,7 +11,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -76,13 +77,7 @@ func (s *State) Copy() *State {
 	c := *s
 	c.Back = append([]Frame(nil), s.Back...)
 	c.Path = append([]string(nil), s.Path...)
-	c.Base, c.Applied = map[string]*string{}, map[string]string{}
-	for k, v := range s.Base {
-		c.Base[k] = v
-	}
-	for k, v := range s.Applied {
-		c.Applied[k] = v
-	}
+	c.Base, c.Applied = maps.Clone(s.Base), maps.Clone(s.Applied)
 	return &c
 }
 
@@ -158,9 +153,9 @@ func (s *State) Apply(vars []Var, path []string, lookup func(string) (string, bo
 		want[v.Name] = v
 	}
 	var out []Change
-	for _, k := range sortedKeys(s.Applied) {
+	for _, k := range slices.Sorted(maps.Keys(s.Applied)) {
 		if _, still := want[k]; !still {
-			out = append(out, Change{Name: k, Old: cur(k), New: s.Base[k], Secret: strings.HasPrefix(s.Applied[k], "sha256:")})
+			out = append(out, Change{Name: k, Old: cur(k), New: s.Base[k], Secret: hashed(s.Applied[k])})
 			delete(s.Base, k)
 		}
 	}
@@ -170,7 +165,7 @@ func (s *State) Apply(vars []Var, path []string, lookup func(string) (string, bo
 		if _, ok := s.Base[v.Name]; !ok {
 			s.Base[v.Name] = old
 		}
-		out = append(out, Change{Name: v.Name, Old: old, New: v.Value, Secret: v.Secret || strings.HasPrefix(s.Applied[v.Name], "sha256:"), From: v.From})
+		out = append(out, Change{Name: v.Name, Old: old, New: v.Value, Secret: v.Secret || hashed(s.Applied[v.Name]), From: v.From})
 		applied[v.Name] = expect(v.Value, v.Secret)
 	}
 	s.Applied = applied
@@ -179,12 +174,12 @@ func (s *State) Apply(vars []Var, path []string, lookup func(string) (string, bo
 		next := PrependPath(RemovePath(deref(old), s.Path), path)
 		c := Change{Name: "PATH", Old: old, New: &next}
 		for _, d := range path {
-			if !contains(s.Path, d) {
+			if !slices.Contains(s.Path, d) {
 				c.Added = append(c.Added, d)
 			}
 		}
 		for _, d := range s.Path {
-			if !contains(path, d) {
+			if !slices.Contains(path, d) {
 				c.Removed = append(c.Removed, d)
 			}
 		}
@@ -220,12 +215,12 @@ func (s *State) Apply(vars []Var, path []string, lookup func(string) (string, bo
 // Drift lists the variables whose value changed since coswitch set them.
 func (s *State) Drift(lookup func(string) (string, bool)) []string {
 	var out []string
-	for _, k := range sortedKeys(s.Applied) {
+	for _, k := range slices.Sorted(maps.Keys(s.Applied)) {
 		want := s.Applied[k]
 		v, ok := lookup(k)
 		got := expect(nil, false)
 		if ok {
-			got = expect(&v, strings.HasPrefix(want, "sha256:"))
+			got = expect(&v, hashed(want))
 		}
 		if got != want {
 			out = append(out, k)
@@ -253,6 +248,9 @@ func expect(v *string, secret bool) string {
 	}
 	return *v
 }
+
+// hashed says whether a value expect returned is a secret's hash.
+func hashed(expected string) bool { return strings.HasPrefix(expected, "sha256:") }
 
 // RemovePath takes one occurrence of each directory out of a PATH value.
 func RemovePath(path string, dirs []string) string {
@@ -290,22 +288,4 @@ func deref(p *string) string {
 		return ""
 	}
 	return *p
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }

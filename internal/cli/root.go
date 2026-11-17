@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -26,13 +25,12 @@ type app struct {
 	cfg    *config.Config
 	reg    *plugins.Registry
 	state  *terminal.State
-	env    plugins.World
+	world  plugins.World
 	stderr io.Writer // what people read
 	stdout io.Writer // data: --json, lists for scripts
 	lookup func(string) (string, bool)
 	color  bool
-	width  int  // columns of the terminal people read; 0 when it is not one
-	full   bool // include every managed variable (show -v)
+	width  int // columns of the terminal people read; 0 when it is not one
 }
 
 func newApp() (*app, error) {
@@ -46,11 +44,10 @@ func newApp() (*app, error) {
 		a.width = w
 	}
 	confDir := config.Dir(home)
-	a.env = plugins.World{
+	a.world = plugins.World{
 		Home:     home,
 		ConfDir:  confDir,
 		StateDir: stateDir(home),
-		Run:      func(name string, args ...string) ([]byte, error) { return exec.Command(name, args...).Output() },
 		Secrets: func() (plugins.SecretStore, error) {
 			s, err := secret.Open()
 			return s, err
@@ -153,7 +150,7 @@ Run coswitch alone to open the panel.`,
 			if isTerminal() {
 				return a.panel()
 			}
-			return a.showTerminal(false)
+			return a.showTerminal(false, false)
 		},
 	}
 	root.CompletionOptions.HiddenDefaultCmd = true

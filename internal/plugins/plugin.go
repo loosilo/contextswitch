@@ -5,6 +5,7 @@ package plugins
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -43,27 +44,31 @@ type Choice struct {
 
 // Input is what a plugin reads.
 type Input struct {
-	Settings map[string]string // every setting of this terminal, ${...} already filled in
-	Raw      map[string]string // the same, as written
-	Context  string            // the context's name, or "" for a terminal with changes only
-	Terminal string            // a name for this terminal's own files
-	Base     func(string) (string, bool)
+	Settings map[string]string           // every setting of this terminal, ${...} already filled in
+	Terminal string                      // a name for this terminal's own files (see TerminalFile)
+	Base     func(string) (string, bool) // a variable as it was before coswitch changed it
 	World    World
 }
 
-// World is the part of the outside world plugins read, so tests can replace it.
+// World is where things live: the home directory, coswitch's own directories, the secret store.
 type World struct {
 	Home     string
 	StateDir string // ~/.local/state/coswitch
 	ConfDir  string // ~/.config/coswitch
-	Run      func(name string, args ...string) ([]byte, error)
 	Secrets  func() (SecretStore, error)
 }
 
-// SecretStore is where secret values live (see package secret).
+// SecretStore is where secret values live (see package secret). Get returns secret.ErrNotFound for
+// an item the store does not have.
 type SecretStore interface {
 	Get(item string) (string, error)
 	Where() string
+}
+
+// TerminalFile is where a plugin keeps a file for this terminal alone: StateDir/dir/<terminal>.ext.
+// coswitch removes it when no setting asks for it any more, and once the terminal's shell exits.
+func (in *Input) TerminalFile(dir, ext string) string {
+	return filepath.Join(in.World.StateDir, dir, in.Terminal+"."+ext)
 }
 
 // Get returns one of this plugin's settings.
@@ -101,14 +106,14 @@ type Var struct {
 
 type Dir struct{ Path, From string }
 
-// File is a file coswitch writes for this terminal. About says what is in it, and how that differs
-// from what was there.
+// File is a file coswitch writes for this terminal. The caller reads what is there now (nil when
+// nothing is) and passes it to Describe and Same.
 type File struct {
-	Path  string
-	Data  []byte
-	About string
-	From  string
-	Same  func(old []byte) bool // optional: whether an existing file already does what Data does
+	Path     string
+	Data     []byte
+	From     string
+	Describe func(old []byte) string // what is in Data, and how that differs from old
+	Same     func(old []byte) bool   // optional: whether old already does what Data does
 }
 
 // Login is a sign-in needed before the switch, like an expired AWS SSO token.
@@ -142,12 +147,3 @@ func (e *Effect) Note(setting, text string) {
 	}
 	e.Notes[setting] = text
 }
-
-// Builtins are the plugins that ship with coswitch, in the order they apply. env and secrets come
-// last so a variable written by hand wins over one a plugin sets.
-func Builtins() []Plugin {
-	return []Plugin{AWS{}, Kubernetes{}, Versions{}, Venv{}, Git{}, Docker{}}
-}
-
-// Last are applied after every other plugin, the user's included.
-func Last() []Plugin { return []Plugin{Env{}, Secrets{}} }

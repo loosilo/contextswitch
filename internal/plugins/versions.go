@@ -26,7 +26,8 @@ func (Versions) Keys() []Key {
 }
 
 func (v Versions) Apply(in *Input, out *Effect) error {
-	for _, lang := range []string{"python", "node", "go"} {
+	for _, k := range v.Keys() {
+		lang := k.Name
 		want := in.Get("versions", lang)
 		if want == "" {
 			continue

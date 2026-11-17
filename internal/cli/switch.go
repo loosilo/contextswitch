@@ -3,9 +3,10 @@ package cli
 import (
 	"bufio"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,7 +87,7 @@ func (a *app) use(name string, args []string, reason string) error {
 	}
 	lines := []string{header + "."}
 	for _, k := range order {
-		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, show(shownSetting(k, set[k]))))
+		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, orEmpty(shownSetting(k, set[k]))))
 	}
 	if err := a.switchTo("use", f, switchOpts{push: true, header: lines, footer: a.expiryNote(name, describe(a.state.Frame))}); err != nil {
 		return err
@@ -226,7 +227,7 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 		shown, shownOld := shownSetting(k, v), shownSetting(k, old)
 		if v == old {
-			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, show(shown)))
+			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, orEmpty(shown)))
 			continue
 		}
 		if v == saved[k] {
@@ -236,7 +237,7 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 		switch {
 		case v == saved[k] && cur.Context != "":
-			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", k, orNone(shown), cur.Context, show(shownOld)))
+			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", k, orNone(shown), cur.Context, orEmpty(shownOld)))
 		case v == "":
 			header = append(header, fmt.Sprintf("Unset %s in this terminal only (was %s).", k, shownOld))
 		case old == "":
@@ -245,7 +246,7 @@ func (a *app) set(set map[string]string, order []string) error {
 			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was %s).", k, shown, shownOld))
 		}
 	}
-	if equalSets(cur.Set, next.Set) {
+	if maps.Equal(cur.Set, next.Set) {
 		// Nothing to change in the settings, but what they drive may have drifted: set it again, and
 		// say so only if something was off.
 		return a.switchTo("set", next, switchOpts{header: header, quiet: true})
@@ -275,13 +276,13 @@ func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []st
 	if !isTerminal() || value(next, ns) == value(cur, ns) || value(next, kns) != "" || value(next, kc) == "false" {
 		return nil
 	}
-	p, err := a.plan(next, a.state.BaseLookup(a.lookup), terminalID())
+	p, err := a.planHere(next)
 	if err != nil {
 		return nil // the switch itself reports it
 	}
 	var wantCtx, wantNs string
 	for _, f := range p.effect.Files {
-		if f.Path == a.terminalKubeconfig() {
+		if f.Path == (plugins.Kubernetes{}).Kubeconfig(p.input) {
 			wantCtx, wantNs, _ = kube.CurrentOf(f.Data)
 		}
 	}
@@ -319,7 +320,7 @@ func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []st
 // firstTime says whether this is the first time coswitch tells what, and remembers that it did,
 // so a tip shows once ever rather than on every run.
 func (a *app) firstTime(what string) bool {
-	mark := filepath.Join(a.env.StateDir, "told", what)
+	mark := filepath.Join(a.world.StateDir, "told", what)
 	if err := os.MkdirAll(filepath.Dir(mark), 0o700); err != nil {
 		return true
 	}
@@ -422,7 +423,7 @@ with a name, into a new context that extends it. It prints each key it writes.`,
 			}
 			for _, k := range sortedKeys(cur.Set) {
 				a.cfg.Set(target, k, cur.Set[k])
-				v, was := show(shownSetting(k, cur.Set[k])), show(shownSetting(k, saved[k]))
+				v, was := orEmpty(shownSetting(k, cur.Set[k])), orEmpty(shownSetting(k, saved[k]))
 				if isNew {
 					lines = append(lines, fmt.Sprintf("  %s: %s", k, v))
 				} else {
@@ -507,7 +508,7 @@ func (a *app) off(header []string) error {
 	for _, h := range header {
 		fmt.Fprintln(a.stderr, h)
 	}
-	files := a.fileChanges(nil)
+	files := a.fileChanges(terminalID(), nil)
 	if err := a.applyFiles(files); err != nil {
 		return err
 	}
@@ -538,7 +539,7 @@ func (a *app) pickValue(key string) (string, error) {
 	if !isTerminal() {
 		return "", fmt.Errorf("give a value: coswitch set %s=VALUE", key)
 	}
-	p, err := a.plan(a.state.Frame, a.state.BaseLookup(a.lookup), terminalID())
+	p, err := a.planHere(a.state.Frame)
 	if err != nil {
 		return "", err
 	}
@@ -546,7 +547,7 @@ func (a *app) pickValue(key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ui.Pick(full+" in this terminal (now: "+orNone(p.show(full, p.raw[full]))+")", items, true)
+	return ui.Pick(full+" in this terminal (now: "+orNone(p.shown(full, p.raw[full]))+")", items, true)
 }
 
 func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
@@ -566,7 +567,7 @@ func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
 	return items, nil
 }
 
-func show(v string) string {
+func orEmpty(v string) string {
 	if v == "" {
 		return "(empty)"
 	}
@@ -580,23 +581,4 @@ func orNone(v string) string {
 	return v
 }
 
-func equalSets(x, y map[string]string) bool {
-	if len(x) != len(y) {
-		return false
-	}
-	for k, v := range x {
-		if w, ok := y[k]; !ok || w != v {
-			return false
-		}
-	}
-	return true
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
+func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

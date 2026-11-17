@@ -95,7 +95,7 @@ gets the new value.`,
 			if err := a.cfg.Save(); err != nil {
 				return err
 			}
-			if err := store.Delete(item); err != nil && !errors.Is(err, plugins.ErrNoSecret) {
+			if err := store.Delete(item); err != nil && !errors.Is(err, secret.ErrNotFound) {
 				return fmt.Errorf("removed %s from %s, but could not delete %s: %v", key, ctx, item, err)
 			}
 			fmt.Fprintf(a.stderr, "Deleted %s from the %s.\nRemoved %s from %s in %s.\n", item, store.Where(), key, ctx, a.short(a.cfg.Path))

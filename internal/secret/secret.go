@@ -13,11 +13,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
-	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
 const service = "coswitch"
+
+// ErrNotFound is what a store returns for an item it does not have.
+var ErrNotFound = errors.New("not found")
 
 type Store interface {
 	Get(item string) (string, error)
@@ -63,7 +64,7 @@ func (k *keychain) Get(item string) (string, error) {
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if strings.Contains(stderr.String(), "could not be found") {
-			return "", plugins.ErrNoSecret
+			return "", ErrNotFound
 		}
 		return "", fmt.Errorf("keychain: %s", strings.TrimSpace(stderr.String()))
 	}
@@ -102,7 +103,7 @@ func (k *keychain) Delete(item string) error {
 	out, err := exec.Command("security", k.with("delete-generic-password", "-s", service, "-a", item)...).CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(out), "could not be found") {
-			return plugins.ErrNoSecret
+			return ErrNotFound
 		}
 		return fmt.Errorf("keychain: %s", strings.TrimSpace(string(out)))
 	}
@@ -118,7 +119,7 @@ func (secretTool) Get(item string) (string, error) {
 	out, err := exec.Command("secret-tool", "lookup", "service", service, "item", item).Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) == 0 {
-			return "", plugins.ErrNoSecret
+			return "", ErrNotFound
 		}
 		return "", fmt.Errorf("secret-tool: %v", err)
 	}

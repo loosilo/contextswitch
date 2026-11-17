@@ -37,6 +37,11 @@ func terminalID() string {
 	return strconv.Itoa(os.Getppid())
 }
 
+// planHere works out a frame's effect on this terminal.
+func (a *app) planHere(f terminal.Frame) (*plan, error) {
+	return a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
+}
+
 // plan works out a frame's effect, from the terminal as it was before coswitch.
 func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string) (*plan, error) {
 	if err := a.load(); err != nil {
@@ -61,7 +66,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		return nil, inContext(f.Context, err)
 	}
 	p.settings = s
-	p.input = &plugins.Input{Settings: s, Raw: p.raw, Context: f.Context, Terminal: id, Base: base, World: a.env}
+	p.input = &plugins.Input{Settings: s, Terminal: id, Base: base, World: a.world}
 	for _, pl := range a.reg.List {
 		if err := pl.Apply(p.input, &p.effect); err != nil {
 			return nil, inContext(f.Context, err)
@@ -84,7 +89,7 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	if code == nil {
 		return needShell(command)
 	}
-	p, err := a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
+	p, err := a.planHere(f)
 	if err != nil {
 		return err
 	}
@@ -95,13 +100,10 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	if p.frame.At == 0 {
 		p.frame.At = time.Now().Unix()
 	}
-	for _, l := range p.effect.Logins {
-		fmt.Fprintf(a.stderr, "%s\n", l.About)
-		if err := l.Run(); err != nil {
-			return fmt.Errorf("%v; this terminal is unchanged", err)
-		}
+	if err := a.signIn(p.effect.Logins); err != nil {
+		return fmt.Errorf("%v; this terminal is unchanged", err)
 	}
-	files := a.fileChanges(p.effect.Files)
+	files := a.fileChanges(terminalID(), p.effect.Files)
 	if err := a.applyFiles(files); err != nil {
 		return fmt.Errorf("%v; this terminal is unchanged", err)
 	}
@@ -125,6 +127,17 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	return err
 }
 
+// signIn runs the sign-ins a plan needs, saying each first.
+func (a *app) signIn(logins []plugins.Login) error {
+	for _, l := range logins {
+		fmt.Fprintln(a.stderr, l.About)
+		if err := l.Run(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func inContext(context string, err error) error {
 	if context == "" {
 		return err
@@ -135,39 +148,61 @@ func inContext(context string, err error) error {
 // fileChange is a file coswitch wrote or removed for this terminal.
 type fileChange struct {
 	plugins.File
+	About            string
 	created, removed bool
 }
 
-// fileChanges is what a plan does to this terminal's files: the files it writes, and its old
-// kubeconfig when nothing needs it any more. `show` prints it; `use` and the others apply it.
-func (a *app) fileChanges(want []plugins.File) []fileChange {
+// fileChanges is what a plan does to the files of terminal id: the files it writes, and the ones
+// kept for the terminal (plugins.Input.TerminalFile) that nothing needs any more. `show` prints it;
+// `use` and the others apply it.
+func (a *app) fileChanges(id string, want []plugins.File) []fileChange {
 	var out []fileChange
+	wanted := map[string]bool{}
 	for _, f := range want {
+		wanted[f.Path] = true
 		old, err := os.ReadFile(f.Path)
 		if bytes.Equal(old, f.Data) || (err == nil && f.Same != nil && f.Same(old)) {
 			continue
 		}
-		out = append(out, fileChange{File: f, created: os.IsNotExist(err)})
-	}
-	path := a.terminalKubeconfig()
-	for _, f := range want {
-		if f.Path == path {
-			return out
+		c := fileChange{File: f, created: os.IsNotExist(err)}
+		if f.Describe != nil {
+			c.About = f.Describe(old)
 		}
+		out = append(out, c)
 	}
-	if _, err := os.Stat(path); err == nil {
-		out = append(out, fileChange{File: plugins.File{Path: path}, removed: true})
+	for _, k := range keptFiles(a.world.StateDir) {
+		if k.terminal == id && !wanted[k.path] {
+			out = append(out, fileChange{File: plugins.File{Path: k.path}, removed: true})
+		}
 	}
 	return out
 }
 
-func (a *app) terminalKubeconfig() string {
-	return filepath.Join(a.env.StateDir, "kube", terminalID()+".yaml")
+// keptFile is a file kept for one terminal: StateDir/<dir>/<terminal>.<ext>.
+type keptFile struct{ path, terminal string }
+
+// keptFiles lists the files kept for terminals, in name order. It reads the directories rather than
+// matching a pattern, so a state directory with * or [ in its path is taken as it is.
+func keptFiles(stateDir string) []keptFile {
+	var out []keptFile
+	dirs, _ := os.ReadDir(stateDir)
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		files, _ := os.ReadDir(filepath.Join(stateDir, d.Name()))
+		for _, f := range files {
+			if ext := filepath.Ext(f.Name()); ext != "" && !f.IsDir() {
+				out = append(out, keptFile{filepath.Join(stateDir, d.Name(), f.Name()), strings.TrimSuffix(f.Name(), ext)})
+			}
+		}
+	}
+	return out
 }
 
 // applyFiles writes the new files, then removes the old ones.
 func (a *app) applyFiles(changes []fileChange) error {
-	removeClosedTerminals(filepath.Join(a.env.StateDir, "kube"))
+	removeClosedTerminals(a.world.StateDir)
 	for _, c := range changes {
 		if !c.removed {
 			if err := safefile.Write(c.Path, c.Data, 0o600); err != nil {
@@ -183,14 +218,13 @@ func (a *app) applyFiles(changes []fileChange) error {
 	return nil
 }
 
-// removeClosedTerminals deletes the kubeconfigs of terminals whose shell has exited. A file is named
+// removeClosedTerminals deletes the files kept for terminals whose shell has exited. A file is named
 // after its shell's process ID.
-func removeClosedTerminals(dir string) {
-	files, _ := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	for _, f := range files {
-		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".yaml"))
+func removeClosedTerminals(stateDir string) {
+	for _, k := range keptFiles(stateDir) {
+		pid, err := strconv.Atoi(k.terminal)
 		if err == nil && syscall.Kill(pid, 0) == syscall.ESRCH {
-			os.Remove(f)
+			os.Remove(k.path)
 		}
 	}
 }

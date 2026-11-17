@@ -16,7 +16,7 @@ import (
 )
 
 func (a *app) showCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, verbose bool
 	cmd := &cobra.Command{
 		Use:   "show [context] [key=value...]",
 		Short: "Show this terminal, or what switching to a context would change",
@@ -29,7 +29,7 @@ without switching.`,
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return a.showTerminal(asJSON)
+				return a.showTerminal(asJSON, verbose)
 			}
 			if err := a.load(); err != nil {
 				return err
@@ -46,7 +46,7 @@ without switching.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON on stdout (secrets masked)")
-	cmd.Flags().BoolVarP(&a.full, "verbose", "v", false, "show values in full, and the variables coswitch sets in this terminal")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show values in full, and the variables coswitch sets in this terminal")
 	return cmd
 }
 
@@ -63,37 +63,27 @@ type settingRow struct {
 func (a *app) rows(p *plan) []settingRow {
 	var out []settingRow
 	add := func(k string) {
-		r := settingRow{Key: k, Value: p.show(k, p.settings[k]), Note: p.effect.Notes[k]}
+		r := settingRow{Key: k, Value: p.shown(k, p.settings[k]), Note: p.effect.Notes[k]}
 		if len(config.Refs(p.raw[k])) > 0 {
 			r.Written = p.raw[k] // as written, ${...} shows no value
 		}
 		if _, ok := p.frame.Set[k]; ok {
-			r.Changed, r.Saved = true, p.show(k, p.saved[k])
+			r.Changed, r.Saved = true, p.shown(k, p.saved[k])
 		}
 		out = append(out, r)
 	}
-	for _, pl := range a.reg.List {
-		for _, key := range pl.Keys() {
-			if key.Name != plugins.AnyName {
-				if _, ok := p.settings[pl.Name()+"."+key.Name]; ok {
-					add(pl.Name() + "." + key.Name)
-				}
-				continue
-			}
-			for _, k := range sortedKeys(p.settings) {
-				if strings.HasPrefix(k, pl.Name()+".") {
-					add(k)
-				}
-			}
+	a.reg.Each(p.settings, func(_ plugins.Plugin, _ plugins.Key, full string) {
+		if _, ok := p.settings[full]; ok {
+			add(full)
 		}
-	}
+	})
 	return out
 }
 
 func (a *app) printRows(rows []settingRow) {
 	var cols [][2]string
 	for _, r := range rows {
-		left := fmt.Sprintf("%-22s %s", r.Key, show(r.Value))
+		left := fmt.Sprintf("%-22s %s", r.Key, orEmpty(r.Value))
 		var notes []string
 		if r.Written != "" {
 			notes = append(notes, "= "+r.Written)
@@ -109,7 +99,8 @@ func (a *app) printRows(rows []settingRow) {
 	a.columns(cols)
 }
 
-func (a *app) showTerminal(asJSON bool) error {
+// showTerminal prints this terminal's settings; verbose adds every variable coswitch sets in it.
+func (a *app) showTerminal(asJSON, verbose bool) error {
 	f := a.state.Frame
 	if f.Empty() {
 		if asJSON {
@@ -118,13 +109,13 @@ func (a *app) showTerminal(asJSON bool) error {
 		fmt.Fprintln(a.stderr, "This terminal has no context. `coswitch use NAME` switches it; `coswitch list` shows the contexts.")
 		return nil
 	}
-	p, err := a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
+	p, err := a.planHere(f)
 	if err != nil {
 		return fmt.Errorf("this terminal is %s, but %v", describe(f), err)
 	}
 	drift := a.state.Drift(a.lookup)
 	var fileDrift []string
-	for _, c := range a.fileChanges(p.effect.Files) {
+	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
 		if !c.removed {
 			fileDrift = append(fileDrift, fmt.Sprintf("%s was changed outside coswitch. `coswitch use %s` makes it: %s", a.short(c.Path), f.Context, c.About))
 		}
@@ -146,7 +137,7 @@ func (a *app) showTerminal(asJSON bool) error {
 	}
 	fmt.Fprintln(a.stderr, head)
 	a.printRows(a.rows(p))
-	if a.full {
+	if verbose {
 		fmt.Fprintln(a.stderr, "\nVariables coswitch sets here:")
 		var rows [][2]string
 		for _, v := range p.vars() {
@@ -177,14 +168,14 @@ func (a *app) showTerminal(asJSON bool) error {
 
 // showContext prints what switching to f would do, from this terminal, without doing it.
 func (a *app) showContext(f terminal.Frame, asJSON bool) error {
-	p, err := a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
+	p, err := a.planHere(f)
 	if err != nil {
 		return err
 	}
 	sim := a.state.Copy()
 	sim.Push(f)
 	changes := sim.Apply(p.vars(), dirs(p.effect), a.lookup)
-	files := a.fileChanges(p.effect.Files)
+	files := a.fileChanges(terminalID(), p.effect.Files)
 	if asJSON {
 		var vs []map[string]any
 		for _, c := range changes {
@@ -230,7 +221,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 func (a *app) listKeys() error {
 	var p *plan
 	if !a.state.Frame.Empty() {
-		p, _ = a.plan(a.state.Frame, a.state.BaseLookup(a.lookup), terminalID())
+		p, _ = a.planHere(a.state.Frame)
 	}
 	head := "Settings, and their values in this terminal (" + describe(a.state.Frame) + ")."
 	fmt.Fprintln(a.stderr, head+" Change one with `coswitch set key=value`.")
@@ -252,7 +243,7 @@ func (a *app) listKeys() error {
 			full := pl.Name() + "." + k.Name
 			val := "-"
 			if p != nil && p.settings[full] != "" {
-				val = p.show(full, p.settings[full])
+				val = p.shown(full, p.settings[full])
 				if _, changed := p.frame.Set[full]; changed {
 					val += "*"
 				}

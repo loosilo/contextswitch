@@ -103,7 +103,7 @@ func (a *app) discover(regions []string, asJSON bool) error {
 	for _, p := range all {
 		res.Profiles = append(res.Profiles, p.Name)
 	}
-	backup := filepath.Join(a.env.StateDir, "backups", "aws-config-"+time.Now().Format("20060102-150405"))
+	backup := filepath.Join(a.world.StateDir, "backups", "aws-config-"+time.Now().Format("20060102-150405"))
 	if err := cfg.WriteBlock(block, backup); err != nil {
 		return fmt.Errorf("could not write %s: %v", a.short(cfg.Path), err)
 	}
@@ -116,7 +116,7 @@ func (a *app) discover(regions []string, asJSON bool) error {
 	_ = os.MkdirAll(filepath.Join(a.home, ".aws", "cli", "cache"), 0o700)
 	scan := aws.Clusters(aws.CLI, accounts, all, regions)
 	res.Problems = append(res.Problems, scan.Problems...)
-	eksPath := filepath.Join(a.env.ConfDir, "eks.kubeconfig")
+	eksPath := filepath.Join(a.world.ConfDir, "eks.kubeconfig")
 	var known []aws.Cluster
 	for _, c := range kube.ReadEKS(eksPath) {
 		known = append(known, aws.Cluster{Name: c.Name, Region: c.Region, AccountID: c.AccountID, Account: accountOf(c.Context), Profile: c.Profile, Endpoint: c.Endpoint, CA: c.CA})

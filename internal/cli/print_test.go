@@ -21,7 +21,7 @@ func TestReportKeepsValuesAtEveryWidth(t *testing.T) {
 		var out bytes.Buffer
 		a := &app{home: "/home/user", stderr: &out, width: width, color: true}
 		a.printChanges(p, []terminal.Change{{Name: "KUBECONFIG", Old: &old, New: &next, From: "kubernetes.context"}},
-			[]fileChange{{File: plugins.File{Path: "/some/very/long/file.yaml", About: "namespace new (was old)"}}})
+			[]fileChange{{File: plugins.File{Path: "/some/very/long/file.yaml"}, About: "namespace new (was old)"}})
 		plain := ansi.Strip(out.String())
 		joined := strings.ReplaceAll(plain, "\n", "")
 		for _, want := range []string{next, "(was " + old + ")", "/some/very/long/file.yaml", "namespace new (was old)", "kubernetes.context"} {
@@ -95,7 +95,7 @@ func TestGroupingIsOnlyForTerminalsAndEqualChanges(t *testing.T) {
 }
 
 func TestTipClaimIsExclusive(t *testing.T) {
-	a := &app{env: plugins.World{StateDir: t.TempDir()}}
+	a := &app{world: plugins.World{StateDir: t.TempDir()}}
 	var winners atomic.Int32
 	var wg sync.WaitGroup
 	start := make(chan struct{})
@@ -112,7 +112,7 @@ func TestTipClaimIsExclusive(t *testing.T) {
 	if winners.Load() != 1 || a.firstTime("kubectl-question") {
 		t.Fatalf("tip claimed %d times", winners.Load())
 	}
-	info, err := os.Stat(filepath.Join(a.env.StateDir, "told", "kubectl-question"))
+	info, err := os.Stat(filepath.Join(a.world.StateDir, "told", "kubectl-question"))
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("marker permissions: %v, %v", info, err)
 	}
@@ -120,7 +120,7 @@ func TestTipClaimIsExclusive(t *testing.T) {
 
 func TestTipDoesNotFollowDanglingSymlink(t *testing.T) {
 	dir := t.TempDir()
-	a := &app{env: plugins.World{StateDir: dir}}
+	a := &app{world: plugins.World{StateDir: dir}}
 	if err := os.Mkdir(filepath.Join(dir, "told"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestTipStorageFailureStillShowsTip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "told"), []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{env: plugins.World{StateDir: dir}}
+	a := &app{world: plugins.World{StateDir: dir}}
 	if !a.firstTime("kubectl-question") {
 		t.Fatal("tip suppressed without saving its marker")
 	}

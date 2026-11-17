@@ -207,15 +207,13 @@ contexts:
 	for _, p := range a.reg.List {
 		fmt.Fprintf(&b, "  #\n  #   %s:   # %s\n", p.Name(), p.About())
 		for _, k := range p.Keys() {
-			name := k.Name
-			if name == plugins.AnyName {
-				name, _, _ = strings.Cut(k.Example, ":")
+			if k.Name == plugins.AnyName {
 				fmt.Fprintf(&b, "  #     # any variable: %s\n", k.Help)
 				fmt.Fprintf(&b, "  #     %s\n", k.Example)
 				continue
 			}
 			fmt.Fprintf(&b, "  #     # %s\n  #     # changes %s\n", k.Help, k.Changes)
-			fmt.Fprintf(&b, "  #     %s: %s\n", name, k.Example)
+			fmt.Fprintf(&b, "  #     %s: %s\n", k.Name, k.Example)
 		}
 	}
 	return b.String()

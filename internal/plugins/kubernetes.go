@@ -79,14 +79,17 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 		out.Note("kubernetes.context", "signs in as "+signIn)
 	}
 
-	path := filepath.Join(in.World.StateDir, "kube", in.Terminal+".yaml")
+	path := k.Kubeconfig(in)
 	data := kube.Terminal(c, ns, user)
-	old, _ := os.ReadFile(path) // nil when there is none
-	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig", About: kube.Describe(old, data),
-		Same: func(old []byte) bool { return kube.SameTerminal(old, data) }})
+	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig",
+		Describe: func(old []byte) string { return kube.Describe(old, data) },
+		Same:     func(old []byte) bool { return kube.SameTerminal(old, data) }})
 	out.Set("KUBECONFIG", strings.Join(append([]string{path}, shared...), string(filepath.ListSeparator)), "kubernetes.context")
 	return nil
 }
+
+// Kubeconfig is the terminal's own kubeconfig file, first in its KUBECONFIG.
+func (Kubernetes) Kubeconfig(in *Input) string { return in.TerminalFile("kube", "yaml") }
 
 // shared is the kubeconfig files this terminal had before coswitch, then the EKS clusters discover
 // found.
@@ -127,13 +130,6 @@ func firstLine(err error) string {
 		return strings.TrimSpace(strings.SplitN(string(ee.Stderr), "\n", 2)[0])
 	}
 	return err.Error()
-}
-
-func orDefault(ns string) string {
-	if ns == "" {
-		return "default"
-	}
-	return ns
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

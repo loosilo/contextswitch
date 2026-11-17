@@ -2,12 +2,15 @@ package plugins
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
 
-// Registry is the plugins in use: the built-ins and the user's.
+// Registry is the plugins in use, in the order they apply: the built-ins, the user's, then env and
+// secrets, so that a variable written by hand wins over one a plugin sets.
 type Registry struct {
 	List   []Plugin
 	byName map[string]Plugin
@@ -15,7 +18,8 @@ type Registry struct {
 
 func NewRegistry(user []Plugin) *Registry {
 	r := &Registry{byName: map[string]Plugin{}}
-	for _, group := range [][]Plugin{Builtins(), user, Last()} {
+	builtins := []Plugin{AWS{}, Kubernetes{}, Versions{}, Venv{}, Git{}, Docker{}}
+	for _, group := range [][]Plugin{builtins, user, {Env{}, Secrets{}}} {
 		for _, p := range group {
 			if _, dup := r.byName[p.Name()]; dup {
 				continue // a user plugin cannot replace a built-in
@@ -75,19 +79,22 @@ func (r *Registry) Resolve(name string) (string, error) {
 	return "", fmt.Errorf("%s is ambiguous: say %s", name, strings.Join(found, " or "))
 }
 
-// Key returns the description of a setting given by its full name.
-func (r *Registry) Key(full string) (Plugin, Key, bool) {
-	plugin, key, _ := strings.Cut(full, ".")
-	p := r.byName[plugin]
-	if p == nil {
-		return nil, Key{}, false
-	}
-	for _, k := range p.Keys() {
-		if k.Name == key || k.Name == AnyName {
-			return p, k, true
+// Each calls fn with every setting's full name, plugin by plugin and key by key. A key that takes
+// any variable name stands for each of the plugin's settings in have, sorted.
+func (r *Registry) Each(have map[string]string, fn func(p Plugin, k Key, full string)) {
+	for _, p := range r.List {
+		for _, k := range p.Keys() {
+			if k.Name != AnyName {
+				fn(p, k, p.Name()+"."+k.Name)
+				continue
+			}
+			for _, full := range slices.Sorted(maps.Keys(have)) {
+				if strings.HasPrefix(full, p.Name()+".") {
+					fn(p, k, full)
+				}
+			}
 		}
 	}
-	return p, Key{}, false
 }
 
 func hasKey(p Plugin, key string) bool {

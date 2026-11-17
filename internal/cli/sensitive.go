@@ -14,8 +14,10 @@ import (
 
 const mask = "••••••"
 
-func sensitiveVar(name string, fromKeychain bool) bool {
-	return fromKeychain || plugins.LooksSecret(name)
+// sensitiveVar says whether a variable is sensitive. secret is whether it is already known to be:
+// a keychain value, or one the terminal's state keeps only a hash of.
+func sensitiveVar(name string, secret bool) bool {
+	return secret || plugins.LooksSecret(name)
 }
 
 func sensitiveSetting(key string) bool {
@@ -46,8 +48,8 @@ func (p *plan) hidden(key string) bool {
 	return h
 }
 
-// show is a setting's value as the plan may show it.
-func (p *plan) show(key, value string) string {
+// shown is a setting's value as the plan may show it.
+func (p *plan) shown(key, value string) string {
 	if value != "" && p.hidden(key) && !strings.HasPrefix(key, "secrets.") {
 		return mask
 	}

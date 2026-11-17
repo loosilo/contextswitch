@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/config"
@@ -78,36 +79,26 @@ func (d panelData) Rows(context string) ([]ui.PanelRow, string) {
 	}
 	notes := map[string]string{}
 	problem := ""
-	show := func(k, v string) string { return shownSetting(k, v) }
+	shown := shownSetting
 	if p, err := a.plan(terminal.Frame{Context: context}, a.state.BaseLookup(a.lookup), "panel"); err != nil {
 		problem = err.Error()
 	} else {
-		for k, v := range p.effect.Notes {
-			notes[k] = v
-		}
-		show = p.show
+		maps.Copy(notes, p.effect.Notes)
+		shown = p.shown
 		for k, v := range p.settings {
 			if len(config.Refs(raw[k])) > 0 {
-				notes[k] = strings.TrimSpace("= " + p.show(k, v) + " " + notes[k])
+				notes[k] = strings.TrimSpace("= " + p.shown(k, v) + " " + notes[k])
 			}
 		}
 	}
 	var rows []ui.PanelRow
-	for _, pl := range a.reg.List {
-		for _, k := range pl.Keys() {
-			help := k.Help + "; changes " + k.Changes
-			if k.Name == plugins.AnyName {
-				for _, full := range sortedKeys(raw) {
-					if name, ok := strings.CutPrefix(full, pl.Name()+"."); ok {
-						rows = append(rows, ui.PanelRow{Plugin: pl.Name(), Key: full, Value: show(full, raw[full]), Note: notes[full], Help: strings.ReplaceAll(help, "NAME", name)})
-					}
-				}
-				continue
-			}
-			full := pl.Name() + "." + k.Name
-			rows = append(rows, ui.PanelRow{Plugin: pl.Name(), Key: full, Value: show(full, raw[full]), Note: notes[full], Help: help})
+	a.reg.Each(raw, func(pl plugins.Plugin, k plugins.Key, full string) {
+		help := k.Help + "; changes " + k.Changes
+		if k.Name == plugins.AnyName {
+			help = strings.ReplaceAll(help, "NAME", strings.TrimPrefix(full, pl.Name()+"."))
 		}
-	}
+		rows = append(rows, ui.PanelRow{Plugin: pl.Name(), Key: full, Value: shown(full, raw[full]), Note: notes[full], Help: help})
+	})
 	return rows, problem
 }
 

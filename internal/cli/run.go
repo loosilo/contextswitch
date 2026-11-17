@@ -52,19 +52,10 @@ coswitch, with the context's variables and secrets; the terminal itself is not c
 			if err != nil {
 				return err
 			}
-			for _, l := range p.effect.Logins {
-				fmt.Fprintln(a.stderr, l.About)
-				if err := l.Run(); err != nil {
-					return err
-				}
+			if err := a.signIn(p.effect.Logins); err != nil {
+				return err
 			}
-			var writes []fileChange
-			for _, c := range a.fileChanges(p.effect.Files) {
-				if !c.removed { // the terminal's own kubeconfig is not this command's to remove
-					writes = append(writes, c)
-				}
-			}
-			if err := a.applyFiles(writes); err != nil {
+			if err := a.applyFiles(a.fileChanges(id, p.effect.Files)); err != nil {
 				return err
 			}
 			defer func() {
@@ -136,7 +127,7 @@ type historyEntry struct {
 	Terminal string            `json:"terminal"`
 }
 
-func (a *app) historyPath() string { return filepath.Join(a.env.StateDir, "history.jsonl") }
+func (a *app) historyPath() string { return filepath.Join(a.world.StateDir, "history.jsonl") }
 
 func (a *app) logHistory(command string, f terminal.Frame) {
 	set := map[string]string{}
@@ -144,7 +135,7 @@ func (a *app) logHistory(command string, f terminal.Frame) {
 		set[k] = shownSetting(k, v)
 	}
 	b, _ := json.Marshal(historyEntry{time.Now(), command, f.Context, set, f.Reason, terminalID()})
-	_ = os.MkdirAll(a.env.StateDir, 0o700)
+	_ = os.MkdirAll(a.world.StateDir, 0o700)
 	if file, err := os.OpenFile(a.historyPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		file.Write(append(b, '\n'))
 		file.Close()

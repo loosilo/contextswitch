@@ -3,7 +3,10 @@ package plugins
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
+
+	"github.com/loosilo/contextswitch/internal/secret"
 )
 
 // Env sets variables written by hand. Values can use other settings, as in APP_NAMESPACE:
@@ -19,16 +22,13 @@ func (Env) Keys() []Key {
 
 func (Env) Apply(in *Input, out *Effect) error {
 	for _, kv := range in.Section("env") {
-		if LooksSecret(kv[0]) { // masked when shown, and only hashed in the terminal's state
-			out.SetSecret(kv[0], kv[1], "env."+kv[0])
-		} else {
-			out.Set(kv[0], kv[1], "env."+kv[0])
-		}
+		out.Set(kv[0], kv[1], "env."+kv[0])
 	}
 	return nil
 }
 
-// LooksSecret says whether a variable's name suggests its value is a secret.
+// LooksSecret says whether a variable's name suggests its value is a secret: coswitch then masks it
+// when shown, and keeps only a hash of it in the terminal's state.
 func LooksSecret(name string) bool {
 	n := strings.ToUpper(name)
 	for _, w := range []string{"SECRET", "PASSWORD", "PASSWD", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL"} {
@@ -38,9 +38,6 @@ func LooksSecret(name string) bool {
 	}
 	return false
 }
-
-// ErrNoSecret is what a SecretStore returns for an item it does not have.
-var ErrNoSecret = errors.New("not found")
 
 // Secrets sets variables from the system keychain. The config only names the item.
 type Secrets struct{}
@@ -65,7 +62,7 @@ func (Secrets) Apply(in *Input, out *Effect) error {
 	}
 	for _, kv := range items {
 		v, err := store.Get(kv[1])
-		if errors.Is(err, ErrNoSecret) {
+		if errors.Is(err, secret.ErrNotFound) {
 			return fmt.Errorf("secrets.%s: %s has no item %q. Add it with `coswitch secret set %s`", kv[0], store.Where(), kv[1], kv[0])
 		}
 		if err != nil {
@@ -125,7 +122,7 @@ func (Docker) Apply(in *Input, out *Effect) error {
 }
 
 func (Docker) Choices(in *Input, key string) ([]Choice, error) {
-	b, err := in.World.Run("docker", "context", "ls", "--format", "{{.Name}}")
+	b, err := exec.Command("docker", "context", "ls", "--format", "{{.Name}}").Output()
 	if err != nil {
 		return nil, err
 	}

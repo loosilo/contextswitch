@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/loosilo/contextswitch/internal/aws"
+	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/safefile"
 	"github.com/loosilo/contextswitch/internal/ui"
@@ -208,21 +209,33 @@ func (a *app) warnGone(res found) {
 		gone[p] = true
 	}
 	for _, name := range a.cfg.Order {
-		if p := a.cfg.Contexts[name].Settings["aws.profile"]; gone[p] {
+		if p := a.settingsOf(name)["aws.profile"]; gone[p] {
 			fmt.Fprintf(a.stderr, "Context %s uses aws.profile %s, which is gone. `coswitch edit %s` to change it.\n", name, p, name)
 		}
 	}
 }
 
-// offerContexts proposes a context for each cluster, and for each account without one.
-func (a *app) offerContexts(profiles []*aws.Profile, clusters []kube.Cluster) error {
-	type proposal struct {
-		name, profile, kube string
-		guarded             bool
+// settingsOf is a context's settings as `use` applies them: with what it extends, and ${...}
+// filled in.
+func (a *app) settingsOf(name string) config.Settings {
+	s := a.savedSettings(name)
+	if e, err := config.Expand(s, name, a.reg.Resolve, a.state.BaseLookup(a.lookup)); err == nil {
+		return e
 	}
+	return s
+}
+
+type proposal struct {
+	name, profile, kube string
+	guarded             bool
+}
+
+// proposals is a context for each cluster, and for each account without one, leaving out names
+// already taken and what an existing context already switches to.
+func (a *app) proposals(profiles []*aws.Profile, clusters []kube.Cluster) []proposal {
 	used := map[string]bool{}
 	for _, n := range a.cfg.Order {
-		s := a.cfg.Contexts[n].Settings
+		s := a.settingsOf(n)
 		used[s["aws.profile"]+"|"+s["kubernetes.context"]] = true
 	}
 	byAccount := map[string][]*aws.Profile{}
@@ -259,13 +272,21 @@ func (a *app) offerContexts(profiles []*aws.Profile, clusters []kube.Cluster) er
 			props = append(props, proposal{name, prof, c.Context, prod})
 		}
 	}
+	var out []proposal
+	for _, p := range props {
+		if a.cfg.Contexts[p.name] == nil && !used[p.profile+"|"+p.kube] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// offerContexts asks which of the proposals to create.
+func (a *app) offerContexts(profiles []*aws.Profile, clusters []kube.Cluster) error {
 	var items []ui.Item
 	var ticked []bool
-	var shown []proposal
-	for _, p := range props {
-		if a.cfg.Contexts[p.name] != nil || used[p.profile+"|"+p.kube] {
-			continue
-		}
+	shown := a.proposals(profiles, clusters)
+	for _, p := range shown {
 		note := "aws.profile " + p.profile
 		if p.kube != "" {
 			note += " · kubernetes.context " + p.kube
@@ -275,7 +296,6 @@ func (a *app) offerContexts(profiles []*aws.Profile, clusters []kube.Cluster) er
 		}
 		items = append(items, ui.Item{Value: p.name, Note: note})
 		ticked = append(ticked, !p.guarded)
-		shown = append(shown, p)
 	}
 	if len(items) == 0 {
 		return nil

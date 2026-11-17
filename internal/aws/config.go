@@ -28,6 +28,9 @@ type Profile struct {
 	Managed   bool   // inside coswitch's block
 }
 
+// ReadOnly is a role whose name says it only reads, such as ReadOnly or ReadOnlyAccess.
+func (p *Profile) ReadOnly() bool { return strings.Contains(strings.ToLower(p.Role), "read") }
+
 type Session struct{ Name, StartURL, Region string }
 
 // Config is ~/.aws/config.

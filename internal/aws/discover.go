@@ -150,8 +150,11 @@ type Scan struct {
 	Problems []string
 }
 
-// Clusters lists each account's EKS clusters in the regions. Each account is tried with its
-// profiles in turn, read-only ones first, until one may list clusters.
+// Clusters lists each account's EKS clusters in the regions, and names the profile each one signs
+// in with. That is the account's first profile that may list clusters: read-only roles first, then
+// the others, each in name order. It moves to the next profile only when AWS denies one; any other
+// failure (the network, the sign-in) is a problem, and what that account had stays as it was, so
+// the sign-in never depends on which call happened to fail.
 func Clusters(run Run, accounts []Account, profiles []*Profile, regions []string) Scan {
 	type job struct {
 		a        Account
@@ -165,12 +168,14 @@ func Clusters(run Run, accounts []Account, profiles []*Profile, regions []string
 			if p.AccountID != a.ID {
 				continue
 			}
-			if strings.Contains(strings.ToLower(p.Role), "read") {
+			if p.ReadOnly() {
 				ro = append(ro, p.Name)
 			} else {
 				rest = append(rest, p.Name)
 			}
 		}
+		sort.Strings(ro)
+		sort.Strings(rest)
 		for _, r := range regions {
 			if len(ro)+len(rest) > 0 {
 				jobs = append(jobs, job{a, append(ro, rest...), r})
@@ -195,6 +200,9 @@ func Clusters(run Run, accounts []Account, profiles []*Profile, regions []string
 				break
 			}
 			lastErr = err
+			if !denied(err) {
+				break
+			}
 		}
 		if lastErr != nil {
 			mu.Lock()
@@ -262,6 +270,12 @@ func sortClusters(cs []Cluster) {
 		}
 		return cs[i].Name < cs[j].Name
 	})
+}
+
+// denied is AWS refusing a role, as opposed to a call that failed.
+func denied(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "AccessDenied") || strings.Contains(msg, "ForbiddenException")
 }
 
 func parallel(n int, f func(int)) {

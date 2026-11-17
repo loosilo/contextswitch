@@ -3,13 +3,15 @@
 
 # discover signs in to AWS SSO and writes a profile per account and role, and the EKS clusters.
 # A second run finds nothing new and leaves ~/.aws/config as it was, the person's own part first.
+# Each cluster signs in with the read-only role, both times.
 env TERMINAL_TIMEOUT=90s # the device sign-in polls
 terminal zsh discover.sh
 stdout 'Successfully logged into Start URL'
 stdout -count=1 '^5 AWS profiles in ~/.aws/config:$'
 stdout '^  \+ acme-dev/AdministratorAccess\n  \+ acme-dev/ReadOnly\n  \+ acme-prod/AdministratorAccess\n  \+ acme-prod/ReadOnly\n  \+ acme-staging/AdministratorAccess$'
-stdout '^2 EKS clusters in ~/.config/coswitch/eks.kubeconfig \(eu-west-1\):\n  \+ acme-dev/api  .*\n  \+ acme-prod/api  '
+stdout '^2 EKS clusters in ~/.config/coswitch/eks.kubeconfig \(eu-west-1\):\n  \+ acme-dev/api +signs in as acme-dev/ReadOnly\n  \+ acme-prod/api +signs in as acme-prod/ReadOnly$'
 stdout '^5 AWS profiles in ~/.aws/config, none new.$'
+stdout '^    acme-prod/api +signs in as acme-prod/ReadOnly$'
 cmp home/.aws/config first.config
 grep '\A\[default\]\nregion = eu-west-1\n\n\[sso-session acme\]\n' home/.aws/config
 env TERMINAL_TIMEOUT=

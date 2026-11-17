@@ -29,8 +29,10 @@ token has expired, and the EKS clusters of each account. It writes:
                                       coswitch's; profiles outside it are reused, never copied
   ~/.config/coswitch/eks.kubeconfig   the clusters; ~/.kube/config is not touched
 
-and prints what appeared and what is gone. Something it cannot read (a role without
-eks:ListClusters, a network error) is kept as it was, and the exit status is 1. In a
+and prints what appeared and what is gone. Each cluster signs in with the first of its
+account's roles that may list clusters: read-only ones (named like ReadOnly) first, then the
+rest, in name order. A role is passed over only when AWS denies it. Something it cannot read
+(a network error, a failed sign-in) is kept as it was, and the exit status is 1. In a
 terminal, it then offers contexts for what it found.`,
 		Example: "  coswitch discover\n  coswitch discover --region eu-west-1 --region us-east-1",
 		Args:    cobra.NoArgs,
@@ -109,6 +111,9 @@ func (a *app) discover(regions []string, asJSON bool) error {
 	if len(regions) == 0 {
 		regions = sortedKeys(sessionRegions)
 	}
+	// aws processes started together race to create their credential cache, and the loser fails
+	// with "File exists"
+	_ = os.MkdirAll(filepath.Join(a.home, ".aws", "cli", "cache"), 0o700)
 	scan := aws.Clusters(aws.CLI, accounts, all, regions)
 	res.Problems = append(res.Problems, scan.Problems...)
 	eksPath := filepath.Join(a.env.ConfDir, "eks.kubeconfig")
@@ -305,11 +310,10 @@ func (a *app) offerContexts(profiles []*aws.Profile, clusters []kube.Cluster) er
 func pickRole(ps []*aws.Profile, prod bool) string {
 	best := ps[0].Name
 	for _, p := range ps {
-		r := strings.ToLower(p.Role)
-		if prod && strings.Contains(r, "read") {
+		if prod && p.ReadOnly() {
 			return p.Name
 		}
-		if !prod && strings.Contains(r, "admin") {
+		if !prod && strings.Contains(strings.ToLower(p.Role), "admin") {
 			best = p.Name
 		}
 	}

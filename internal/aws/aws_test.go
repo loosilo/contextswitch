@@ -1,6 +1,7 @@
 package aws
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,6 +77,53 @@ func TestMergeKeepsWhatWasNotRead(t *testing.T) {
 	all, kept, gone := scan.Merge(known)
 	if len(all) != 2 || len(kept) != 1 || kept[0].Name != "data" || len(gone) != 1 || gone[0].Name != "old" {
 		t.Errorf("all %v kept %v gone %v", all, kept, gone)
+	}
+}
+
+// The sign-in of a production cluster must not change from run to run: a read-only role whose
+// call failed (not one AWS denied) must not hand the cluster to the admin role.
+func TestClustersSignInWithTheSameRoleEachRun(t *testing.T) {
+	prod := []Account{{ID: "3", Name: "acme-prod"}}
+	profiles := []*Profile{ // admin first, as a hand-written config may list them
+		{Name: "acme-prod/AdministratorAccess", AccountID: "3", Role: "AdministratorAccess"},
+		{Name: "acme-prod/ReadOnly", AccountID: "3", Role: "ReadOnly"},
+	}
+	readOnly := func(fail error) Run {
+		return func(args ...string) ([]byte, error) {
+			if args[1] == "list-clusters" && args[3] == "acme-prod/ReadOnly" && fail != nil {
+				return nil, fail
+			}
+			if args[1] == "list-clusters" {
+				return []byte(`{"clusters": ["api"]}`), nil
+			}
+			return []byte(`{"cluster": {"endpoint": "https://api"}}`), nil
+		}
+	}
+	signsIn := func(s Scan) string {
+		if len(s.Clusters) != 1 {
+			return ""
+		}
+		return s.Clusters[0].Profile
+	}
+
+	if s := Clusters(readOnly(nil), prod, profiles, []string{"eu-west-1"}); signsIn(s) != "acme-prod/ReadOnly" {
+		t.Errorf("signs in as %q, want acme-prod/ReadOnly", signsIn(s))
+	}
+
+	flaky := fmt.Errorf("aws eks list-clusters: Could not connect to the endpoint URL")
+	s := Clusters(readOnly(flaky), prod, profiles, []string{"eu-west-1"})
+	if len(s.Clusters) != 0 || len(s.Problems) != 1 || s.Read["3/eu-west-1"] {
+		t.Errorf("a failed call: clusters %v, problems %v, read %v; want none, one problem, not read", s.Clusters, s.Problems, s.Read)
+	}
+
+	twoReadOnly := append([]*Profile{{Name: "acme-prod/ReadOnlyAccess", AccountID: "3", Role: "ReadOnlyAccess"}}, profiles...)
+	if s := Clusters(readOnly(nil), prod, twoReadOnly, []string{"eu-west-1"}); signsIn(s) != "acme-prod/ReadOnly" {
+		t.Errorf("two read-only roles: signs in as %q, want acme-prod/ReadOnly, the first by name", signsIn(s))
+	}
+
+	deny := fmt.Errorf("aws eks list-clusters: An error occurred (AccessDeniedException) when calling the ListClusters operation")
+	if s := Clusters(readOnly(deny), prod, profiles, []string{"eu-west-1"}); signsIn(s) != "acme-prod/AdministratorAccess" || len(s.Problems) != 0 {
+		t.Errorf("read-only denied: signs in as %q, problems %v; want acme-prod/AdministratorAccess, none", signsIn(s), s.Problems)
 	}
 }
 

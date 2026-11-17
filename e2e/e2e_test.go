@@ -38,12 +38,26 @@ func TestMain(m *testing.M) {
 
 type sandbox struct{ m *testing.M }
 
+func isolatedSecretService() bool {
+	return runtime.GOOS == "linux" && os.Getenv("COSWITCH_REQUIRE_SECRET_SERVICE") == "1"
+}
+
 func (s sandbox) Run() int {
 	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://localhost:4566/_floci/health")
 	flociUp = err == nil && resp.StatusCode == http.StatusOK
 	if !flociUp && os.Getenv("COSWITCH_REQUIRE_FLOCI") == "1" {
 		fmt.Println("Floci is not running at localhost:4566; start it with e2e/floci/start.sh")
 		return 1
+	}
+	if os.Getenv("COSWITCH_REQUIRE_SECRET_SERVICE") == "1" {
+		if !isolatedSecretService() || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+			fmt.Println("Linux secrets tests need a D-Bus session; run dbus-run-session -- bash e2e/secret-service.sh")
+			return 1
+		}
+		if _, err := exec.LookPath("secret-tool"); err != nil {
+			fmt.Println("Linux secrets tests need secret-tool; install libsecret-tools")
+			return 1
+		}
 	}
 	world, _ = os.MkdirTemp("", "coswitch-e2e-")
 	defer os.RemoveAll(world)
@@ -58,10 +72,21 @@ func (s sandbox) Run() int {
 }
 
 func TestScripts(t *testing.T) {
-	testscript.Run(t, testscript.Params{
+	testscript.Run(t, scriptParams())
+}
+
+func scriptParams() testscript.Params {
+	return testscript.Params{
 		Dir: "testdata",
 		Setup: func(env *testscript.Env) error {
 			env.Setenv("WORLD", world)
+			if isolatedSecretService() {
+				for _, name := range []string{"DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_HOME"} {
+					if value := os.Getenv(name); value != "" {
+						env.Setenv(name, value)
+					}
+				}
+			}
 			// The script's own files are already there; the sandbox's must not have the same names.
 			return os.CopyFS(filepath.Join(env.WorkDir, "home"), os.DirFS(filepath.Join(world, "home")))
 		},
@@ -73,11 +98,35 @@ func TestScripts(t *testing.T) {
 				return exists(filepath.Join(world, "bin", "kubectl")), nil
 			case "keychain":
 				_, err := exec.LookPath("secret-tool")
-				return runtime.GOOS == "darwin" || err == nil, nil
+				return runtime.GOOS == "darwin" || (isolatedSecretService() && err == nil), nil
 			}
 			return false, fmt.Errorf("unknown condition %q", cond)
 		},
-	})
+	}
+}
+
+func TestScriptsDoNotUseDesktopKeyring(t *testing.T) {
+	t.Setenv("COSWITCH_REQUIRE_SECRET_SERVICE", "")
+	for _, name := range []string{"DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_DATA_HOME"} {
+		t.Setenv(name, "desktop-keyring-must-not-be-used")
+	}
+	params := scriptParams()
+	params.Dir = t.TempDir()
+	// An installed tool must not enable the Linux test against a desktop bus.
+	if err := os.WriteFile(filepath.Join(params.Dir, "secret-tool"), []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", params.Dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := `[linux] [keychain] exec false
+exec env
+! stdout '^DBUS_SESSION_BUS_ADDRESS='
+! stdout '^XDG_RUNTIME_DIR='
+! stdout '^XDG_DATA_HOME='
+`
+	if err := os.WriteFile(filepath.Join(params.Dir, "session.txtar"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	testscript.Run(t, params)
 }
 
 // terminal [-tty] zsh|bash FILE [SHOWN TYPED]... runs FILE in a new shell with the sandbox's

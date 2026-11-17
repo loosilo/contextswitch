@@ -20,3 +20,14 @@ terminal -tty zsh FILE [SHOWN TYPED]...
 `terminal` puts all that the terminal printed in `stdout`, with the shell's process ID (which names its
 kubeconfig) shown as `$$`. It fails when FILE does, or after `$TERMINAL_TIMEOUT` (30s). To check a command that
 should fail, print its status (`coswitch use nope; echo "exit $?"`): `! terminal` would pass a hung script too.
+
+Ordinary Linux test runs skip secrets and do not inherit the desktop session bus. To test secrets, install
+`zsh`, `dbus-x11`, `gnome-keyring`, and `libsecret-tools`, then run:
+
+```sh
+dbus-run-session -- bash e2e/secret-service.sh
+```
+
+This runs `secrets.txtar` against an isolated GNOME keyring. It prints the process owning Secret Service
+and fails if the session or secret-tool is missing. The script checks storing, switching, masking, and
+deleting a secret; it needs neither AWS nor kubectl.

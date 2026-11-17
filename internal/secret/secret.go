@@ -118,8 +118,12 @@ func (secretTool) Where() string { return "Secret Service" }
 func (secretTool) Get(item string) (string, error) {
 	out, err := exec.Command("secret-tool", "lookup", "service", service, "item", item).Output()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && len(ee.Stderr) == 0 {
-			return "", ErrNotFound
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if exit.ExitCode() == 1 && len(exit.Stderr) == 0 {
+				return "", ErrNotFound
+			}
+			return "", fmt.Errorf("secret-tool: %s", strings.TrimSpace(string(exit.Stderr)+" "+err.Error()))
 		}
 		return "", fmt.Errorf("secret-tool: %v", err)
 	}

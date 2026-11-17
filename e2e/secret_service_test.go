@@ -1,0 +1,45 @@
+package e2e
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestSecretServiceRequiresPassingScript(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, status string
+		wantOK               bool
+	}{
+		{"no matching tests", "testing: warning: no tests to run", "0", false},
+		{"passed", "--- PASS: TestScripts/secrets (0.1s)", "0", true},
+		{"failed after pass", "--- PASS: TestScripts/secrets (0.1s)", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			// Only the driver's handling of go test output is under test; no keyring is opened.
+			for name, body := range map[string]string{
+				"gnome-keyring-daemon": "cat >/dev/null",
+				"gdbus":                "printf '(uint32 1,)\\n'",
+				"ps":                   "echo gnome-keyring-daemon",
+				"go":                   "printf '%s\\n' \"$TEST_GO_OUTPUT\"; exit \"$TEST_GO_STATUS\"",
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("TEST_GO_OUTPUT", tc.output)
+			t.Setenv("TEST_GO_STATUS", tc.status)
+			out, code, err := bounded(exec.Command("bash", "secret-service.sh"), 5*time.Second)
+			if err != nil {
+				t.Fatalf("driver: %v\n%s", err, out)
+			}
+			if (code == 0) != tc.wantOK {
+				t.Fatalf("exit = %d; want success %v\n%s", code, tc.wantOK, out)
+			}
+		})
+	}
+}

@@ -22,3 +22,13 @@ jobs:
       - run: go test -v -timeout 2m ./...
         env:
           COSWITCH_REQUIRE_FLOCI: ${{ runner.os == 'Linux' && '1' || '0' }}
+  linux-secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y zsh dbus-x11 gnome-keyring libsecret-tools
+      - name: Test secrets with GNOME Keyring in a private D-Bus session
+        run: dbus-run-session -- bash e2e/secret-service.sh

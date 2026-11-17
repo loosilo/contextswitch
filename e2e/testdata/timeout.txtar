@@ -1,0 +1,9 @@
+# A terminal that hangs is stopped at $TERMINAL_TIMEOUT with what it printed, children included.
+env TERMINAL_TIMEOUT=1s
+! terminal zsh hang.sh
+stdout waiting
+stderr 'hang.sh did not finish in 1s'
+
+-- hang.sh --
+echo waiting
+sleep 30 & wait

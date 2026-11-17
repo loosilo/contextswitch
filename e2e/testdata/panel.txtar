@@ -1,0 +1,14 @@
+# The panel opens on a context whose values use ${...} (it used to crash on them), and q leaves.
+terminal -tty zsh panel.sh 'q quit' q
+stdout 'kube-local'
+stdout 'APP_NAMESPACE +\$\{kubernetes.namespace\}'
+! stdout panic
+
+-- panel.sh --
+coswitch use kube-local >/dev/null 2>&1
+coswitch
+-- home/.config/coswitch/config.yaml --
+contexts:
+  kube-local:
+    kubernetes: {context: rancher-desktop, namespace: orders}
+    env: {APP_NAMESPACE: "${kubernetes.namespace}"}

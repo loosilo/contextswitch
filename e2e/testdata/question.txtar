@@ -1,0 +1,48 @@
+# When set moves the namespace and kubectl in this terminal is somewhere else, coswitch asks
+# whether kubectl moves too. These terminals are real ones (pseudo-terminals) so that it asks.
+[!kubectl] skip 'needs kubectl (set $KUBECTL)'
+
+# No: kubectl stays where it was moved by hand.
+env CONTEXT=moved MOVED=manual
+terminal -tty zsh set.sh 'Y/n] ' n
+stdout '^kubectl in this terminal uses namespace manual. Move it to namespace payments as well\? \[Y/n\] n$'
+stdout '^Set kubernetes.kubectl_namespace to manual in this terminal only: kubectl stays on namespace manual.$'
+stdout '^  ~ APP_NAMESPACE=payments \(was orders\) '
+stdout '^manual <- kubectl$'
+
+# No, with no namespace in the context: kubectl stays on default.
+env CONTEXT=none MOVED=
+terminal -tty zsh set.sh 'Y/n] ' n
+stdout 'uses namespace default. Move it to namespace payments as well\?'
+stdout 'kubectl stays on namespace default.$'
+stdout '^default <- kubectl$'
+
+# Yes, from a namespace that came from a reference.
+env CONTEXT=reference
+terminal -tty zsh set.sh 'Y/n] ' y
+stdout 'uses namespace reference-ns. Move it to namespace payments as well\?'
+stdout '^kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config:$'
+stdout 'kubectl uses namespace payments \(was reference-ns\)$'
+stdout '^payments <- kubectl$'
+
+# kubectl_namespace: ${kubernetes.namespace} follows without asking.
+env CONTEXT=follow
+terminal -tty zsh set.sh
+! stdout 'Y/n'
+stdout 'kubectl uses namespace payments \(was orders\)$'
+stdout '^payments <- kubectl$'
+
+-- set.sh --
+coswitch use $CONTEXT >/dev/null 2>&1
+[ -z "$MOVED" ] || kubectl config set-context --current --namespace=$MOVED >/dev/null
+coswitch set namespace=payments
+kubectl config view --minify -o 'jsonpath={..namespace} <- kubectl{"\n"}'
+-- home/.config/coswitch/config.yaml --
+contexts:
+  moved:
+    kubernetes: {context: rancher-desktop, namespace: orders}
+    env: {APP_NAMESPACE: "${kubernetes.namespace}"}
+  none: {kubernetes: {context: rancher-desktop}}
+  reference: {kubernetes: {context: rancher-desktop, namespace: "${context}-ns"}}
+  follow:
+    kubernetes: {context: rancher-desktop, namespace: orders, kubectl_namespace: "${kubernetes.namespace}"}

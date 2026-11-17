@@ -1,0 +1,19 @@
+# edit never replaces a config it cannot read: it keeps the broken file until the editor fixes it.
+cp home/.config/coswitch/config.yaml broken.yaml
+env EDIT=true
+terminal zsh edit.sh
+! stdout Created
+cmp home/.config/coswitch/config.yaml broken.yaml
+
+env 'EDIT=sh -c ''cp fixed.yaml "$1"'' editor'
+terminal zsh edit.sh
+stdout 'it reads correctly now'
+cmp home/.config/coswitch/config.yaml fixed.yaml
+
+-- edit.sh --
+EDITOR=$EDIT coswitch edit </dev/null
+-- home/.config/coswitch/config.yaml --
+contexts:
+  dev: {kubernetes: [
+-- fixed.yaml --
+contexts: {dev: {env: {A: b}}}

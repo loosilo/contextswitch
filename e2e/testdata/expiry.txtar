@@ -1,0 +1,17 @@
+# A context with expires switches back on its own, at the first prompt after it ends.
+terminal zsh expiry.sh
+cmp stdout expiry.out
+
+-- expiry.sh --
+coswitch use short 2>/dev/null
+echo "== $SHORT"
+sleep 2
+_coswitch_expire # what the shell runs before each prompt
+echo "== ${SHORT:-gone}"
+-- home/.config/coswitch/config.yaml --
+contexts: {short: {expires: 1s, env: {SHORT: "yes"}}}
+-- expiry.out --
+== yes
+short expired; back to this terminal as it was before coswitch.
+  - SHORT (was yes)   as before coswitch
+== gone

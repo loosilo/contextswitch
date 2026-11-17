@@ -1,0 +1,49 @@
+# A secret-looking value is never shown or kept, on any route: the change lines, off, show,
+# show -v and show --json, a preview, the list of settings, history and its file. bash prints what zsh does.
+env LEAKS='AKIADUMMYKEYID|dummy-secret-key|dummy-session-token|review-dummy|another-dummy-value'
+terminal zsh masked.sh
+! stdout $LEAKS
+! grep $LEAKS home/.local/state/coswitch/history.jsonl
+stdout '^  - AWS_SECRET_ACCESS_KEY \(was ••••••\) '
+stdout '^  \+ AWS_SECRET_ACCESS_KEY=•••••• '
+stdout '^  \+ API_TOKEN=•••••• '
+stdout '^  \+ LINKED=•••••• '
+stdout '^  \+ VISIBLE=plain-value '
+stdout '^Set env.API_TOKEN to •••••• in this terminal only.$'
+stdout '^env.API_TOKEN is already •••••• in this terminal.$'
+stdout '"saved": "••••••"'
+cp stdout zsh.out
+rm home/.local/state
+terminal bash masked.sh
+cmp stdout zsh.out
+! grep $LEAKS home/.local/state/coswitch/history.jsonl
+
+# The shell still gets the real values.
+terminal zsh values.sh
+stdout '^== x-override x-override$'
+
+-- masked.sh --
+export AWS_ACCESS_KEY_ID=AKIADUMMYKEYID AWS_SECRET_ACCESS_KEY=dummy-secret-key AWS_SESSION_TOKEN=dummy-session-token
+coswitch use aws-local
+coswitch off
+coswitch use sensitive API_TOKEN=review-dummy-override
+coswitch show | grep -v since
+coswitch show -v | grep -v since
+coswitch show --json | grep -v since
+coswitch show sensitive
+coswitch show sensitive --json
+coswitch set
+coswitch set API_TOKEN=another-dummy-value
+coswitch set API_TOKEN=another-dummy-value
+coswitch back
+coswitch back
+coswitch set API_TOKEN=review-dummy-token
+coswitch history | cut -c14-
+-- values.sh --
+coswitch use sensitive API_TOKEN=x-override 2>/dev/null
+echo "== $API_TOKEN $LINKED"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  aws-local: {aws: {profile: local}}
+  sensitive:
+    env: {API_TOKEN: review-dummy-token, VISIBLE: plain-value, LINKED: "${env.API_TOKEN}"}

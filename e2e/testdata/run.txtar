@@ -1,0 +1,17 @@
+# run starts its command from the terminal as it was before coswitch, so values coswitch removed
+# (here AWS keys that a profile replaced) come back, and the terminal is left alone.
+terminal zsh run.sh
+cmp stdout run.out
+
+-- run.sh --
+export AWS_ACCESS_KEY_ID=AKIADUMMYKEYID AWS_SECRET_ACCESS_KEY=dummy-secret-key AWS_SESSION_TOKEN=dummy-session-token
+coswitch use aws-local 2>/dev/null
+echo "here: ${AWS_SECRET_ACCESS_KEY:-unset}"
+coswitch run plain -- sh -c 'echo "run: $AWS_ACCESS_KEY_ID $AWS_SECRET_ACCESS_KEY $AWS_SESSION_TOKEN ${AWS_PROFILE:-no-profile} $A"'
+echo "here: ${AWS_SECRET_ACCESS_KEY:-unset} $AWS_PROFILE"
+-- home/.config/coswitch/config.yaml --
+contexts: {aws-local: {aws: {profile: local}}, plain: {env: {A: b}}}
+-- run.out --
+here: unset
+run: AKIADUMMYKEYID dummy-secret-key dummy-session-token no-profile b
+here: unset local

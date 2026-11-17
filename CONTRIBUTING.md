@@ -26,7 +26,8 @@ e2e/floci/start.sh stop
 The end-to-end tests run coswitch in real zsh and bash, with the real `aws` CLI and `kubectl`, against
 [Floci](https://github.com/floci-io/floci), a local AWS emulator. `start.sh` gives it an organization with
 IAM Identity Center and two EKS clusters, which are real k3s servers in Docker. They need Docker, the AWS
-CLI v2 and kubectl (set `$KUBECTL` if it is not on your `PATH`). Without Floci running they are skipped.
+CLI v2 and kubectl (set `$KUBECTL` if it is not on your `PATH`). Without Floci running, the ones that need
+AWS are skipped. Each test is a short script in `e2e/testdata/`; its README says how to write one.
 
 To try coswitch by hand in the same made-up world:
 

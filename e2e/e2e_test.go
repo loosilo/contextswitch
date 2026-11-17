@@ -1,387 +1,202 @@
 // End-to-end tests: coswitch in real zsh and bash, with the real aws CLI and kubectl, against
-// Floci, a local AWS emulator whose EKS clusters are real k3s servers. Start it first:
+// Floci, a local AWS emulator whose EKS clusters are real k3s servers. Each test is a script in
+// testdata/ (see testdata/README.md). Start Floci first:
 //
 //	e2e/floci/start.sh && go test ./e2e/
 //
-// Without Floci, the tests that need AWS are skipped.
+// Without Floci, the scripts that need AWS are skipped.
 package e2e
 
 import (
-	"context"
+	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
-	"strings"
+	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
+	"github.com/rogpeppe/go-internal/testscript"
 )
 
 var (
-	world   string // the sandbox directory
+	world   string // made by sandbox.sh: bin/ with coswitch, aws and kubectl, home/, env.sh
 	flociUp bool
 )
 
 func TestMain(m *testing.M) {
-	if err := flociHealth("http://localhost:4566/_floci/health", 2*time.Second); err == nil {
-		flociUp = true
-	} else if os.Getenv("COSWITCH_REQUIRE_FLOCI") == "1" {
-		fmt.Printf("%v; run e2e/floci/start.sh\n", err)
-		os.Exit(1)
-	} else {
-		fmt.Printf("%v; AWS tests need e2e/floci/start.sh\n", err)
-	}
+	testscript.Main(sandbox{m}, map[string]func(){"terminal": terminal})
+}
 
-	dir, err := os.MkdirTemp("", "coswitch-e2e-")
-	if err != nil {
-		panic(err)
+type sandbox struct{ m *testing.M }
+
+func (s sandbox) Run() int {
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://localhost:4566/_floci/health")
+	flociUp = err == nil && resp.StatusCode == http.StatusOK
+	if !flociUp && os.Getenv("COSWITCH_REQUIRE_FLOCI") == "1" {
+		fmt.Println("Floci is not running at localhost:4566; start it with e2e/floci/start.sh")
+		return 1
 	}
-	world = dir
-	setup := exec.Command("./sandbox.sh", dir)
-	out, err := boundedOutput(setup, 60*time.Second)
-	if err != nil {
+	world, _ = os.MkdirTemp("", "coswitch-e2e-")
+	defer os.RemoveAll(world)
+	if out, _, err := bounded(exec.Command("./sandbox.sh", world), 60*time.Second); err != nil {
 		fmt.Printf("sandbox: %v\n%s", err, out)
+		return 1
+	}
+	if kc := filepath.Join(world, "coswitch.keychain-db"); exists(kc) {
+		defer bounded(exec.Command("security", "delete-keychain", kc), 5*time.Second)
+	}
+	return s.m.Run()
+}
+
+func TestScripts(t *testing.T) {
+	testscript.Run(t, testscript.Params{
+		Dir: "testdata",
+		Setup: func(env *testscript.Env) error {
+			env.Setenv("WORLD", world)
+			// The script's own files are already there; the sandbox's must not have the same names.
+			return os.CopyFS(filepath.Join(env.WorkDir, "home"), os.DirFS(filepath.Join(world, "home")))
+		},
+		Condition: func(cond string) (bool, error) {
+			switch cond {
+			case "floci":
+				return flociUp, nil
+			case "kubectl":
+				return exists(filepath.Join(world, "bin", "kubectl")), nil
+			case "keychain":
+				_, err := exec.LookPath("secret-tool")
+				return runtime.GOOS == "darwin" || err == nil, nil
+			}
+			return false, fmt.Errorf("unknown condition %q", cond)
+		},
+	})
+}
+
+// terminal [-tty] zsh|bash FILE [SHOWN TYPED]... runs FILE in a new shell with the sandbox's
+// env.sh, $WORK/home as HOME and coswitch's shell function: see testdata/README.md. The shell's
+// process ID, which names its own kubeconfig, is shown as $$.
+func terminal() {
+	args := os.Args[1:]
+	tty := len(args) > 0 && args[0] == "-tty"
+	if tty {
+		args = args[1:]
+	}
+	if len(args) < 2 || len(args)%2 != 0 || (args[0] != "zsh" && args[0] != "bash") || (!tty && len(args) > 2) {
+		fmt.Fprintln(os.Stderr, "usage: terminal [-tty] zsh|bash FILE [SHOWN TYPED]...")
+		os.Exit(2)
+	}
+	limit, err := time.ParseDuration(os.Getenv("TERMINAL_TIMEOUT"))
+	if err != nil {
+		limit = 30 * time.Second
+	}
+	script := `. "$WORLD/env.sh"; export HOME="$WORK/home" ZDOTDIR="$WORK/home"; eval "$(coswitch init ` + args[0] + `)"; . "./$0"`
+	flags := []string{"-f"}
+	if args[0] == "bash" {
+		flags = []string{"--norc", "--noprofile"}
+	}
+	cmd := exec.Command(args[0], append(flags, "-c", script, args[1])...)
+	var out []byte
+	var code int
+	if tty {
+		out, code, err = typed(cmd, args[2:], limit)
+	} else {
+		cmd.Stdin = os.Stdin
+		out, code, err = bounded(cmd, limit)
+	}
+	if cmd.Process != nil {
+		out = regexp.MustCompile(`\b`+strconv.Itoa(cmd.Process.Pid)+`\b`).ReplaceAllLiteral(out, []byte("$$"))
+	}
+	os.Stdout.Write(out)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "terminal: %s %v\n", args[1], err)
 		os.Exit(1)
 	}
-	code := m.Run()
-	if kc := filepath.Join(dir, "coswitch.keychain-db"); fileExists(kc) {
-		boundedOutput(exec.Command("security", "delete-keychain", kc), 5*time.Second)
-	}
-	os.RemoveAll(dir)
 	os.Exit(code)
 }
 
-func flociHealth(url string, limit time.Duration) error {
-	client := &http.Client{Timeout: limit}
-	resp, err := client.Get(url)
+// bounded runs cmd with stdout and stderr in one stream. At the limit it kills its process group,
+// so an aws or kubectl child cannot keep it waiting.
+func bounded(cmd *exec.Cmd, limit time.Duration) ([]byte, int, error) {
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		return nil, -1, err
+	}
+	late := time.AfterFunc(limit, func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	err := cmd.Wait()
+	if !late.Stop() {
+		return out.Bytes(), -1, fmt.Errorf("did not finish in %s", limit)
+	}
+	return exitCode(out.Bytes(), err)
+}
+
+var escapes = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]|\r`)
+
+// typed runs cmd in a 34x110 pseudo-terminal, typing each answer once the screen shows its
+// question, and returns what the terminal showed without escape sequences. At the limit it
+// kills the terminal's processes.
+func typed(cmd *exec.Cmd, answers []string, limit time.Duration) ([]byte, int, error) {
+	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 34, Cols: 110})
 	if err != nil {
-		return fmt.Errorf("Floci is not ready at %s: %v", url, err)
+		return nil, -1, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("Floci is not ready at %s: HTTP %d", url, resp.StatusCode)
-	}
-	return nil
-}
-
-func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
-
-// run runs a script in a new terminal of the given shell, with coswitch's shell function.
-func run(t *testing.T, shell, script string) (string, int) {
-	t.Helper()
-	return runWithTimeout(t, shell, script, 30*time.Second)
-}
-
-func runWithTimeout(t *testing.T, shell, script string, limit time.Duration) (string, int) {
-	t.Helper()
-	pre := fmt.Sprintf(". %s/env.sh\neval \"$(coswitch init %s)\"\n", world, shell)
-	args := []string{"-f", "-c", pre + script}
-	if shell == "bash" {
-		args = []string{"--norc", "--noprofile", "-c", pre + script}
-	}
-	cmd := exec.Command(shell, args...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin"}
-	out, err := boundedOutput(cmd, limit)
-	code := 0
-	if ee, ok := err.(*exec.ExitError); ok {
-		code = ee.ExitCode()
-	} else if err != nil {
-		t.Fatalf("%s: %v\n%s", script, err, out)
-	}
-	return string(out), code
-}
-
-// boundedOutput kills the whole shell's process group, including aws and kubectl children.
-func boundedOutput(cmd *exec.Cmd, limit time.Duration) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
-	bounded := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
-	bounded.Env, bounded.Dir, bounded.Stdin = cmd.Env, cmd.Dir, cmd.Stdin
-	bounded.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	bounded.Cancel = func() error { return syscall.Kill(-bounded.Process.Pid, syscall.SIGKILL) }
-	bounded.WaitDelay = time.Second
-	out, err := bounded.CombinedOutput()
-	if ctx.Err() != nil {
-		return out, fmt.Errorf("command exceeded %s: %s", limit, strings.Join(cmd.Args, " "))
-	}
-	return out, err
-}
-
-func must(t *testing.T, shell, script string) string {
-	t.Helper()
-	return mustWithTimeout(t, shell, script, 30*time.Second)
-}
-
-func mustWithTimeout(t *testing.T, shell, script string, limit time.Duration) string {
-	t.Helper()
-	out, code := runWithTimeout(t, shell, script, limit)
-	if code != 0 {
-		t.Fatalf("exit %d:\n%s", code, out)
-	}
-	return out
-}
-
-func contains(t *testing.T, out string, want ...string) {
-	t.Helper()
-	for _, w := range want {
-		if !strings.Contains(out, w) {
-			t.Errorf("output lacks %q:\n%s", w, out)
-		}
-	}
-}
-
-func home(p string) string { return filepath.Join(world, "home", p) }
-
-const config = `# contexts for the tests
-contexts:
-  acme-dev:
-    description: day to day
-    aws:
-      profile: acme-dev/AdministratorAccess
-    kubernetes:
-      context: acme-dev/api
-      namespace: orders   # where the team works
-    versions:
-      python: "3.11"
-    env:
-      APP_NAMESPACE: ${kubernetes.namespace}
-  acme-prod:
-    extends: acme-dev
-    confirm: true
-    aws:
-      profile: acme-prod/ReadOnly
-    kubernetes:
-      context: acme-prod/api
-  short:
-    expires: 1s
-    env:
-      SHORT: "yes"
-`
-
-func writeConfig(t *testing.T, text string) {
-	t.Helper()
-	os.MkdirAll(home(".config/coswitch"), 0o700)
-	if err := os.WriteFile(home(".config/coswitch/config.yaml"), []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-var discovered bool
-var discoveryStarted bool
-
-// discover runs once: it signs in through Floci and writes the profiles and clusters.
-func discover(t *testing.T) {
-	t.Helper()
-	if !flociUp {
-		t.Skip("needs Floci: e2e/floci/start.sh")
-	}
-	if discovered {
-		return
-	}
-	for _, tool := range []string{"aws", "kubectl"} {
-		if !fileExists(filepath.Join(world, "bin", tool)) {
-			t.Fatalf("Floci tests need %s on PATH or $%s set to its binary; then run go test ./e2e again", tool, strings.ToUpper(tool))
-		}
-	}
-	if discoveryStarted {
-		t.Fatal("Floci discovery failed earlier; see the first discovery failure above")
-	}
-	discoveryStarted = true
-	out := mustWithTimeout(t, "zsh", "coswitch discover", 45*time.Second)
-	contains(t, out, "Successfully logged into Start URL", "+ acme-dev/AdministratorAccess", "+ acme-prod/ReadOnly",
-		"+ acme-staging/AdministratorAccess", "2 EKS clusters", "acme-dev/api", "acme-prod/api")
-	must(t, "zsh", "coswitch use acme-dev >/dev/null 2>&1 && for ns in orders payments; do kubectl create namespace $ns --dry-run=client -o yaml | kubectl apply -f - >/dev/null; done")
-	discovered = true
-}
-
-func TestDiscoverIsStable(t *testing.T) {
-	writeConfig(t, config)
-	discover(t)
-	before, _ := os.ReadFile(home(".aws/config"))
-	out := must(t, "zsh", "coswitch discover")
-	contains(t, out, "5 AWS profiles in ~/.aws/config, none new.")
-	after, _ := os.ReadFile(home(".aws/config"))
-	if string(before) != string(after) {
-		t.Errorf("a second discover changed ~/.aws/config")
-	}
-	if !strings.HasPrefix(string(after), "[default]\nregion = eu-west-1\n\n[sso-session acme]") {
-		t.Errorf("the person's own part of ~/.aws/config changed:\n%s", after)
-	}
-}
-
-func TestSwitchChangeUndo(t *testing.T) {
-	for _, shell := range []string{"zsh", "bash"} {
-		t.Run(shell, func(t *testing.T) {
-			writeConfig(t, config)
-			discover(t)
-			kube, _ := os.ReadFile(home(".kube/config"))
-			tmp := t.TempDir()
-			out := must(t, shell, `cd `+tmp+`
-env | sort > before.env
-coswitch use acme-dev
-echo "== $AWS_PROFILE $APP_NAMESPACE $(kubectl config current-context) $(python)"
-kubectl get namespace orders -o name
-aws sts get-caller-identity --query Arn --output text
-coswitch set namespace=payments
-echo "== $APP_NAMESPACE $(kubectl config view --minify -o 'jsonpath={..namespace}') $COSWITCH_PROMPT"
-coswitch back
-echo "== $APP_NAMESPACE $COSWITCH_PROMPT"
-coswitch off
-env | sort > after.env
-diff before.env after.env && echo "== same"
-`)
-			contains(t, out,
-				"Switched this terminal to acme-dev: day to day.",
-				"+ AWS_PROFILE=acme-dev/AdministratorAccess",
-				"aws.profile, signed in",
-				"+ APP_NAMESPACE=orders",
-				"env.APP_NAMESPACE = ${kubernetes.namespace}",
-				"signs in as acme-dev/AdministratorAccess",
-				"== acme-dev/AdministratorAccess orders acme-dev/api Python 3.11.9",
-				"namespace/orders",
-				"assumed-role/AWSReservedSSO_AdministratorAccess",
-				"Set kubernetes.namespace to payments in this terminal only (was orders).",
-				"~ APP_NAMESPACE=payments (was orders)",
-				"namespace payments (was orders)",
-				"acme-dev is unchanged in ~/.config/coswitch/config.yaml. Undo: coswitch back. Keep: coswitch save",
-				"== payments payments acme-dev*",
-				"Back to acme-dev (was acme-dev with changes).",
-				"== orders acme-dev",
-				"coswitch is off in this terminal",
-				"removed, nothing needs it now",
-				"== same")
-			if after, _ := os.ReadFile(home(".kube/config")); string(after) != string(kube) {
-				t.Error("~/.kube/config changed")
+	defer tty.Close()
+	late := time.AfterFunc(limit, func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+	var mu sync.Mutex
+	var shown []byte
+	read := make(chan struct{})
+	go func() { // until EOF, or EIO on Linux once the shell has exited
+		defer close(read)
+		buf := make([]byte, 4096)
+		for from, err := 0, error(nil); err == nil; {
+			var n int
+			n, err = tty.Read(buf)
+			mu.Lock()
+			shown = escapes.ReplaceAll(append(shown, buf[:n]...), nil)
+			for ; len(answers) > 0; answers = answers[2:] {
+				i := bytes.Index(shown[from:], []byte(answers[0]))
+				if i < 0 {
+					break
+				}
+				from += i + len(answers[0])
+				tty.WriteString(answers[1] + "\r")
 			}
-		})
-	}
-}
-
-func TestTerminalsAreSeparate(t *testing.T) {
-	writeConfig(t, config)
-	discover(t)
-	sync := t.TempDir()
-	done := make(chan string)
-	go func() {
-		out, _ := run(t, "zsh", fmt.Sprintf(`coswitch use acme-dev 2>/dev/null; touch %[1]s/a
-while [ ! -f %[1]s/b ]; do sleep 0.1; done
-echo "A: $(kubectl config current-context) $AWS_PROFILE"`, sync))
-		done <- out
+			mu.Unlock()
+		}
 	}()
-	out := must(t, "zsh", fmt.Sprintf(`while [ ! -f %[1]s/a ]; do sleep 0.1; done
-coswitch use acme-prod --reason test 2>/dev/null; echo "B: $(kubectl config current-context)"; touch %[1]s/b`, sync))
-	contains(t, out, "B: acme-prod/api")
+	err = cmd.Wait()
+	timedOut := !late.Stop()
 	select {
-	case a := <-done:
-		contains(t, a, "A: acme-dev/api acme-dev/AdministratorAccess")
-	case <-time.After(60 * time.Second):
-		t.Fatal("terminal A did not finish")
+	case <-read:
+	case <-time.After(time.Second):
 	}
-}
-
-func TestShowBeforeSwitching(t *testing.T) {
-	writeConfig(t, config)
-	discover(t)
-	out := must(t, "zsh", "coswitch use acme-dev 2>/dev/null; coswitch show acme-prod")
-	contains(t, out, "acme-prod (extends acme-dev)", "confirm: asks why before switching",
-		"Switching this terminal to it would change:", "~ AWS_PROFILE=acme-prod/ReadOnly (was acme-dev/AdministratorAccess)",
-		"context acme-prod/api (was acme-dev/api)")
-	if strings.Contains(out, "Switched") {
-		t.Error("show switched the terminal")
+	mu.Lock()
+	defer mu.Unlock()
+	switch {
+	case len(answers) > 0:
+		return shown, -1, fmt.Errorf("never showed %q", answers[0])
+	case timedOut:
+		return shown, -1, fmt.Errorf("did not finish in %s", limit)
 	}
+	return exitCode(shown, err)
 }
 
-func TestConfirm(t *testing.T) {
-	writeConfig(t, config)
-	discover(t)
-	out, code := run(t, "zsh", `coswitch use acme-prod; echo "== ${AWS_PROFILE:-none}"`)
-	if code != 0 || !strings.Contains(out, `acme-prod asks why before switching (confirm: true); add --reason "..."`) || !strings.Contains(out, "== none") {
-		t.Errorf("exit %d:\n%s", code, out)
+func exitCode(out []byte, err error) ([]byte, int, error) {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return out, exit.ExitCode(), nil
 	}
-	out = must(t, "zsh", `coswitch use acme-prod --reason "deploy 1.4.2" 2>/dev/null; echo "== $COSWITCH_PROMPT"; coswitch history -n 1`)
-	contains(t, out, "== acme-prod!", "use  acme-prod  reason: deploy 1.4.2")
+	return out, 0, err
 }
 
-func TestSecrets(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		if _, err := exec.LookPath("secret-tool"); err != nil {
-			t.Skip("no secret-tool: secrets need a Secret Service on Linux")
-		}
-	}
-	writeConfig(t, config)
-	discover(t)
-	out := must(t, "zsh", `echo 's3cr3t value' | coswitch secret set DB_PASSWORD --context acme-dev
-coswitch use acme-dev
-echo "== $DB_PASSWORD"
-case "$COSWITCH_STATE" in *s3cr3t*) echo LEAK ;; esac
-coswitch secret ls`)
-	contains(t, out, "Stored acme-dev/DB_PASSWORD in the keychain", "Added secrets.DB_PASSWORD: acme-dev/DB_PASSWORD to acme-dev",
-		"+ DB_PASSWORD=••••••", "== s3cr3t value", "✓ in the keychain")
-	if strings.Contains(out, "LEAK") || strings.Count(out, "s3cr3t") != 1 {
-		t.Errorf("the secret was shown or kept in the state:\n%s", out)
-	}
-	b, _ := os.ReadFile(home(".config/coswitch/config.yaml"))
-	contains(t, string(b), "# contexts for the tests", "DB_PASSWORD: acme-dev/DB_PASSWORD")
-	if strings.Contains(string(b), "s3cr3t") {
-		t.Error("the secret's value is in the config")
-	}
-
-	// A secret the keychain does not have stops the switch before anything changes.
-	writeConfig(t, config+"  broken:\n    env:\n      A: b\n    secrets:\n      TOKEN: nowhere/TOKEN\n")
-	out, code := run(t, "zsh", `coswitch use broken; echo "== ${A:-unset}"`)
-	if code != 0 || !strings.Contains(out, `secrets.TOKEN: keychain`) || !strings.Contains(out, "coswitch secret set TOKEN") || !strings.Contains(out, "== unset") {
-		t.Errorf("exit %d:\n%s", code, out)
-	}
-}
-
-func TestOffWorksWithABrokenConfig(t *testing.T) {
-	writeConfig(t, config)
-	discover(t)
-	out := must(t, "zsh", fmt.Sprintf(`coswitch use acme-dev >/dev/null 2>&1
-echo 'contexts: [' > %s
-coswitch off; echo "== ${AWS_PROFILE:-unset} ${KUBECONFIG:-unset}"`, home(".config/coswitch/config.yaml")))
-	contains(t, out, "== unset unset")
-}
-
-func TestExpiry(t *testing.T) {
-	writeConfig(t, config)
-	out := must(t, "zsh", `coswitch use short 2>/dev/null; echo "== $SHORT"; sleep 2; _coswitch_expire; echo "== ${SHORT:-gone}"`)
-	contains(t, out, "== yes", "short expired; back to this terminal as it was before coswitch.", "== gone")
-}
-
-func TestRunLeavesTheTerminalAlone(t *testing.T) {
-	writeConfig(t, config)
-	discover(t)
-	out := must(t, "zsh", `coswitch use acme-dev 2>/dev/null
-coswitch run acme-prod --reason check -- sh -c 'echo "in: $AWS_PROFILE $(kubectl config current-context)"'
-echo "out: $AWS_PROFILE $(kubectl config current-context)"`)
-	contains(t, out, "in: acme-prod/ReadOnly acme-prod/api", "out: acme-dev/AdministratorAccess acme-dev/api")
-}
-
-func TestSave(t *testing.T) {
-	writeConfig(t, config)
-	discover(t)
-	out := must(t, "zsh", `coswitch use acme-dev 2>/dev/null; coswitch set namespace=payments 2>/dev/null; coswitch save; echo "== $COSWITCH_PROMPT"`)
-	contains(t, out, "Saved to acme-dev in ~/.config/coswitch/config.yaml:", "kubernetes.namespace: orders → payments", "== acme-dev")
-	b, _ := os.ReadFile(home(".config/coswitch/config.yaml"))
-	contains(t, string(b), "namespace: payments # where the team works", "# contexts for the tests")
-}
-
-func TestErrorsSayWhatToRun(t *testing.T) {
-	writeConfig(t, config)
-	for script, want := range map[string]string{
-		"coswitch use acme-dve":         `no context "acme-dve" in ~/.config/coswitch/config.yaml. Did you mean acme-dev?`,
-		"coswitch use acme":             `"acme" could be acme-dev, acme-prod; say which`,
-		"coswitch set namspace=x":       "namspace is not a setting. Did you mean namespace?",
-		"coswitch set context=x":        "context is ambiguous: say kubernetes.context or docker.context",
-		"command coswitch use acme-dev": "runs through coswitch's shell function",
-	} {
-		out, code := run(t, "zsh", script)
-		if code != 1 || !strings.Contains(out, want) {
-			t.Errorf("%s: exit %d, want %q:\n%s", script, code, want, out)
-		}
-	}
-}
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }

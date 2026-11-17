@@ -1,0 +1,99 @@
+# With AWS SSO profiles and EKS clusters, against Floci.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+
+# discover signs in to AWS SSO and writes a profile per account and role, and the EKS clusters.
+# A second run finds nothing new and leaves ~/.aws/config as it was, the person's own part first.
+env TERMINAL_TIMEOUT=90s # the device sign-in polls
+terminal zsh discover.sh
+stdout 'Successfully logged into Start URL'
+stdout -count=1 '^5 AWS profiles in ~/.aws/config:$'
+stdout '^  \+ acme-dev/AdministratorAccess\n  \+ acme-dev/ReadOnly\n  \+ acme-prod/AdministratorAccess\n  \+ acme-prod/ReadOnly\n  \+ acme-staging/AdministratorAccess$'
+stdout '^2 EKS clusters in ~/.config/coswitch/eks.kubeconfig \(eu-west-1\):\n  \+ acme-dev/api  .*\n  \+ acme-prod/api  '
+stdout '^5 AWS profiles in ~/.aws/config, none new.$'
+cmp home/.aws/config first.config
+grep '\A\[default\]\nregion = eu-west-1\n\n\[sso-session acme\]\n' home/.aws/config
+env TERMINAL_TIMEOUT=
+
+# use signs this terminal in: aws and kubectl reach the account and the cluster as the profile.
+# show <context> says what switching would change and changes nothing; run gives one command
+# another context and leaves the terminal alone.
+terminal zsh use.sh
+stdout '^  \+ AWS_PROFILE=acme-dev/AdministratorAccess +aws.profile, signed in, (\d+h)?\d+m left$'
+stdout 'kubernetes.context, signs in as acme-dev/AdministratorAccess$'
+stdout '^namespace/orders\nassumed-role/AWSReservedSSO_AdministratorAccess_'
+stdout '^acme-prod \(extends acme-dev\)$'
+stdout '^  confirm: asks why before switching'
+stdout '^  ~ AWS_PROFILE=acme-prod/ReadOnly \(was acme-dev/AdministratorAccess\) '
+stdout 'kubectl uses context acme-prod/api \(was acme-dev/api\), namespace orders '
+stdout '^in: acme-prod/ReadOnly acme-prod/api\nout: acme-dev/AdministratorAccess acme-dev/api$'
+
+# A context with confirm: true switches only with a reason, which history keeps.
+terminal zsh confirm.sh
+stdout '^coswitch: acme-prod asks why before switching \(confirm: true\); add --reason "..."'
+stdout '^exit 1 none$'
+stdout '^== acme-prod!$'
+stdout 'use  acme-prod  reason: deploy 1.4.2$'
+
+# Two terminals open at once each keep their own context, kubectl included.
+terminal zsh a.sh &
+terminal zsh b.sh
+stdout '^B: acme-prod/api$'
+wait
+stdout '^A: acme-dev/api acme-dev/AdministratorAccess$'
+
+# The EKS sign-in lives in the terminal's own kubeconfig, so a change to it is drift too.
+terminal zsh sign-in.sh
+stdout -count=2 'kubectl uses the sign-in coswitch set up \(was another\)   this terminal''s kubeconfig$'
+stdout '^acme-dev/AdministratorAccess <- signs in as\nnamespace/orders$'
+
+-- discover.sh --
+coswitch discover
+cp ~/.aws/config first.config
+coswitch discover
+for ns in orders payments; do # the clusters live as long as Floci
+  kubectl --kubeconfig ~/.config/coswitch/eks.kubeconfig --context acme-dev/api get namespace $ns >/dev/null 2>&1 ||
+    kubectl --kubeconfig ~/.config/coswitch/eks.kubeconfig --context acme-dev/api create namespace $ns
+done
+-- use.sh --
+coswitch use acme-dev
+kubectl get namespace orders -o name
+aws sts get-caller-identity --query Arn --output text | cut -d: -f6
+coswitch show acme-prod
+coswitch run acme-prod --reason check -- sh -c 'echo "in: $AWS_PROFILE $(kubectl config current-context)"'
+echo "out: $AWS_PROFILE $(kubectl config current-context)"
+-- confirm.sh --
+coswitch use acme-prod
+echo "exit $? ${AWS_PROFILE:-none}"
+coswitch use acme-prod --reason "deploy 1.4.2" 2>/dev/null
+echo "== $COSWITCH_PROMPT"
+coswitch history -n 1
+-- a.sh --
+coswitch use acme-dev 2>/dev/null
+touch a-switched
+while [ ! -f b-switched ]; do sleep 0.1; done
+echo "A: $(kubectl config current-context) $AWS_PROFILE"
+-- b.sh --
+while [ ! -f a-switched ]; do sleep 0.1; done
+coswitch use acme-prod --reason test 2>/dev/null
+echo "B: $(kubectl config current-context)"
+touch b-switched
+-- sign-in.sh --
+coswitch use acme-dev >/dev/null 2>&1
+user=$(kubectl config view --kubeconfig "${KUBECONFIG%%:*}" -o 'jsonpath={.users[0].name}')
+kubectl config set-credentials "$user" --exec-env=AWS_PROFILE=acme-dev/ReadOnly >/dev/null
+coswitch show acme-dev
+coswitch use acme-dev
+kubectl config view --kubeconfig "${KUBECONFIG%%:*}" --raw -o 'jsonpath={.users[0].user.exec.env[0].value}'
+echo ' <- signs in as'
+kubectl get namespace orders -o name
+-- home/.config/coswitch/config.yaml --
+contexts:
+  acme-dev:
+    description: day to day
+    aws: {profile: acme-dev/AdministratorAccess}
+    kubernetes: {context: acme-dev/api, namespace: orders}
+  acme-prod:
+    extends: acme-dev
+    confirm: true
+    aws: {profile: acme-prod/ReadOnly}
+    kubernetes: {context: acme-prod/api}

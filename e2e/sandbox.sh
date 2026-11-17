@@ -49,6 +49,10 @@ region = eu-west-1
 sso_start_url = https://acme.awsapps.com/start
 sso_region = eu-west-1
 sso_registration_scopes = sso:account:access
+
+# A profile that needs no sign-in, for trying what needs no AWS.
+[profile local]
+region = eu-west-1
 INI
 
 cat > "$home/.kube/config" <<'YAML'

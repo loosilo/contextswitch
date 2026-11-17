@@ -1,0 +1,22 @@
+# End-to-end tests
+
+Each `.txtar` file is a [testscript](https://pkg.go.dev/github.com/rogpeppe/go-internal/testscript): commands,
+then the files they use. Run one with `go test ./e2e -run TestScripts/switch`. A script starts in an empty
+`$WORK` with the `home/` that `e2e/sandbox.sh` makes (an AWS SSO session and a `local` profile, a
+`rancher-desktop` kube context, two pyenv Pythons, a throwaway keychain), and most bring their own
+`home/.config/coswitch/config.yaml`.
+
+On top of testscript's commands:
+
+```
+terminal zsh|bash FILE      run FILE in a new terminal of that shell, with coswitch's shell function
+terminal -tty zsh FILE [SHOWN TYPED]...
+                            the same in a 110-column pseudo-terminal, so coswitch asks its questions;
+                            each time the terminal shows SHOWN, type TYPED and Enter
+[floci] [kubectl] [keychain]
+                            Floci is running; the sandbox has kubectl; secrets have a keychain
+```
+
+`terminal` puts all that the terminal printed in `stdout`, with the shell's process ID (which names its
+kubeconfig) shown as `$$`. It fails when FILE does, or after `$TERMINAL_TIMEOUT` (30s). To check a command that
+should fail, print its status (`coswitch use nope; echo "exit $?"`): `! terminal` would pass a hung script too.

@@ -88,6 +88,54 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	return nil
 }
 
+// AskSet asks whether kubectl should follow a namespace change. A no pins exactly
+// what kubectl uses now, including changes made outside coswitch.
+func (k Kubernetes) AskSet(change *SetChange) []string {
+	const ns, kns, kc = "kubernetes.namespace", "kubernetes.kubectl_namespace", "kubernetes.kubectl"
+	if change.After[ns] == change.Before[ns] || change.After[kns] != "" || change.After[kc] == "false" {
+		return nil
+	}
+	in, effect, err := change.Plan()
+	if err != nil {
+		return nil // the switch itself reports it
+	}
+	var wantCtx, wantNs string
+	for _, f := range effect.Files {
+		if f.Path == k.Kubeconfig(in) {
+			wantCtx, wantNs, _ = kube.CurrentOf(f.Data)
+		}
+	}
+	kubeconfig, _ := change.Lookup("KUBECONFIG")
+	nowCtx, nowNs, ok := kube.Read(kube.Shared(kubeconfig, in.World.Home)).Using()
+	if wantCtx == "" || !ok {
+		return nil
+	}
+	if wantNs == "" {
+		wantNs = "default"
+	}
+	if nowCtx == wantCtx && nowNs == wantNs {
+		return nil
+	}
+	now, want := "namespace "+nowNs, "namespace "+wantNs
+	if nowCtx != wantCtx {
+		now, want = "context "+nowCtx+", "+now, "context "+wantCtx+", "+want
+	}
+	if change.Ask(fmt.Sprintf("kubectl in this terminal uses %s. Move it to %s as well? [Y/n] ", now, want), true) {
+		if !change.FirstTime("kubectl-question") {
+			return []string{"kubectl moves too."}
+		}
+		return []string{"kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config:",
+			"${kubernetes.namespace} to always follow, or a namespace."}
+	}
+	lines := []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", nowNs, now)}
+	change.Overrides[kns] = nowNs
+	if nowCtx != wantCtx {
+		change.Overrides["kubernetes.context"] = nowCtx
+		lines = append(lines, fmt.Sprintf("Set kubernetes.context to %s in this terminal only, where kubectl already is.", nowCtx))
+	}
+	return lines
+}
+
 // Kubeconfig is the terminal's own kubeconfig file, first in its KUBECONFIG.
 func (Kubernetes) Kubeconfig(in *Input) string { return in.TerminalFile("kube", "yaml") }
 

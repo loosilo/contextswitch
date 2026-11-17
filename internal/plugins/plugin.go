@@ -26,6 +26,22 @@ type Chooser interface {
 	Choices(in *Input, key string) ([]Choice, error)
 }
 
+// SetQuestioner can ask before a terminal's settings change. It returns follow-up lines
+// and may add overrides; it never applies the effect itself. Called only in a terminal.
+type SetQuestioner interface {
+	AskSet(change *SetChange) []string
+}
+
+// SetChange carries the raw settings before and after set, and its planned effect.
+type SetChange struct {
+	Before, After map[string]string
+	Overrides     map[string]string               // terminal-only changes; the plugin may pin a setting here
+	Plan          func() (*Input, *Effect, error) // resolve settings and preview their effect
+	Lookup        func(string) (string, bool)     // the terminal's current variables
+	Ask           func(string, bool) bool         // ask a yes/no question with the given default
+	FirstTime     func(string) bool               // claim a named tip; true only on its first showing
+}
+
 // AnyName is the key of plugins that take any variable name (env, secrets).
 const AnyName = "NAME"
 

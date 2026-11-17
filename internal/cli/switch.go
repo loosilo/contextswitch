@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
@@ -251,7 +250,7 @@ func (a *app) set(set map[string]string, order []string) error {
 		// say so only if something was off.
 		return a.switchTo("set", next, switchOpts{header: header, quiet: true})
 	}
-	header = append(header, a.askKubectl(cur, next, saved)...)
+	header = append(header, a.askPlugins(cur, next, saved)...)
 	footer := "No context: these settings live in this terminal only. Undo: coswitch back. Keep them as a context: coswitch save NAME"
 	if cur.Context != "" && len(next.Set) == 0 {
 		footer = fmt.Sprintf("This terminal has %s as saved, with no changes.", cur.Context)
@@ -261,58 +260,28 @@ func (a *app) set(set map[string]string, order []string) error {
 	return a.switchTo("set", next, switchOpts{push: true, header: header, footer: []string{footer}})
 }
 
-// askKubectl asks, when the namespace changes and nothing says which namespace kubectl uses,
-// whether kubectl in this terminal should move too. It compares what kubectl uses right now (which
-// kubectl itself may have changed) with what the change would make it use. "No" keeps kubectl
-// exactly where it is. Without a terminal to ask, kubectl follows, as by default.
-func (a *app) askKubectl(cur, next terminal.Frame, saved map[string]string) []string {
-	const ns, kns, kc = "kubernetes.namespace", "kubernetes.kubectl_namespace", "kubernetes.kubectl"
-	value := func(f terminal.Frame, k string) string {
-		if v, ok := f.Set[k]; ok {
-			return v
-		}
-		return saved[k]
-	}
-	if !isTerminal() || value(next, ns) == value(cur, ns) || value(next, kns) != "" || value(next, kc) == "false" {
+// askPlugins lets plugins ask about a set before applying its effect.
+func (a *app) askPlugins(cur, next terminal.Frame, saved map[string]string) []string {
+	if !isTerminal() {
 		return nil
 	}
-	p, err := a.planHere(next)
-	if err != nil {
-		return nil // the switch itself reports it
-	}
-	var wantCtx, wantNs string
-	for _, f := range p.effect.Files {
-		if f.Path == (plugins.Kubernetes{}).Kubeconfig(p.input) {
-			wantCtx, wantNs, _ = kube.CurrentOf(f.Data)
+	before, after := maps.Clone(saved), maps.Clone(saved)
+	maps.Copy(before, cur.Set)
+	maps.Copy(after, next.Set)
+	change := &plugins.SetChange{Before: before, After: after, Overrides: next.Set,
+		Lookup: a.lookup, Ask: ask, FirstTime: a.firstTime,
+		Plan: func() (*plugins.Input, *plugins.Effect, error) {
+			p, err := a.planHere(next)
+			if err != nil {
+				return nil, nil, err
+			}
+			return p.input, &p.effect, nil
+		}}
+	var lines []string
+	for _, plugin := range a.reg.List {
+		if questioner, ok := plugin.(plugins.SetQuestioner); ok {
+			lines = append(lines, questioner.AskSet(change)...)
 		}
-	}
-	kubeconfig, _ := a.lookup("KUBECONFIG")
-	nowCtx, nowNs, ok := kube.Read(kube.Shared(kubeconfig, a.home)).Using()
-	if wantCtx == "" || !ok {
-		return nil
-	}
-	if wantNs == "" {
-		wantNs = "default"
-	}
-	if nowCtx == wantCtx && nowNs == wantNs {
-		return nil
-	}
-	now, want := "namespace "+nowNs, "namespace "+wantNs
-	if nowCtx != wantCtx {
-		now, want = "context "+nowCtx+", "+now, "context "+wantCtx+", "+want
-	}
-	if ask(fmt.Sprintf("kubectl in this terminal uses %s. Move it to %s as well? [Y/n] ", now, want), true) {
-		if !a.firstTime("kubectl-question") {
-			return []string{"kubectl moves too."}
-		}
-		return []string{"kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config:",
-			"${kubernetes.namespace} to always follow, or a namespace."}
-	}
-	lines := []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", nowNs, now)}
-	next.Set[kns] = nowNs
-	if nowCtx != wantCtx {
-		next.Set["kubernetes.context"] = nowCtx
-		lines = append(lines, fmt.Sprintf("Set kubernetes.context to %s in this terminal only, where kubectl already is.", nowCtx))
 	}
 	return lines
 }

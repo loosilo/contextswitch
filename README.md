@@ -37,11 +37,36 @@ coswitch                           # the panel: browse, edit and switch contexts
 
 ## Install
 
-macOS or Linux, zsh or bash. Building needs Go 1.26.
+macOS or Linux (Intel or ARM), zsh or bash. No Go needed. Binary releases are not published yet;
+the download below will work after the first release is published.
+
+Download the binary for this machine and its checksums into an empty directory:
 
 ```sh
-go install github.com/loosilo/contextswitch/cmd/coswitch@latest
+curl -fLO "https://github.com/loosilo/contextswitch/releases/latest/download/coswitch_$(uname -s)_$(uname -m)" -fLO https://github.com/loosilo/contextswitch/releases/latest/download/checksums.txt
 ```
+
+Check the checksum before running it (a mismatch must stop the install):
+
+```sh
+case "$(uname -s)" in
+  Darwin) grep "  coswitch_$(uname -s)_$(uname -m)\$" checksums.txt | shasum -a 256 -c - ;;
+  Linux)  grep "  coswitch_$(uname -s)_$(uname -m)\$" checksums.txt | sha256sum -c - ;;
+esac
+```
+
+After it prints `OK`, make it executable and put it in a directory on your `PATH`:
+
+```sh
+chmod +x "coswitch_$(uname -s)_$(uname -m)"
+sudo mkdir -p /usr/local/bin
+sudo install "coswitch_$(uname -s)_$(uname -m)" /usr/local/bin/coswitch
+coswitch --version
+```
+
+Without sudo, use `mkdir -p ~/.local/bin` and
+`install "coswitch_$(uname -s)_$(uname -m)" ~/.local/bin/coswitch` instead, then add
+`export PATH="$HOME/.local/bin:$PATH"` to your shell configuration.
 
 Then add one line to `~/.zshrc` (or `~/.bashrc` with `bash`) and open a new terminal:
 

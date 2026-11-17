@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,6 +19,9 @@ import (
 	"github.com/loosilo/contextswitch/internal/secret"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
+
+// version is set to the release tag at build time.
+var version = "dev"
 
 // app is what every command works with.
 type app struct {
@@ -128,10 +132,22 @@ type exitError int
 
 func (e exitError) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
+func releaseVersion(linked string, info *debug.BuildInfo) string {
+	if linked != "dev" {
+		return linked
+	}
+	if info != nil && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
 func (a *app) commands() *cobra.Command {
+	info, _ := debug.ReadBuildInfo()
 	root := &cobra.Command{
-		Use:   "coswitch",
-		Short: "Switch what one terminal points at: AWS profile, Kubernetes context and namespace, language versions, variables and secrets",
+		Use:     "coswitch",
+		Version: releaseVersion(version, info),
+		Short:   "Switch what one terminal points at: AWS profile, Kubernetes context and namespace, language versions, variables and secrets",
 		Long: `coswitch switches what one terminal points at (AWS profile, Kubernetes context and namespace,
 language versions, git identity, Docker context, variables and secrets) from named contexts in
 ~/.config/coswitch/config.yaml. It changes this terminal only, never on cd, and prints every
@@ -153,6 +169,8 @@ Run coswitch alone to open the panel.`,
 			return a.showTerminal(false, false)
 		},
 	}
+	root.SetOut(a.stdout)
+	root.SetVersionTemplate("coswitch {{.Version}}\n")
 	root.CompletionOptions.HiddenDefaultCmd = true
 	cobra.EnableCommandSorting = false
 	root.AddGroup(&cobra.Group{ID: "switch", Title: "Change this terminal:"},

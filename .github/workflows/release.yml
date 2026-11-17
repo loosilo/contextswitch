@@ -1,0 +1,103 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build binaries and checksums
+        env:
+          TAG: ${{ github.ref_name }}
+          CGO_ENABLED: '0'
+        run: |
+          mkdir dist
+          for target in darwin/amd64/Darwin_x86_64 darwin/arm64/Darwin_arm64 linux/amd64/Linux_x86_64 linux/arm64/Linux_aarch64; do
+            IFS=/ read -r GOOS GOARCH asset <<< "$target"
+            export GOOS GOARCH
+            go build -trimpath -ldflags "-s -w -X github.com/loosilo/contextswitch/internal/cli.version=$TAG" -o "dist/coswitch_$asset" ./cmd/coswitch
+          done
+          cd dist
+          sha256sum coswitch_* > checksums.txt
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/* --verify-tag --draft "${flags[@]}" --title "$TAG" --notes 'Binaries for macOS and Linux. Verify your download against checksums.txt before running it.'
+  install:
+    needs: draft
+    # GitHub only exposes drafts to tokens with push access.
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            container: ''
+          - os: macos-15
+            container: ''
+          - os: ubuntu-24.04
+            container: ubuntu:24.04
+          - os: ubuntu-24.04-arm
+            container: ubuntu:24.04
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 10
+    steps:
+      - name: Install the draft download client in the clean Linux container
+        if: runner.os == 'Linux'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends gh ca-certificates
+          test -z "$(command -v shasum)"
+          test -z "$(command -v go)"
+          test -z "$(command -v sudo)"
+      - name: Download and run the draft release in a clean environment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -o pipefail
+          asset="coswitch_$(uname -s)_$(uname -m)"
+          mkdir download
+          cd download
+          gh release download "$TAG" --pattern "$asset" --pattern checksums.txt
+          {
+            uname -sm
+            printf '$ verify checksum\n'
+            case "$(uname -s)" in
+              Darwin) grep "  $asset\$" checksums.txt | shasum -a 256 -c - ;;
+              Linux)  grep "  $asset\$" checksums.txt | sha256sum -c - ;;
+            esac
+            chmod +x "$asset"
+            install_home=$(mktemp -d)
+            mkdir -p "$install_home/.local/bin"
+            install "$asset" "$install_home/.local/bin/coswitch"
+            printf '$ coswitch --version (empty HOME, ~/.local/bin plus system-only PATH)\n'
+            output=$(env -i HOME="$install_home" PATH="$install_home/.local/bin:/usr/bin:/bin" coswitch --version)
+            printf '%s\n' "$output"
+            test "$output" = "coswitch $TAG"
+          } | tee ../install.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: install-${{ matrix.os }}
+          path: install.txt
+          if-no-files-found: error

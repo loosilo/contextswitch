@@ -60,10 +60,11 @@ type Choice struct {
 
 // Input is what a plugin reads.
 type Input struct {
-	Settings map[string]string           // every setting of this terminal, ${...} already filled in
-	Terminal string                      // a name for this terminal's own files (see TerminalFile)
-	Base     func(string) (string, bool) // a variable as it was before coswitch changed it
-	World    World
+	SecretContexts map[string]string           // saved context that owns each secrets setting
+	Settings       map[string]string           // every setting of this terminal, ${...} already filled in
+	Terminal       string                      // a name for this terminal's own files (see TerminalFile)
+	Base           func(string) (string, bool) // a variable as it was before coswitch changed it
+	World          World
 }
 
 // World is where things live: the home directory, coswitch's own directories, the secret store.

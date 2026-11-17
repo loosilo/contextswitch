@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/secret"
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 // Env sets variables written by hand. Values can use other settings, as in APP_NAMESPACE:
@@ -63,7 +64,11 @@ func (Secrets) Apply(in *Input, out *Effect) error {
 	for _, kv := range items {
 		v, err := store.Get(kv[1])
 		if errors.Is(err, secret.ErrNotFound) {
-			return fmt.Errorf("secrets.%s: %s has no item %q. Add it with `coswitch secret set %s`", kv[0], store.Where(), kv[1], kv[0])
+			msg := fmt.Sprintf("secrets.%s: %s has no item %q", kv[0], store.Where(), kv[1])
+			if owner := in.SecretContexts["secrets."+kv[0]]; owner != "" {
+				msg += fmt.Sprintf(". Add it with `coswitch secret set %s --context %s`", kv[0], terminal.Quote(owner))
+			}
+			return errors.New(msg)
 		}
 		if err != nil {
 			return fmt.Errorf("secrets.%s: %w", kv[0], err)

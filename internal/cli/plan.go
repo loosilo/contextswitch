@@ -66,13 +66,29 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		return nil, inContext(f.Context, err)
 	}
 	p.settings = s
-	p.input = &plugins.Input{Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input = &plugins.Input{SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
 	for _, pl := range a.reg.List {
 		if err := pl.Apply(p.input, &p.effect); err != nil {
 			return nil, inContext(f.Context, err)
 		}
 	}
 	return p, nil
+}
+
+func (a *app) secretOwners(context string, settings config.Settings) map[string]string {
+	owners := map[string]string{}
+	for key, item := range settings {
+		if !strings.HasPrefix(key, "secrets.") {
+			continue
+		}
+		for name := context; name != ""; name = a.cfg.Contexts[name].Extends {
+			if value, ok := a.cfg.Contexts[name].Settings[key]; ok && value == item {
+				owners[key] = name
+				break
+			}
+		}
+	}
+	return owners
 }
 
 // switchOpts says how switchTo reports and records a change.

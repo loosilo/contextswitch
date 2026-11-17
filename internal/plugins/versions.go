@@ -43,7 +43,11 @@ func (v Versions) Apply(in *Input, out *Effect) error {
 			if len(have) > 0 {
 				msg = "installed: " + strings.Join(have, ", ")
 			}
-			return fmt.Errorf("versions.%s: %s is not installed (%s)", lang, want, msg)
+			var searched []string
+			for _, p := range versionPlaces(lang, in.World.Home) {
+				searched = append(searched, filepath.Join(p.glob, p.bin))
+			}
+			return fmt.Errorf("versions.%s: %s is not installed (%s); looked in %s", lang, want, msg, strings.Join(searched, ", "))
 		}
 		out.PathFirst(got.Bin, "versions."+lang)
 		out.Note("versions."+lang, got.Version+" ("+got.By+")")
@@ -91,38 +95,7 @@ type Install struct {
 
 // Installed lists a language's installed versions, newest first.
 func Installed(lang, home string) []Install {
-	brew := os.Getenv("HOMEBREW_PREFIX")
-	if brew == "" {
-		brew = "/opt/homebrew"
-	}
-	mise := os.Getenv("MISE_DATA_DIR")
-	if mise == "" {
-		mise = filepath.Join(home, ".local/share/mise")
-	}
-	type place struct{ glob, by, bin string }
-	var places []place
-	switch lang {
-	case "python":
-		places = []place{
-			{filepath.Join(home, ".pyenv/versions/*"), "pyenv", "bin"},
-			{filepath.Join(home, ".local/share/uv/python/cpython-*"), "uv", "bin"},
-			{filepath.Join(mise, "installs/python/*"), "mise", "bin"},
-			{filepath.Join(brew, "opt/python@*"), "Homebrew", "libexec/bin"},
-		}
-	case "node":
-		places = []place{
-			{filepath.Join(home, ".nvm/versions/node/v*"), "nvm", "bin"},
-			{filepath.Join(home, ".local/share/fnm/node-versions/v*"), "fnm", "installation/bin"},
-			{filepath.Join(mise, "installs/node/*"), "mise", "bin"},
-			{filepath.Join(brew, "opt/node@*"), "Homebrew", "bin"},
-		}
-	case "go":
-		places = []place{
-			{filepath.Join(home, "sdk/go*"), "go install", "bin"},
-			{filepath.Join(mise, "installs/go/*"), "mise", "bin"},
-			{filepath.Join(brew, "opt/go@*"), "Homebrew", "bin"},
-		}
-	}
+	places := versionPlaces(lang, home)
 	var out []Install
 	for _, p := range places {
 		dirs, _ := filepath.Glob(p.glob)
@@ -140,6 +113,51 @@ func Installed(lang, home string) []Install {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return newer(out[i].Version, out[j].Version) })
 	return out
+}
+
+var defaultHomebrewPrefixes = []string{"/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"}
+
+type versionPlace struct{ glob, by, bin string }
+
+func versionPlaces(lang, home string) []versionPlace {
+	mise := os.Getenv("MISE_DATA_DIR")
+	if mise == "" {
+		mise = filepath.Join(home, ".local/share/mise")
+	}
+	var places []versionPlace
+	switch lang {
+	case "python":
+		places = []versionPlace{
+			{filepath.Join(home, ".pyenv/versions/*"), "pyenv", "bin"},
+			{filepath.Join(home, ".local/share/uv/python/cpython-*"), "uv", "bin"},
+			{filepath.Join(mise, "installs/python/*"), "mise", "bin"},
+		}
+	case "node":
+		places = []versionPlace{
+			{filepath.Join(home, ".nvm/versions/node/v*"), "nvm", "bin"},
+			{filepath.Join(home, ".local/share/fnm/node-versions/v*"), "fnm", "installation/bin"},
+			{filepath.Join(mise, "installs/node/*"), "mise", "bin"},
+		}
+	case "go":
+		places = []versionPlace{
+			{filepath.Join(home, "sdk/go*"), "go install", "bin"},
+			{filepath.Join(mise, "installs/go/*"), "mise", "bin"},
+		}
+	}
+	prefixes := defaultHomebrewPrefixes
+	if prefix := os.Getenv("HOMEBREW_PREFIX"); prefix != "" {
+		prefixes = []string{prefix}
+	}
+	bin := "bin"
+	if lang == "python" {
+		bin = "libexec/bin"
+	}
+	if lang == "python" || lang == "node" || lang == "go" {
+		for _, prefix := range prefixes {
+			places = append(places, versionPlace{filepath.Join(prefix, "opt", lang+"@*"), "Homebrew", bin})
+		}
+	}
+	return places
 }
 
 // versionOf reads the version in a directory name: "v20.11.1", "python@3.12",

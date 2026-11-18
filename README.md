@@ -281,6 +281,7 @@ PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
 
 [Open a bug report](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml)
 for a bug, and report a security vulnerability privately as [SECURITY.md](SECURITY.md) describes.
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

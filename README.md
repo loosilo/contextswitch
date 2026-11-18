@@ -1,12 +1,7 @@
-<p align="center">
-  <img src="assets/banner.svg" alt="coswitch: one command switches a terminal's AWS, Kubernetes, versions and secrets" width="100%">
-</p>
-
 # contextswitch
 
 > Switch a terminal's whole working environment with one command, and see every change it makes.
 
-[![CI](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml)
 [![Go 1.26](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
 [![macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)](#limits)
 [![zsh | bash](https://img.shields.io/badge/shell-zsh%20%7C%20bash-4EAA25?logo=gnubash&logoColor=white)](#install)
@@ -21,19 +16,17 @@ variables and keychain secrets under one name, and switches one terminal to all 
 one line per change, with the setting behind it. Other terminals keep what they had, `~/.kube/config` is
 never written, and nothing happens when you `cd`.
 
-```sh
-coswitch discover                  # find your AWS SSO accounts, roles and EKS clusters
-coswitch use acme-dev              # switch this terminal
-coswitch set namespace=payments    # change one setting, in this terminal only
-coswitch set namespace             # pick from the namespaces the cluster has
-coswitch show acme-prod            # what switching would change, without switching
-coswitch show -v                   # this terminal, with every variable in full
-coswitch save                      # keep this terminal's changes in the context
-coswitch back                      # undo the last switch or change
-coswitch off                       # every variable back as it was before coswitch
-coswitch run acme-prod -- kubectl get pods   # one command in a context
-coswitch                           # the panel: browse, edit and switch contexts
-```
+For production, `confirm: true` asks why before switching. With `expires: 1h`, the terminal switches
+back at the next prompt after an hour. See [Config](#config), or run one command in a context
+without switching this terminal.
+
+## Alongside your existing tools
+
+| If you use | Where coswitch fits |
+| --- | --- |
+| [kubectx](https://github.com/ahmetb/kubectx) or [kubie](https://github.com/kubie-org/kubie) | A normal kubectx switch changes the context for every terminal reading the same kubeconfig; coswitch changes it for this terminal. kubie already isolates Kubernetes per shell. coswitch also groups the cluster and namespace with your AWS profile, git identity and variables. |
+| [aws-vault](https://github.com/ByteNess/aws-vault) or [Granted](https://github.com/fwdcloudsec/granted) | Keep them for their credential workflows. coswitch selects an AWS profile alongside the rest of a context and signs in through the AWS CLI for SSO profiles. It does not replace their credential storage or role chaining. |
+| [direnv](https://github.com/direnv/direnv) or [mise](https://github.com/jdx/mise) | Keep directory-based setup or version installs. coswitch switches only when you ask, prints each change, and can select versions mise already installed. Directory hooks can still change the same variables; choose which tool owns each setting. |
 
 ## Install
 
@@ -83,6 +76,99 @@ and clusters need `kubectl`.
 `discover` reads each `[sso-session]` in `~/.aws/config` and writes one profile per account and role
 into a block of that file marked as its own; everything outside the block is kept byte for byte. EKS
 clusters go to `~/.config/coswitch/eks.kubeconfig`.
+
+## First switch without AWS
+
+After installing and opening a new terminal, create a context with an environment variable and a git
+identity. No AWS account, AWS CLI or Kubernetes cluster needed.
+
+For a fresh setup, paste this into your shell. If you already have contexts, add `demo` under your
+existing `contexts:` instead of replacing the file. With `XDG_CONFIG_HOME` set, use that directory
+instead of `~/.config`.
+
+```sh
+mkdir -p ~/.config/coswitch
+cat > ~/.config/coswitch/config.yaml <<'YAML'
+contexts:
+  demo:
+    env:
+      APP_ENV: development
+    git:
+      name: Example Developer
+      email: developer@example.com
+YAML
+coswitch use demo
+```
+
+The switch prints each changed variable and the setting behind it:
+
+```text
+Switched this terminal to demo.
+  + GIT_AUTHOR_NAME=Example Developer           git.name
+  + GIT_COMMITTER_NAME=Example Developer        git.name
+  + GIT_AUTHOR_EMAIL=developer@example.com      git.email
+  + GIT_COMMITTER_EMAIL=developer@example.com   git.email
+  + APP_ENV=development                         env.APP_ENV
+```
+
+Check what this shell now uses:
+
+```sh
+printf '%s\n' "$APP_ENV" "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
+```
+
+```text
+development
+Example Developer
+developer@example.com
+```
+
+Git reads those identity variables for commits in this terminal. Your global git config stays as it was.
+Inspect the context, then restore the variables from before the switch:
+
+```sh
+coswitch show
+coswitch off
+```
+
+## Add AWS and Kubernetes
+
+With an AWS SSO session configured in `~/.aws/config`, discover accounts, roles and EKS clusters:
+
+```sh
+coswitch discover
+coswitch list
+```
+
+Use the list to find your context names. The examples below use `acme-dev` and `acme-prod`;
+replace both with names from your list. Discovery needs an `[sso-session]`; skip it if
+you only need the other plugins. You can also add an existing AWS profile or Kubernetes context by
+hand, as in [Config](#config).
+
+When using an aws-vault or Granted shell, omit the `aws` section to keep its credentials.
+Setting `aws.profile` unsets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`
+in this terminal so the selected profile takes effect. `coswitch off` restores them.
+
+These are separate examples:
+
+- `use` switches this terminal. `set` changes a setting or opens a picker when you omit its value.
+- `show` previews a named context. `show -v` prints this terminal's variables in full.
+- `save` keeps your changes in the context. `back` undoes the last switch or change.
+- `off` restores the variables from before coswitch. `run` uses a context for one command.
+- Running `coswitch` alone opens the panel to browse, edit and switch contexts.
+
+```sh
+coswitch use acme-dev
+coswitch set namespace=payments
+coswitch set namespace
+coswitch show acme-prod
+coswitch show -v
+coswitch save
+coswitch back
+coswitch off
+coswitch run acme-prod -- kubectl get pods
+coswitch
+```
 
 ## Config
 
@@ -138,9 +224,12 @@ terminal and follows in a script.
 
 ## Secrets
 
+`set` asks without echo (or reads stdin) and adds the secret to the context.
+`import` stores every line of a `.env` file; delete the file afterwards.
+
 ```sh
-coswitch secret set DB_PASSWORD     # asks without echo (or reads stdin), adds it to the context
-coswitch secret import .env         # every line of a .env file; then delete the file
+coswitch secret set DB_PASSWORD
+coswitch secret import .env
 coswitch secret ls
 ```
 
@@ -165,11 +254,19 @@ esac
 ## Prompt
 
 `coswitch` sets `COSWITCH_PROMPT` to the context's name, with `*` when something was changed in this
-terminal and `!` when the context has `confirm: true`:
+terminal and `!` when the context has `confirm: true`.
+
+In zsh, enable prompt substitution and add the context:
 
 ```sh
-PROMPT='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PROMPT    # zsh, with setopt PROMPT_SUBST
-PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1          # bash
+setopt PROMPT_SUBST
+PROMPT='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PROMPT
+```
+
+In bash:
+
+```sh
+PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
 ```
 
 ## Limits

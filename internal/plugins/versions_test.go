@@ -2,7 +2,9 @@ package plugins
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -30,40 +32,81 @@ func TestInstalledHomebrewVersions(t *testing.T) {
 	defaultHomebrewPrefixes = []string{t.TempDir(), t.TempDir(), t.TempDir()}
 	home := t.TempDir()
 	t.Setenv("MISE_DATA_DIR", filepath.Join(home, "mise"))
-	for _, lang := range []struct{ name, version, bin string }{
-		{"python", "3.12", "libexec/bin"},
-		{"node", "20.1", "bin"},
-		{"go", "1.26", "bin"},
+	for _, lang := range []struct {
+		name, version string
+		bins          []string
+	}{
+		{"python", "3.12", []string{"libexec/bin", "bin"}},
+		{"node", "20.1", []string{"bin"}},
+		{"go", "1.26", []string{"bin"}},
 	} {
 		t.Run(lang.name, func(t *testing.T) {
-			for _, prefix := range defaultHomebrewPrefixes {
-				dir := filepath.Join(prefix, "opt", lang.name+"@"+lang.version, lang.bin)
-				if err := os.MkdirAll(dir, 0o700); err != nil {
-					t.Fatal(err)
+			keg := func(prefix string) []string {
+				var dirs []string
+				for _, b := range lang.bins {
+					dir := filepath.Join(prefix, "opt", lang.name+"@"+lang.version, b)
+					if err := os.MkdirAll(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+					dirs = append(dirs, dir)
 				}
+				return dirs
+			}
+			var wants []Install
+			for _, prefix := range defaultHomebrewPrefixes {
+				wants = append(wants, Install{lang.version, keg(prefix), "Homebrew"})
 			}
 			t.Setenv("HOMEBREW_PREFIX", "")
-			got := Installed(lang.name, home)
-			if len(got) != len(defaultHomebrewPrefixes) {
-				t.Fatalf("Installed = %v", got)
-			}
-			for i, prefix := range defaultHomebrewPrefixes {
-				want := Install{lang.version, filepath.Join(prefix, "opt", lang.name+"@"+lang.version, lang.bin), "Homebrew"}
-				if got[i] != want {
-					t.Errorf("Installed[%d] = %v; want %v", i, got[i], want)
-				}
+			if got := Installed(lang.name, home); !reflect.DeepEqual(got, wants) {
+				t.Errorf("Installed = %v; want %v", got, wants)
 			}
 			override := t.TempDir()
-			dir := filepath.Join(override, "opt", lang.name+"@"+lang.version, lang.bin)
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			dirs := keg(override)
 			t.Setenv("HOMEBREW_PREFIX", override)
-			got = Installed(lang.name, home)
-			if len(got) != 1 || got[0].Bin != dir {
+			if got := Installed(lang.name, home); len(got) != 1 || !reflect.DeepEqual(got[0].Bins, dirs) {
 				t.Fatalf("explicit prefix: Installed = %v", got)
 			}
 		})
+	}
+}
+
+// Homebrew's python@3.11 keeps python and pip in libexec/bin, but python3 and python3.11 in bin.
+func TestHomebrewPythonRunsTheSelectedVersionAsPythonAndPython3(t *testing.T) {
+	w := world(t)
+	prefix := filepath.Join(w.Home, "brew")
+	t.Setenv("HOMEBREW_PREFIX", prefix)
+	t.Setenv("MISE_DATA_DIR", filepath.Join(w.Home, "mise"))
+	executable := func(dir, name string) string {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	keg := filepath.Join(prefix, "opt", "python@3.11")
+	want := map[string]string{
+		"python":  executable(filepath.Join(keg, "libexec", "bin"), "python"),
+		"python3": executable(filepath.Join(keg, "bin"), "python3"),
+	}
+	newest := executable(filepath.Join(prefix, "bin"), "python3")
+
+	var e Effect
+	if err := (Versions{}).Apply(input(w, map[string]string{"versions.python": "3.11"}), &e); err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	for _, d := range e.Path {
+		dirs = append(dirs, d.Path)
+	}
+	t.Setenv("PATH", strings.Join(append(dirs, filepath.Dir(newest)), string(os.PathListSeparator)))
+	for name, path := range want {
+		got, err := exec.LookPath(name)
+		if err != nil || got != path {
+			t.Errorf("%s runs %s (%v); want %s", name, got, err, path)
+		}
 	}
 }
 
@@ -75,7 +118,7 @@ func TestMissingVersionListsSearchPlacesOnSeparateLines(t *testing.T) {
 		t.Fatal("missing version succeeded")
 	}
 	for _, p := range versionPlaces("python", w.Home) {
-		line := "\n  " + filepath.Join(p.glob, p.bin) + "\n"
+		line := "\n  " + filepath.Join(p.glob, p.bins[0]) + "\n"
 		if !strings.Contains(err.Error()+"\n", line) {
 			t.Errorf("missing separate search line %q in %v", line, err)
 		}

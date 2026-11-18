@@ -1,0 +1,50 @@
+# A Homebrew Python keeps python in libexec/bin and python3 in bin: use puts both first, so
+# both run the selected version, not the newest Python already on PATH. back and off put PATH
+# back as it was, and bash prints what zsh does.
+terminal zsh python.sh
+stdout '^== before python3 3.15.2$'
+stdout '^  ~ PATH \+~/brew/opt/python@3.11/libexec/bin \+~/brew/opt/python@3.11/bin +versions.python 3.11 \(Homebrew\)$'
+stdout '^== use python 3.11.5 python3 3.11.5$'
+stdout '^  ~ PATH \+~/brew/opt/python@3.12/libexec/bin \+~/brew/opt/python@3.12/bin -~/brew/opt/python@3.11/libexec/bin -~/brew/opt/python@3.11/bin +versions.python 3.12 \(Homebrew\)$'
+stdout '^== set python 3.12.8 python3 3.12.8$'
+stdout '^  ~ PATH \+~/brew/opt/python@3.11/libexec/bin \+~/brew/opt/python@3.11/bin -~/brew/opt/python@3.12/libexec/bin -~/brew/opt/python@3.12/bin +versions.python 3.11 \(Homebrew\)$'
+stdout '^== back python 3.11.5 python3 3.11.5 same PATH as after use$'
+stdout '^  ~ PATH -~/brew/opt/python@3.11/libexec/bin -~/brew/opt/python@3.11/bin +as before coswitch$'
+stdout '^== off python3 3.15.2 same PATH as before$'
+cp stdout zsh.out
+terminal bash python.sh
+cmp stdout zsh.out
+
+-- python.sh --
+python() { # keg, version: a Homebrew python@ keg with python in libexec/bin and python3 in bin
+	mkdir -p "$1/libexec/bin" "$1/bin"
+	printf '#!/bin/sh\necho "%s"\n' "$2" > "$1/libexec/bin/python"
+	printf '#!/bin/sh\necho "%s"\n' "$2" > "$1/bin/python3"
+	chmod +x "$1/libexec/bin/python" "$1/bin/python3"
+}
+rm -rf "$HOME/.pyenv" # only Homebrew's Pythons are installed here
+brew=$HOME/brew
+python "$brew/opt/python@3.11" 3.11.5
+python "$brew/opt/python@3.12" 3.12.8
+python "$brew/opt/python@3.15" 3.15.2
+unset -f python
+mkdir -p "$brew/bin" && ln -sf ../opt/python@3.15/bin/python3 "$brew/bin/python3"
+export HOMEBREW_PREFIX=$brew PATH=$brew/bin:$PATH
+before=$PATH
+echo "== before python3 $(python3)"
+coswitch use py
+echo "== use python $(python) python3 $(python3)"
+used=$PATH
+coswitch set python=3.12
+echo "== set python $(python) python3 $(python3)"
+coswitch back
+[ "$PATH" = "$used" ] && same="same PATH as after use"
+echo "== back python $(python) python3 $(python3) $same"
+coswitch off
+[ "$PATH" = "$before" ] && same="same PATH as before"
+echo "== off python3 $(python3) $same"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  py:
+    versions:
+      python: "3.11"

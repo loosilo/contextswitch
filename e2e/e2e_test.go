@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -67,6 +68,16 @@ func (s sandbox) Run() int {
 	}
 	if kc := filepath.Join(world, "coswitch.keychain-db"); exists(kc) {
 		defer bounded(exec.Command("security", "delete-keychain", kc), 5*time.Second)
+	}
+	// The scripts that need kubectl skip without it, and aws.txtar dies halfway with "command not
+	// found". A run that must be complete says so up front instead.
+	if os.Getenv("COSWITCH_REQUIRE_FLOCI") == "1" {
+		for _, tool := range []string{"aws", "kubectl"} {
+			if !exists(filepath.Join(world, "bin", tool)) {
+				fmt.Printf("e2e: %s is not on PATH; put it there or set $%s to its path\n", tool, strings.ToUpper(tool))
+				return 1
+			}
+		}
 	}
 	return s.m.Run()
 }

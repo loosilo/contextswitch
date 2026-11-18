@@ -32,6 +32,20 @@ IAM Identity Center and two EKS clusters, which are real k3s servers in Docker. 
 CLI v2 and kubectl (set `$KUBECTL` if it is not on your `PATH`). Without Floci running, the ones that need
 AWS are skipped. Each test is a short script in `e2e/testdata/`; its README says how to write one.
 
+To run all of them and trust a pass, set `COSWITCH_REQUIRE_FLOCI=1`: the run then fails, instead of skipping,
+when Floci, `aws` or `kubectl` is missing. Pass `-count=1`, because `sandbox.sh` builds coswitch itself and Go's
+test cache cannot see a change to the source. On a Mac with Rancher Desktop, `kubectl` is a wrapper that
+downloads a kubectl into the sandbox's home on every run; point `$KUBECTL` at a binary instead, such as
+`~/.kuberlr/*/kubectl*`.
+
+```sh
+KUBECTL=~/.kuberlr/darwin-amd64/kubectl1.37.2 COSWITCH_REQUIRE_FLOCI=1 go test -count=1 -v ./e2e/
+```
+
+Floci is one container set on fixed ports (4566, 6500, 6501), and `start.sh` removes the running one before it
+starts. Run one end-to-end suite at a time per machine: if a second one starts Floci under a running suite, the
+first fails with `connection to the server localhost:6500 was refused` or `Connection was closed`.
+
 To try coswitch by hand in the same made-up world:
 
 ```sh

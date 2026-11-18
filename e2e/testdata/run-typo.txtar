@@ -1,0 +1,43 @@
+# run looks up its command before it signs in or writes anything: a typo against a context with
+# an SSO profile must not start a sign-in (a fake aws on PATH records every call it gets), write
+# a file, or enter the history. The right command still signs in first and is recorded.
+terminal zsh run-typo.sh
+cmp stdout run-typo.out
+terminal bash run-typo.sh
+cmp stdout run-typo.out
+
+-- run-typo.sh --
+cat profile.ini >> "$HOME/.aws/config" # next to the sandbox's [sso-session acme]
+mkdir -p "$HOME/fake"
+printf '#!/bin/sh\necho "aws $*" >> "$HOME/aws-calls"\n' > "$HOME/fake/aws"
+chmod +x "$HOME/fake/aws"
+export PATH=$HOME/fake:$PATH
+coswitch run sso -- echoo hi; echo "typo exit $?"
+[ -e "$HOME/aws-calls" ] && echo "aws was called: $(cat "$HOME/aws-calls")" || echo "aws was not called"
+[ -e "$HOME/.local/state/coswitch/history.jsonl" ] && echo "history written" || echo "no history"
+coswitch run sso -- echo hi; echo "right exit $?"
+cat "$HOME/aws-calls"
+[ -e "$HOME/.local/state/coswitch/history.jsonl" ] && echo "history written" || echo "no history"
+rm -f "$HOME/aws-calls" "$HOME/.local/state/coswitch/history.jsonl"
+-- profile.ini --
+
+[profile acme-dev]
+sso_session = acme
+sso_account_id = 111111111111
+sso_role_name = Admin
+region = eu-west-1
+-- home/.config/coswitch/config.yaml --
+contexts:
+  sso:
+    aws:
+      profile: acme-dev
+-- run-typo.out --
+coswitch: context sso has no echoo on its PATH
+typo exit 1
+aws was not called
+no history
+sign in to AWS SSO acme
+hi
+right exit 0
+aws sso login --sso-session acme
+history written

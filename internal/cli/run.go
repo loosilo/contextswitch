@@ -52,6 +52,16 @@ coswitch, with the context's variables and secrets; the terminal itself is not c
 			if err != nil {
 				return err
 			}
+			// Before the sign-in and the files: a mistyped command must not start either.
+			env := a.runEnv(p, base)
+			command := args[dash]
+			bin, ok := lookPath(command, env)
+			switch {
+			case !ok && strings.Contains(command, "/"):
+				return fmt.Errorf("%s is not an executable file", command)
+			case !ok:
+				return fmt.Errorf("context %s has no %s on its PATH", name, command)
+			}
 			if err := a.signIn(p.effect.Logins); err != nil {
 				return err
 			}
@@ -65,15 +75,6 @@ coswitch, with the context's variables and secrets; the terminal itself is not c
 			}()
 			a.logHistory("run", f)
 
-			env := a.runEnv(p, base)
-			command := args[dash]
-			bin, ok := lookPath(command, env)
-			switch {
-			case !ok && strings.Contains(command, "/"):
-				return fmt.Errorf("%s is not an executable file", command)
-			case !ok:
-				return fmt.Errorf("context %s has no %s on its PATH", name, command)
-			}
 			c := exec.Command(bin, args[dash+1:]...)
 			c.Args[0] = command // what was typed, as a shell passes it
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr

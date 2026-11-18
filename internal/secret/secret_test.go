@@ -171,6 +171,65 @@ func TestKeychainFailures(t *testing.T) {
 	}
 }
 
+// security and secret-tool begin their own messages with their name, so the error must not add it again.
+func TestErrorsNameTheToolOnce(t *testing.T) {
+	keychainOp := map[string]func() error{
+		"get":    func() error { _, err := (&keychain{}).Get("dev/TOKEN"); return err },
+		"set":    func() error { return (&keychain{}).Set("dev/TOKEN", "value") },
+		"delete": func() error { return (&keychain{}).Delete("dev/TOKEN") },
+	}
+	secretToolOp := map[string]func() error{
+		"get":    func() error { _, err := (secretTool{}).Get("dev/TOKEN"); return err },
+		"set":    func() error { return (secretTool{}).Set("dev/TOKEN", "value") },
+		"delete": func() error { return (secretTool{}).Delete("dev/TOKEN") },
+	}
+	for _, tc := range []struct {
+		tool, said string
+		ops        map[string]func() error
+	}{
+		{"security", "security: SecKeychainItemDelete: User interaction is not allowed.", keychainOp},
+		{"security", "permission denied", keychainOp},
+		{"secret-tool", "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY", secretToolOp},
+		{"secret-tool", "permission denied", secretToolOp},
+	} {
+		for op, run := range tc.ops {
+			t.Run(tc.tool+"/"+op+"/"+tc.said, func(t *testing.T) {
+				t.Setenv("RESPONSE", tc.said)
+				commandFixture(t, tc.tool, `echo "$RESPONSE" >&2; exit 1`)
+				err := run()
+				if err == nil {
+					t.Fatal("no error")
+				}
+				body := strings.TrimPrefix(tc.said, tc.tool+": ")
+				if !strings.HasPrefix(err.Error(), tc.tool+": "+body) || strings.Count(err.Error(), tc.tool+":") != 1 {
+					t.Fatalf("error = %q; want %s: %s once, with nothing before it", err, tc.tool, body)
+				}
+			})
+		}
+	}
+}
+
+func TestDeleteCommandRemovesTheItemOnThatSystem(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		store Store
+		item  string
+		want  string
+	}{
+		{"login keychain", &keychain{}, "dev/TOKEN", "security delete-generic-password -s coswitch -a 'dev/TOKEN'"},
+		{"keychain file", &keychain{file: "/tmp/my keys/test.keychain-db"}, "dev/TOKEN",
+			"security delete-generic-password -s coswitch -a 'dev/TOKEN' '/tmp/my keys/test.keychain-db'"},
+		{"quotes in the item", &keychain{}, "it's/TOKEN", `security delete-generic-password -s coswitch -a 'it'\''s/TOKEN'`},
+		{"secret service", secretTool{}, "first user/API_TOKEN", "secret-tool clear service coswitch item 'first user/API_TOKEN'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.store.DeleteCommand(tc.item); got != tc.want {
+				t.Fatalf("DeleteCommand = %q; want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func assertCapture(t *testing.T, path, want string) {
 	t.Helper()
 	got, err := os.ReadFile(path)

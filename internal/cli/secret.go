@@ -101,7 +101,8 @@ gets the new value.`,
 			case errors.Is(err, secret.ErrNotFound):
 				fmt.Fprintf(a.stderr, "No item %s in the %s; nothing to delete.\n", item, store.Where())
 			case err != nil:
-				return fmt.Errorf("could not delete %s from the %s: %v", item, store.Where(), err)
+				return fmt.Errorf("could not delete %s from the %s: %v\n%s is still in the %s; remove it with `%s`",
+					item, store.Where(), err, item, store.Where(), store.DeleteCommand(item))
 			default:
 				fmt.Fprintf(a.stderr, "Deleted %s from the %s.\n", item, store.Where())
 			}

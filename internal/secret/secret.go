@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 const service = "coswitch"
@@ -25,6 +27,8 @@ type Store interface {
 	Set(item, value string) error
 	Delete(item string) error
 	Where() string
+	// DeleteCommand is the shell command that removes item from this store.
+	DeleteCommand(item string) string
 }
 
 // Open returns the store of this system. COSWITCH_KEYCHAIN names a keychain file to use instead
@@ -66,7 +70,7 @@ func (k *keychain) Get(item string) (string, error) {
 		if strings.Contains(stderr.String(), "could not be found") {
 			return "", ErrNotFound
 		}
-		return "", fmt.Errorf("keychain: %s", strings.TrimSpace(stderr.String()))
+		return "", toolError("security", stderr.String())
 	}
 	// security prints the value on stderr: `password: "text"`, or hex when it is not printable.
 	for _, line := range strings.Split(stderr.String(), "\n") {
@@ -94,7 +98,7 @@ func (k *keychain) Set(item, value string) error {
 	cmd.Stdin = strings.NewReader(line + "\n")
 	out, err := cmd.CombinedOutput()
 	if err != nil || len(bytes.TrimSpace(out)) > 0 {
-		return fmt.Errorf("keychain: %s", strings.TrimSpace(fmt.Sprint(string(out), " ", err)))
+		return toolError("security", fmt.Sprint(string(out), " ", err))
 	}
 	return nil
 }
@@ -105,7 +109,7 @@ func (k *keychain) Delete(item string) error {
 		if strings.Contains(string(out), "could not be found") {
 			return ErrNotFound
 		}
-		return fmt.Errorf("keychain: %s", strings.TrimSpace(string(out)))
+		return toolError("security", string(out))
 	}
 	return nil
 }
@@ -123,9 +127,9 @@ func (secretTool) Get(item string) (string, error) {
 			if exit.ExitCode() == 1 && len(exit.Stderr) == 0 {
 				return "", ErrNotFound
 			}
-			return "", fmt.Errorf("secret-tool: %s", strings.TrimSpace(string(exit.Stderr)+" "+err.Error()))
+			return "", toolError("secret-tool", string(exit.Stderr)+" "+err.Error())
 		}
-		return "", fmt.Errorf("secret-tool: %v", err)
+		return "", toolError("secret-tool", err.Error())
 	}
 	return string(out), nil
 }
@@ -134,7 +138,7 @@ func (secretTool) Set(item, value string) error {
 	cmd := exec.Command("secret-tool", "store", "--label", "coswitch: "+item, "service", service, "item", item)
 	cmd.Stdin = strings.NewReader(value)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("secret-tool: %s", strings.TrimSpace(string(out)+" "+err.Error()))
+		return toolError("secret-tool", string(out)+" "+err.Error())
 	}
 	return nil
 }
@@ -144,7 +148,29 @@ func (s secretTool) Delete(item string) error {
 		return err
 	}
 	if out, err := exec.Command("secret-tool", "clear", "service", service, "item", item).CombinedOutput(); err != nil {
-		return fmt.Errorf("secret-tool: %s", strings.TrimSpace(string(out)+" "+err.Error()))
+		return toolError("secret-tool", string(out)+" "+err.Error())
 	}
 	return nil
+}
+
+func (k *keychain) DeleteCommand(item string) string {
+	cmd := "security delete-generic-password -s " + service + " -a " + terminal.Quote(item)
+	if k.file != "" {
+		cmd += " " + terminal.Quote(k.file)
+	}
+	return cmd
+}
+
+func (secretTool) DeleteCommand(item string) string {
+	return "secret-tool clear service " + service + " item " + terminal.Quote(item)
+}
+
+// toolError is what a store's tool said, led by the tool's name unless the tool said it already:
+// security and secret-tool both begin their messages with it.
+func toolError(tool, said string) error {
+	said = strings.TrimSpace(said)
+	if strings.HasPrefix(said, tool+":") {
+		return errors.New(said)
+	}
+	return fmt.Errorf("%s: %s", tool, said)
 }

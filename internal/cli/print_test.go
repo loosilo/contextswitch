@@ -77,6 +77,31 @@ func TestColumnsUseDisplayWidth(t *testing.T) {
 	}
 }
 
+// The README's first switch ends with `coswitch off`, whose longest line is 49 columns wide.
+func TestOffAfterTheReadmeDemoPrintsOneColumn(t *testing.T) {
+	var changes []terminal.Change
+	for _, v := range []struct{ name, value string }{
+		{"APP_ENV", "development"},
+		{"GIT_AUTHOR_EMAIL", "developer@example.com"},
+		{"GIT_AUTHOR_NAME", "Example Developer"},
+		{"GIT_COMMITTER_EMAIL", "developer@example.com"},
+		{"GIT_COMMITTER_NAME", "Example Developer"},
+	} {
+		changes = append(changes, terminal.Change{Name: v.name, Old: &v.value})
+	}
+	var out bytes.Buffer
+	a := &app{stderr: &out, width: 110}
+	a.printChanges(&plan{}, changes, nil)
+	column := -1
+	for _, line := range strings.Split(strings.TrimRight(out.String(), "\n"), "\n") {
+		at := strings.Index(line, "as before coswitch")
+		if column >= 0 && at != column {
+			t.Fatalf("lines are not in one column:\n%s", out.String())
+		}
+		column = at
+	}
+}
+
 func TestGroupingIsOnlyForTerminalsAndEqualChanges(t *testing.T) {
 	value, old, other := "eu-west-1", "eu-west-2", "us-east-1"
 	for _, width := range []int{0, 100} {

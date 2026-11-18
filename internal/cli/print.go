@@ -160,9 +160,12 @@ func (a *app) shortValue(v string) string {
 // one along rather than widening every row. Where the second column would not fit on the
 // terminal's line, it goes on a line of its own below, indented, so nothing wraps.
 func (a *app) columns(rows [][2]string) {
+	// An unset line carries "(was value)", so `- GIT_COMMITTER_EMAIL (was developer@example.com)`
+	// is already 49 wide: a limit of 48 pushed that one line out of the column.
+	const alignedUpTo = 56
 	width := 0
 	for _, r := range rows {
-		if w := visible(r[0]); w > width && w <= 48 {
+		if w := visible(r[0]); w > width && w <= alignedUpTo {
 			width = w
 		}
 	}

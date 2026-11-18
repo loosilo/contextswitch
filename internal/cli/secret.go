@@ -96,10 +96,15 @@ gets the new value.`,
 			if err := a.cfg.Save(); err != nil {
 				return err
 			}
-			if err := store.Delete(item); err != nil && !errors.Is(err, secret.ErrNotFound) {
-				return fmt.Errorf("removed %s from %s, but could not delete %s: %v", key, ctx, item, err)
+			fmt.Fprintf(a.stderr, "Removed %s from %s in %s.\n", key, ctx, a.short(a.cfg.Path))
+			switch err := store.Delete(item); {
+			case errors.Is(err, secret.ErrNotFound):
+				fmt.Fprintf(a.stderr, "No item %s in the %s; nothing to delete.\n", item, store.Where())
+			case err != nil:
+				return fmt.Errorf("could not delete %s from the %s: %v", item, store.Where(), err)
+			default:
+				fmt.Fprintf(a.stderr, "Deleted %s from the %s.\n", item, store.Where())
 			}
-			fmt.Fprintf(a.stderr, "Deleted %s from the %s.\nRemoved %s from %s in %s.\n", item, store.Where(), key, ctx, a.short(a.cfg.Path))
 			return nil
 		},
 	}

@@ -29,6 +29,7 @@ jobs:
             export GOOS GOARCH
             go build -trimpath -ldflags "-s -w -X github.com/loosilo/contextswitch/internal/cli.version=$TAG" -o "dist/coswitch_$asset" ./cmd/coswitch
           done
+          cp install.sh dist/
           cd dist
           sha256sum coswitch_* > checksums.txt
       - name: Create draft release
@@ -64,7 +65,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends gh ca-certificates
+          apt-get install -y --no-install-recommends gh curl ca-certificates
           test -z "$(command -v shasum)"
           test -z "$(command -v go)"
           test -z "$(command -v sudo)"
@@ -79,23 +80,20 @@ jobs:
           asset="coswitch_$(uname -s)_$(uname -m)"
           mkdir download
           cd download
-          gh release download "$TAG" --pattern "$asset" --pattern checksums.txt
+          gh release download "$TAG" --pattern "$asset" --pattern checksums.txt --pattern install.sh
+          # Draft assets need authentication; use the downloaded assets as a local release mirror.
+          release_url="file://$PWD"
+          install_home=$(mktemp -d)
           {
             uname -sm
-            printf '$ verify checksum\n'
-            case "$(uname -s)" in
-              Darwin) grep "  $asset\$" checksums.txt | shasum -a 256 -c - ;;
-              Linux)  grep "  $asset\$" checksums.txt | sha256sum -c - ;;
-            esac
-            chmod +x "$asset"
-            install_home=$(mktemp -d)
-            mkdir -p "$install_home/.local/bin"
-            install "$asset" "$install_home/.local/bin/coswitch"
+            printf '$ curl -fsSL "$release_url/install.sh" | sh (downloaded draft mirror)\n'
+            curl -fsSL "$release_url/install.sh" |
+              env -i HOME="$install_home" PATH=/usr/bin:/bin COSWITCH_RELEASE_URL="$release_url" sh
             printf '$ coswitch --version (empty HOME, ~/.local/bin plus system-only PATH)\n'
             output=$(env -i HOME="$install_home" PATH="$install_home/.local/bin:/usr/bin:/bin" coswitch --version)
             printf '%s\n' "$output"
             test "$output" = "coswitch $TAG"
-          } | tee ../install.txt
+          } 2>&1 | tee ../install.txt
       - uses: actions/upload-artifact@v4
         with:
           name: install-${{ matrix.os }}

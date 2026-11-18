@@ -31,41 +31,34 @@ without switching this terminal.
 ## Install
 
 macOS or Linux (Intel or ARM), zsh or bash. No Go needed. Binary releases are not published yet;
-the download below will work after the first release is published.
+the install command below will work after the first release is published.
 
-Download the binary for this machine and its checksums into an empty directory:
+Install the latest release to `~/.local/bin`, verifying its SHA-256 checksum first:
 
 ```sh
-curl -fLO "https://github.com/loosilo/contextswitch/releases/latest/download/coswitch_$(uname -s)_$(uname -m)" -fLO https://github.com/loosilo/contextswitch/releases/latest/download/checksums.txt
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh
 ```
 
-Check the checksum before running it (a mismatch must stop the install):
+The [installer](install.sh) needs curl and uses macOS's `shasum` or Linux's `sha256sum`.
+It replaces `coswitch` in that directory without sudo. If needed, it explains how to add
+the install directory to PATH. For another directory, use
+`COSWITCH_INSTALL_DIR=/your/bin sh` instead of `sh` above.
+
+For zsh, add these lines to `~/.zshrc`:
 
 ```sh
-case "$(uname -s)" in
-  Darwin) grep "  coswitch_$(uname -s)_$(uname -m)\$" checksums.txt | shasum -a 256 -c - ;;
-  Linux)  grep "  coswitch_$(uname -s)_$(uname -m)\$" checksums.txt | sha256sum -c - ;;
-esac
-```
-
-After it prints `OK`, make it executable and put it in a directory on your `PATH`:
-
-```sh
-chmod +x "coswitch_$(uname -s)_$(uname -m)"
-sudo mkdir -p /usr/local/bin
-sudo install "coswitch_$(uname -s)_$(uname -m)" /usr/local/bin/coswitch
-coswitch --version
-```
-
-Without sudo, use `mkdir -p ~/.local/bin` and
-`install "coswitch_$(uname -s)_$(uname -m)" ~/.local/bin/coswitch` instead, then add
-`export PATH="$HOME/.local/bin:$PATH"` to your shell configuration.
-
-Then add one line to `~/.zshrc` (or `~/.bashrc` with `bash`) and open a new terminal:
-
-```sh
+export PATH="$HOME/.local/bin:$PATH"
 eval "$(coswitch init zsh)"
 ```
+
+For bash, add these lines to `~/.bashrc`:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+eval "$(coswitch init bash)"
+```
+
+With a custom install directory, use the installer's printed PATH line instead. Open a new terminal.
 
 This defines a `coswitch` function that applies what the binary prints, since a program cannot change
 its shell's variables. Before each prompt it checks one variable, to switch back an expired context.

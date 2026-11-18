@@ -1,0 +1,44 @@
+name: Bug report
+description: coswitch did something wrong, or printed an error you could not fix
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove secrets, tokens and AWS account IDs from everything you paste here. Replace them with placeholders such as `123456789012` or `acme-dev`.
+
+        A security problem goes to a private report instead: see [SECURITY.md](https://github.com/loosilo/contextswitch/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: coswitch --version
+      placeholder: coswitch v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: OS and shell
+      placeholder: macOS 15 on ARM, zsh 5.9
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: What you ran
+      description: The command, and what it printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: show
+    attributes:
+      label: coswitch show
+      description: Run `coswitch show` in the same terminal, right after the problem, and paste what it printed.
+      render: text

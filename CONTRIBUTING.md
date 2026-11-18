@@ -1,5 +1,8 @@
 # Contributing
 
+Found a bug? [Open a bug report](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml).
+A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md) describes.
+
 ## Where things are
 
 | Path | What it is |

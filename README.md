@@ -277,6 +277,11 @@ PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
 - The tests run against [Floci](https://github.com/floci-io/floci), a local AWS emulator, not a real
   AWS organization. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Reporting a problem
+
+[Open a bug report](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml)
+for a bug, and report a security vulnerability privately as [SECURITY.md](SECURITY.md) describes.
+
 ## License
 
 [MIT](LICENSE)

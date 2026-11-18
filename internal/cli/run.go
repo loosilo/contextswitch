@@ -65,9 +65,19 @@ coswitch, with the context's variables and secrets; the terminal itself is not c
 			}()
 			a.logHistory("run", f)
 
-			c := exec.Command(args[dash], args[dash+1:]...)
+			env := a.runEnv(p, base)
+			command := args[dash]
+			bin, ok := lookPath(command, env)
+			switch {
+			case !ok && strings.Contains(command, "/"):
+				return fmt.Errorf("%s is not an executable file", command)
+			case !ok:
+				return fmt.Errorf("context %s has no %s on its PATH", name, command)
+			}
+			c := exec.Command(bin, args[dash+1:]...)
+			c.Args[0] = command // what was typed, as a shell passes it
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-			c.Env = a.runEnv(p, base)
+			c.Env = env
 			if err := c.Run(); err != nil {
 				var ee *exec.ExitError
 				if errors.As(err, &ee) {
@@ -116,6 +126,30 @@ func (a *app) runEnv(p *plan, base func(string) (string, bool)) []string {
 		out = append(out, k+"="+v)
 	}
 	return out
+}
+
+// lookPath finds command as a shell with env would. exec.Command would look on coswitch's own
+// PATH, which lacks the context's directories.
+func lookPath(command string, env []string) (string, bool) {
+	if strings.Contains(command, "/") {
+		_, err := exec.LookPath(command)
+		return command, err == nil
+	}
+	var path string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+		}
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue // exec refuses a command found relative to the current directory
+		}
+		if bin, err := exec.LookPath(filepath.Join(dir, command)); err == nil {
+			return bin, true
+		}
+	}
+	return "", false
 }
 
 type historyEntry struct {

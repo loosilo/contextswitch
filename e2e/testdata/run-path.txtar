@@ -1,0 +1,57 @@
+# run finds its command on the context's PATH, as a shell in that context would: python3.11 is
+# only in the context's Homebrew keg, and python3 is on both PATHs at different versions. python
+# is the first of these on macOS and the second where the system has one. Arguments and the exit
+# status pass through, and the terminal keeps its own PATH.
+terminal zsh run-path.sh
+cmp stdout run-path.out
+terminal bash run-path.sh
+cmp stdout run-path.out
+
+-- run-path.sh --
+python() { # keg, version: a Homebrew python@ keg with python in libexec/bin, python3 and python3.x in bin
+	mkdir -p "$1/libexec/bin" "$1/bin"
+	printf '#!/bin/sh\nprintf %%s %s\nfor a; do printf " [%%s]" "$a"; done\necho\n[ "$1" = --exit ] && exit "$2"\nexit 0\n' "$2" > "$1/libexec/bin/python"
+	cp "$1/libexec/bin/python" "$1/bin/python3"
+	cp "$1/libexec/bin/python" "$1/bin/python${2%.*}"
+	chmod +x "$1/libexec/bin/python" "$1/bin/python3" "$1/bin/python${2%.*}"
+}
+rm -rf "$HOME/.pyenv" # only Homebrew's Pythons are installed here
+brew=$HOME/brew
+python "$brew/opt/python@3.11" 3.11.5
+python "$brew/opt/python@3.15" 3.15.2
+unset -f python
+mkdir -p "$brew/bin" && ln -sf ../opt/python@3.15/bin/python3 "$brew/bin/python3"
+export HOMEBREW_PREFIX=$brew PATH=$brew/bin:$PATH
+before=$PATH
+command -v python3.11 >/dev/null || echo "here: no python3.11"
+echo "here: python3 $(python3)"
+coswitch run py -- python3.11 --version; echo "exit $?"
+coswitch run py -- python --version; echo "exit $?"
+coswitch run py -- python3 'two words' "it's"; echo "exit $?"
+coswitch run py -- python --exit 3; echo "exit $?"
+coswitch run py -- pyhton 2>&1; echo "exit $?"
+coswitch run py -- ./pyhton 2>&1; echo "exit $?"
+[ "$PATH" = "$before" ] && echo "here: same PATH"
+echo "here: python3 $(python3)"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  py:
+    versions:
+      python: "3.11"
+-- run-path.out --
+here: no python3.11
+here: python3 3.15.2
+3.11.5 [--version]
+exit 0
+3.11.5 [--version]
+exit 0
+3.11.5 [two words] [it's]
+exit 0
+3.11.5 [--exit] [3]
+exit 3
+coswitch: context py has no pyhton on its PATH
+exit 1
+coswitch: ./pyhton is not an executable file
+exit 1
+here: same PATH
+here: python3 3.15.2

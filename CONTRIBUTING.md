@@ -58,5 +58,8 @@ recording into the screens a terminal showed.
 
 ## Pull requests
 
+Open them against `next`. Pull requests there run the Linux checks; `next` is merged into `main`, with
+macOS checked too, before each release.
+
 Say what was wrong or missing and what changed, in a few sentences. Run `go vet ./...`, `gofmt -l .` and
 the tests first.

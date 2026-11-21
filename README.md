@@ -33,7 +33,7 @@ without switching this terminal.
 macOS or Linux (Intel or ARM), zsh or bash. No Go needed. Binary releases are not published yet;
 the install command below will work after the first release is published.
 
-Install the latest release to `~/.local/bin`, verifying its SHA-256 checksum first:
+Install the latest release to `~/.local/bin`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh
@@ -43,6 +43,8 @@ The [installer](install.sh) needs curl and uses macOS's `shasum` or Linux's `sha
 It replaces `coswitch` in that directory without sudo. If needed, it explains how to add
 the install directory to PATH. For another directory, use
 `COSWITCH_INSTALL_DIR=/your/bin sh` instead of `sh` above.
+
+The installer checks the download against the release's `checksums.txt`, which catches a damaged download but not a replaced release. With a signed-in [GitHub CLI](https://cli.github.com) (2.49 or newer) it also verifies the build attestation and refuses a file this repository did not build; without one, it says only the checksum was checked and prints the command to verify the build.
 
 For zsh, add these lines to `~/.zshrc`:
 

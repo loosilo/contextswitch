@@ -30,6 +30,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -49,6 +51,10 @@ jobs:
           cp install.sh dist/
           cd dist
           sha256sum coswitch_* > checksums.txt
+      - name: Attest the binaries
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/coswitch_*
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -56,7 +62,7 @@ jobs:
         run: |
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" dist/* --verify-tag --draft "${flags[@]}" --title "$TAG" --notes 'Binaries for macOS and Linux. Verify your download against checksums.txt before running it.'
+          gh release create "$TAG" dist/* --verify-tag --draft "${flags[@]}" --title "$TAG" --notes 'Binaries for macOS and Linux. Verify a download with: gh attestation verify FILE --repo loosilo/contextswitch'
   install:
     needs: draft
     # GitHub only exposes drafts to tokens with push access.

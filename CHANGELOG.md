@@ -28,6 +28,8 @@ emulator; a test on a real AWS organization is pending.
 - `confirm: true` asks why before a switch and keeps the reason in `history`. `expires: 1h` switches the
   terminal back at the next prompt after an hour.
 - `edit` opens the config from a commented template and refuses an edit that does not parse.
+- Release binaries carry GitHub build attestations. `install.sh` verifies them when `gh` is installed and
+  signed in, and otherwise says that it checked only `checksums.txt` and prints the command to verify the build.
 - `coswitch` alone opens a panel to browse, edit and switch contexts.
 - `init zsh|bash` prints the shell function, and `completion` prints shell completions.
 

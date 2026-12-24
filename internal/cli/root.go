@@ -1,5 +1,8 @@
-// Package cli is coswitch's commands, one file per group: switch.go (use, set, reset, back, off,
-// save), show.go (show, list, history), run.go, edit.go, secret.go, discover.go, here.go (the screen).
+// Package cli is coswitch's commands: switch.go (use, set, reset, save, back, off), lanes.go (lane,
+// take), show.go (show, list), history.go, run.go, edit.go, secret.go, init.go, doctor.go and
+// discover.go. here.go is the screen, Here, and here_edit.go its form. plan.go works out what a context
+// changes, transition.go moves the terminal there, terminal_files.go writes and removes the terminal's
+// files, and print.go says what changed.
 package cli
 
 import (

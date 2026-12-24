@@ -190,7 +190,7 @@ func initLineCounts(raw []byte, shell, home string) (present, managed int) {
 		if isInitLine(part, shell) {
 			present++
 			managed++
-		} else if isShellInitLine(part, shell, home) {
+		} else if terminal.IsShellInitLine(part, shell, home) {
 			present++
 		}
 	}

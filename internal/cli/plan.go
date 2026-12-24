@@ -27,7 +27,11 @@ type plan struct {
 	input    *plugins.Input
 	resolve  func(string) (string, error)
 	hide     map[string]bool
+	cd       *folderMove // set by a switch that enters the context's folder
 }
+
+// folderMove is the terminal going into a context's folder.
+type folderMove struct{ to, was, of string }
 
 // terminalID names this terminal's own files.
 func terminalID() string {
@@ -66,10 +70,25 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		return nil, inContext(f.Context, err)
 	}
 	p.settings = s
-	p.input = &plugins.Input{SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
 	for _, pl := range a.reg.List {
 		if err := pl.Apply(p.input, &p.effect); err != nil {
 			return nil, inContext(f.Context, err)
+		}
+	}
+	if context, _, managed := a.plannedKube(p); managed && context == "" {
+		owned := (plugins.Kubernetes{}).Kubeconfig(p.input)
+		for _, v := range p.effect.Vars {
+			unsafe := false
+			switch v.Name {
+			case "KUBECONFIG":
+				unsafe = v.Value == nil || *v.Value != owned
+			case "KUBERNETES_MASTER", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT":
+				unsafe = v.Value != nil && *v.Value != ""
+			}
+			if unsafe {
+				return nil, inContext(f.Context, fmt.Errorf("kubectl is none; remove %s before switching so it cannot select a cluster", v.From))
+			}
 		}
 	}
 	return p, nil
@@ -93,31 +112,38 @@ func (a *app) secretOwners(context string, settings config.Settings) map[string]
 
 // switchOpts says how switchTo reports and records a change.
 type switchOpts struct {
-	push   bool     // keep the old frame for `coswitch back`
-	header []string // printed before the changes
-	footer []string // printed after them
-	quiet  bool     // say nothing when no variable or file changed
+	push   bool        // keep the old frame for `coswitch back`
+	header []string    // printed before the changes
+	footer []string    // printed after them
+	quiet  bool        // say nothing when no variable or file changed
+	enter  bool        // go into the context's folder, when it has one and the terminal is not in it
+	report *hereReport // what Here prints instead of the header and the variable lines
 }
 
 // switchTo moves this terminal to frame f and prints what changed.
 func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	code := shellCode()
 	if code == nil {
-		return needShell(command)
+		return a.needShell()
 	}
 	p, err := a.planHere(f)
 	if err != nil {
 		return err
 	}
+	if o.enter {
+		if p.cd, err = a.folderMove(p); err != nil {
+			return fmt.Errorf("%v; this terminal is unchanged", err)
+		}
+	}
 	if p.context != nil && p.context.Expires > 0 && f.Expires == 0 {
 		p.frame.Expires = time.Now().Add(p.context.Expires).Unix()
 	}
-	p.frame.Guarded = p.context != nil && p.context.Confirm
+	p.frame.Guarded = p.context != nil && p.context.Confirm || len(a.guardingLanes(p.frame)) > 0
 	if p.frame.At == 0 {
 		p.frame.At = time.Now().Unix()
 	}
 	if err := a.signIn(p.effect.Logins); err != nil {
-		return fmt.Errorf("%v; this terminal is unchanged", err)
+		return fmt.Errorf("%w; this terminal is unchanged", err)
 	}
 	files := a.fileChanges(terminalID(), p.effect.Files)
 	if err := a.applyFiles(files); err != nil {
@@ -130,17 +156,66 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	}
 	changes := a.state.Apply(p.vars(), dirs(p.effect), a.lookup)
 
-	for _, h := range o.header {
-		fmt.Fprintln(a.stderr, h)
-	}
-	if !o.quiet || len(files) > 0 || hasVisible(changes) {
-		a.printChanges(p, changes, files)
+	if o.report != nil {
+		a.printReport(o.report, p.effect.Conflicts)
+	} else {
+		for _, h := range o.header {
+			fmt.Fprintln(a.stderr, h)
+		}
+		if !o.quiet || len(files) > 0 || hasVisible(changes) || p.cd != nil {
+			a.printChanges(p, changes, files)
+		}
 	}
 	for _, f := range o.footer {
 		fmt.Fprintln(a.stderr, f)
 	}
-	_, err = code.WriteString(terminal.Code(changes))
+	shell := terminal.Code(changes)
+	if p.cd != nil {
+		shell += "cd " + terminal.Quote(p.cd.to) + "\n"
+	}
+	_, err = code.WriteString(shell)
 	return err
+}
+
+// folderMove is where the context's folder takes this terminal, nil when it has none or the terminal
+// is in it already.
+func (a *app) folderMove(p *plan) (*folderMove, error) {
+	if p.context == nil || p.context.Folder == "" {
+		return nil, nil
+	}
+	dir := p.context.Folder
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+		dir = filepath.Join(a.home, rest)
+	} else if dir == "~" {
+		dir = a.home
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%s: folder %s must be an absolute path or start with ~/", p.context.Name, p.context.Folder)
+	}
+	to, err := os.Stat(dir)
+	if err != nil || !to.IsDir() {
+		return nil, fmt.Errorf("%s: folder %s is not a directory", p.context.Name, p.context.Folder)
+	}
+	was, err := os.Getwd()
+	if err != nil {
+		return &folderMove{to: dir, of: p.frame.Context}, nil
+	}
+	if within(was, dir) {
+		return nil, nil
+	}
+	return &folderMove{to: dir, was: was, of: p.frame.Context}, nil
+}
+
+// within says whether dir is folder or lies under it, following symlinks (macOS's /var is
+// /private/var).
+func within(dir, folder string) bool {
+	d, err1 := filepath.EvalSymlinks(dir)
+	f, err2 := filepath.EvalSymlinks(folder)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(f, d)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // signIn runs the sign-ins a plan needs, saying each first.
@@ -148,7 +223,8 @@ func (a *app) signIn(logins []plugins.Login) error {
 	for _, l := range logins {
 		fmt.Fprintln(a.stderr, l.About)
 		if err := l.Run(); err != nil {
-			return err
+			fmt.Fprintf(a.stderr, "coswitch: %v; sign-in needed, this terminal is unchanged\n", err)
+			return exitError(4)
 		}
 	}
 	return nil

@@ -20,9 +20,13 @@ emulator; a test on a real AWS organization is pending.
 - `show`, `list` and `history` preview a switch, list contexts and show past switches with their reasons.
 - Plugins for `aws`, `kubernetes`, `versions` (pyenv, uv, mise, nvm, fnm, Homebrew), `venv`, `git`,
   `docker`, `env` and `secrets`, and your own plugins as executables.
-- `discover` writes one AWS profile per SSO account and role into a marked block of `~/.aws/config`,
-  and EKS clusters into `~/.config/coswitch/eks.kubeconfig`. Each cluster signs in with read-only
-  roles first, in name order.
+- `discover` asks which SSO sessions to read (remembered as `discover.sessions`, or `--session`),
+  then imports every offered account and role pair with one plan and one yes. Hand-made profiles
+  are reused, production contexts get confirmation, and names you have stay. Later runs add new
+  pairs; deleted contexts stay absent through `discover.offered`. Gone roles are removed only
+  after an accepted plan; unattended runs keep them. `--dry-run` writes nothing, and `--undo`
+  restores the files from before the last discover. Each cluster signs in with read-only roles
+  first, in name order.
 - Each terminal gets its own kubeconfig. `~/.kube/config` is never written.
 - `secret set`, `import`, `ls` and `rm` keep values in the macOS Keychain or the Linux Secret Service.
 - `confirm: true` asks why before a switch and keeps the reason in `history`. `expires: 1h` switches the

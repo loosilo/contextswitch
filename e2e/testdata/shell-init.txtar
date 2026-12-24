@@ -1,0 +1,62 @@
+# Uses the real aws CLI and kubectl version commands; no network sign-in is needed.
+[!kubectl] skip 'needs real kubectl (set KUBECTL)'
+terminal -tty zsh setup.sh '[Y/n] ' y '(Enter keeps it): ' ''
+stdout 'PATH refusal left rc unchanged'
+stdout 'before init: exit 1'
+stdout 'already present'
+stdout 'after startup: exit 0'
+stdout 'rc restored byte-for-byte'
+terminal -tty bash setup.sh '[Y/n] ' y '(Enter keeps it): ' ''
+stdout 'PATH refusal left rc unchanged'
+stdout 'before init: exit 1'
+stdout 'after startup: exit 0'
+stdout 'after login repair: exit 0'
+stdout 'rc restored byte-for-byte'
+
+-- setup.sh --
+set -e
+# The harness loads the wrapper. Remove it to reproduce a first installation.
+if [ -n "$ZSH_VERSION" ]; then shell=zsh; unfunction coswitch; else shell=bash; unset -f coswitch; fi
+export SHELL=/bin/$shell
+unset COSWITCH_SHELL
+# Isolate from the harness's rc and token files.
+export HOME="$WORK/setup-$shell" ZDOTDIR="$WORK/setup-$shell" XDG_STATE_HOME="$WORK/setup-$shell/state"
+mkdir -p "$HOME/.aws/sso/cache"
+cp "$WORK/home/.aws/config" "$HOME/.aws/config"
+# A synthetic cached token tests expiry locally. It is never sent to AWS.
+key=$(printf acme | shasum | cut -d ' ' -f 1)
+printf '%s' '{"accessToken":"test-only","expiresAt":"2099-01-01T00:00:00Z"}' > "$HOME/.aws/sso/cache/$key.json"
+rc="$HOME/.${shell}rc"
+printf '# my settings without final newline' > "$rc"
+cp "$rc" "$HOME/original"
+coswitch doctor && exit 9 || printf 'before init: exit %s\n' "$?"
+# Run by absolute path with the installed binary absent from PATH.
+export PATH=/usr/bin:/bin
+set +e
+"$WORLD/bin/coswitch" init > "$HOME/refusal" 2>&1
+result=$?
+set -e
+[ "$result" = 1 ]
+cmp "$rc" "$HOME/original"
+printf 'PATH refusal left rc unchanged\n'
+cat "$HOME/refusal"
+repair=$(sed -n 's/^  export /export /p' "$HOME/refusal")
+[ -n "$repair" ]
+eval "$repair"
+coswitch init
+coswitch init
+[ "$(grep -c '# added by coswitch' "$rc")" = 1 ]
+# A fresh interactive shell must load the function from the actual rc file.
+"$shell" -i -c 'coswitch doctor; result=$?; printf "after startup: exit %s\n" "$result"; exit "$result"'
+if [ "$shell" = bash ]; then
+  # The original shell still has no wrapper. Run the login-shell repair verbatim.
+  coswitch doctor > "$HOME/login-report" && exit 9 || [ "$?" = 1 ]
+  grep 'bash login shells' "$HOME/login-report"
+  repair=$(sed -n 's/^    run: \(printf .*\)/\1/p' "$HOME/login-report")
+  [ -n "$repair" ]
+  eval "$repair"
+  bash --login -i -c 'coswitch doctor; result=$?; printf "after login repair: exit %s\n" "$result"; exit "$result"'
+fi
+coswitch init --uninstall
+cmp "$rc" "$HOME/original"
+printf 'rc restored byte-for-byte\n'

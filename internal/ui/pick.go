@@ -1,4 +1,4 @@
-// Package ui has coswitch's interactive screens: a filterable picker, a checklist, and the panel.
+// Package ui has coswitch's interactive screens: a filterable picker, a checklist, and Here.
 // They draw on stderr, so stdout stays for data and the shell function's code stays on fd 3.
 package ui
 
@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type Item struct {
@@ -29,7 +30,7 @@ func Pick(title string, items []Item, custom bool) (string, error) {
 }
 
 // PickMany is a checklist: space ticks, a ticks all, enter accepts. It returns the indexes ticked,
-// or nil when the person cancels.
+// empty when none is, or nil when the person cancels.
 func PickMany(title string, items []Item, ticked []bool) ([]int, error) {
 	m := &picker{title: title, items: items, multi: true, ticked: append([]bool(nil), ticked...)}
 	m.refilter()
@@ -39,7 +40,7 @@ func PickMany(title string, items []Item, ticked []bool) ([]int, error) {
 	if !m.done {
 		return nil, nil
 	}
-	var out []int
+	out := []int{}
 	for i, t := range m.ticked {
 		if t {
 			out = append(out, i)
@@ -59,6 +60,7 @@ type picker struct {
 	chosen        string
 	done          bool // a checklist was accepted
 	finished      bool
+	width         int // the terminal's columns, once known; notes are cut to fit
 }
 
 // alone runs a picker as a program of its own.
@@ -66,8 +68,13 @@ type alone struct{ p *picker }
 
 func (a alone) Init() tea.Cmd { return nil }
 func (a alone) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyPressMsg); ok && a.p.handle(key) {
-		return a, tea.Quit
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.p.width = msg.Width
+	case tea.KeyPressMsg:
+		if a.p.handle(msg) {
+			return a, tea.Quit
+		}
 	}
 	return a, nil
 }
@@ -170,7 +177,11 @@ func (m *picker) render() string {
 	if m.multi {
 		help = "space tick · a all · ↑↓ move · enter accept · esc cancel"
 	}
-	fmt.Fprintf(&b, "%s\n%s\n", m.title, dim(help))
+	title := m.title
+	if m.width > 0 {
+		title, help = ansi.Truncate(title, m.width, "…"), ansi.Truncate(help, m.width, "…")
+	}
+	fmt.Fprintf(&b, "%s\n%s\n", title, dim(help))
 	if !m.multi {
 		fmt.Fprintf(&b, "> %s\n", m.filter)
 	}
@@ -195,7 +206,12 @@ func (m *picker) render() string {
 				box = "[x] "
 			}
 		}
-		fmt.Fprintf(&b, "%s%s%-*s  %s\n", mark, box, width, it.Value, dim(it.Note))
+		row := fmt.Sprintf("%s%s%-*s  ", mark, box, width, it.Value)
+		note := it.Note
+		if m.width > 0 { // the end of a note matters least: cut it there
+			note = ansi.Truncate(note, max(m.width-ansi.StringWidth(row), 0), "…")
+		}
+		fmt.Fprintf(&b, "%s%s\n", row, dim(note))
 	}
 	if m.options() == 0 {
 		b.WriteString("  " + dim("nothing matches") + "\n")

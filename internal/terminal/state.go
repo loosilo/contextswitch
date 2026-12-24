@@ -28,13 +28,14 @@ const (
 type Frame struct {
 	Context string            `json:"c,omitempty"`
 	Set     map[string]string `json:"s,omitempty"`
+	Lanes   map[string]string `json:"l,omitempty"` // lane (aws, kubectl) -> the other context it was taken from
 	Reason  string            `json:"r,omitempty"`
 	At      int64             `json:"t,omitempty"`
 	Expires int64             `json:"x,omitempty"`
 	Guarded bool              `json:"g,omitempty"`
 }
 
-func (f Frame) Empty() bool { return f.Context == "" && len(f.Set) == 0 }
+func (f Frame) Empty() bool { return f.Context == "" && len(f.Set) == 0 && len(f.Lanes) == 0 }
 
 // Prompt is the frame as COSWITCH_PROMPT shows it: acme-dev, acme-dev* or acme-prod!.
 func (f Frame) Prompt() string {
@@ -42,7 +43,7 @@ func (f Frame) Prompt() string {
 	if p == "" && len(f.Set) > 0 {
 		p = "-"
 	}
-	if len(f.Set) > 0 {
+	if len(f.Set) > 0 || len(f.Lanes) > 0 {
 		p += "*"
 	}
 	if f.Guarded {

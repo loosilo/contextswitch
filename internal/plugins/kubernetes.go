@@ -21,9 +21,9 @@ func (Kubernetes) About() string {
 }
 func (Kubernetes) Keys() []Key {
 	return []Key{
-		{Name: "context", Help: "kube context; the current one of ~/.kube/config when not set",
+		{Name: "context", Help: "kube context; none when neither context nor namespace is set",
 			Changes: "KUBECONFIG, and this terminal's kubeconfig file", Example: "acme-dev/api"},
-		{Name: "namespace", Help: "namespace in this terminal, for kubectl and for ${kubernetes.namespace}; the context's own when not set",
+		{Name: "namespace", Help: "the namespace kubectl uses in this terminal; also ${kubernetes.namespace}; the context's own when not set",
 			Changes: "this terminal's kubeconfig file, unless kubectl_namespace is set", Example: "payments"},
 		{Name: "kubectl_namespace", Help: "namespace kubectl uses, when it should differ from namespace; ${kubernetes.namespace} to always follow it",
 			Changes: "this terminal's kubeconfig file", Example: "default"},
@@ -48,6 +48,21 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 		ns = kns
 	}
 	if name == "" && ns == "" {
+		if _, written := in.Settings["env.KUBECONFIG"]; written {
+			return nil // an explicitly configured file takes precedence over the empty default
+		}
+		if in.ContextName != "" || len(in.Section("kubernetes")) > 0 {
+			path := k.Kubeconfig(in)
+			data := []byte("# No cluster in this terminal; written by coswitch.\napiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\ncurrent-context: \"\"\n")
+			describe := func([]byte) string { return "kubectl has no context" }
+			out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig", Describe: describe, Summary: describe, Same: func(old []byte) bool { return kube.SameTerminal(old, data) }})
+			// No shared files here: kubectl merges through an empty current-context otherwise.
+			out.Set("KUBECONFIG", path, "kubernetes.context")
+			// Block client-go's legacy server and in-cluster fallbacks too.
+			for _, key := range []string{"KUBERNETES_MASTER", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"} {
+				out.Unset(key, "kubernetes.context")
+			}
+		}
 		return nil
 	}
 	shared := k.shared(in)
@@ -83,6 +98,7 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	data := kube.Terminal(c, ns, user)
 	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig",
 		Describe: func(old []byte) string { return kube.Describe(old, data) },
+		Summary:  func(data []byte) string { return kube.Describe(nil, data) },
 		Same:     func(old []byte) bool { return kube.SameTerminal(old, data) }})
 	out.Set("KUBECONFIG", strings.Join(append([]string{path}, shared...), string(filepath.ListSeparator)), "kubernetes.context")
 	return nil
@@ -143,8 +159,14 @@ func (Kubernetes) Kubeconfig(in *Input) string { return in.TerminalFile("kube", 
 // found.
 func (Kubernetes) shared(in *Input) []string {
 	base, _ := in.Base("KUBECONFIG")
-	files := kube.Shared(base, in.World.Home)
-	if eks := filepath.Join(in.World.ConfDir, "eks.kubeconfig"); fileExists(eks) {
+	return SharedKubeconfigs(base, in.World)
+}
+
+// SharedKubeconfigs lists the kubeconfig files kubectl sees in a terminal that coswitch has not changed:
+// its KUBECONFIG (base), or ~/.kube/config, then the EKS clusters discover found.
+func SharedKubeconfigs(base string, world World) []string {
+	files := kube.Shared(base, world.Home)
+	if eks := filepath.Join(world.ConfDir, "eks.kubeconfig"); fileExists(eks) {
 		files = append(files, eks)
 	}
 	return files

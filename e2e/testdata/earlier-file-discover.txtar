@@ -1,0 +1,108 @@
+# discover in this build, run on a config an earlier build's discover wrote and a person then edited,
+# finds nothing to change in it: the file stays byte for byte, a context deleted by hand stays deleted,
+# and a second run writes nothing at all. The earlier file is the one an earlier build wrote against this
+# Floci, with Floci's account IDs filled in. Its clusters file is left out: discover rewrites that
+# file on each run anyway.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+env TERMINAL_TIMEOUT=180s
+terminal zsh setup.sh
+cp home/.config/coswitch/config.yaml before.yaml
+terminal zsh discover.sh
+stdout '^~/.config/coswitch/config.yaml: unchanged, no new context\.$'
+stdout '^  - acme-prod/AdministratorAccess  no context uses it$'
+! stdout 'Wrote ~/.config/coswitch/config.yaml'
+stdout '^== first exit=0$'
+stdout '^~/.config/coswitch/config.yaml: unchanged, no new context\.\n~/.aws/config: unchanged, 4 profiles in coswitch''s block'
+stdout '^Nothing to write: each file already holds what discover found\.\n== second exit=0$'
+cmp home/.config/coswitch/config.yaml before.yaml
+! grep 'prod-administratoraccess' home/.config/coswitch/config.yaml
+
+-- setup.sh --
+set -eu
+ids=$(AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query 'Accounts[].[Name,Id]' --output text)
+id() { printf '%s\n' "$ids" | awk -v n="$1" '$1 == n {print $2}'; }
+fill() { sed -e "s/DEV_ID/$(id acme-dev)/g" -e "s/PROD_ID/$(id acme-prod)/g" -e "s/STAGING_ID/$(id acme-staging)/g" "$1"; }
+fill earlier.yaml > ~/.config/coswitch/config.yaml
+fill earlier.ini >> ~/.aws/config
+-- discover.sh --
+coswitch discover
+echo "== first exit=$?"
+coswitch discover
+echo "== second exit=$?"
+-- home/.config/coswitch/config.yaml --
+-- earlier.ini --
+
+# BEGIN coswitch
+# Written by `coswitch discover`, which replaces this block each time it runs.
+
+[profile acme-dev/AdministratorAccess]
+# account: acme-dev
+sso_session = acme
+sso_account_id = DEV_ID
+sso_role_name = AdministratorAccess
+region = eu-west-1
+
+[profile acme-dev/ReadOnly]
+# account: acme-dev
+sso_session = acme
+sso_account_id = DEV_ID
+sso_role_name = ReadOnly
+region = eu-west-1
+
+[profile acme-prod/AdministratorAccess]
+# account: acme-prod
+sso_session = acme
+sso_account_id = PROD_ID
+sso_role_name = AdministratorAccess
+region = eu-west-1
+
+[profile acme-prod/ReadOnly]
+# account: acme-prod
+sso_session = acme
+sso_account_id = PROD_ID
+sso_role_name = ReadOnly
+region = eu-west-1
+
+[profile acme-staging/AdministratorAccess]
+# account: acme-staging
+sso_session = acme
+sso_account_id = STAGING_ID
+sso_role_name = AdministratorAccess
+region = eu-west-1
+# END coswitch
+-- earlier.yaml --
+contexts:
+  dev:
+    aws:
+      profile: acme-dev/ReadOnly
+    kubernetes:
+      context: acme-dev/api
+      namespace: payments # mine, added by hand
+  dev-administratoraccess:
+    aws:
+      profile: acme-dev/AdministratorAccess
+    kubernetes:
+      context: acme-dev/api
+  prod:
+    aws:
+      profile: acme-prod/ReadOnly
+    kubernetes:
+      context: acme-prod/api
+    confirm: true
+  staging:
+    # the account the whole team shares
+    description: shared by the team
+    aws:
+      profile: acme-staging/AdministratorAccess
+    env: {APP_ENV: staging}
+  orders:
+    extends: dev
+    kubernetes: {namespace: orders}
+  prod-orders:
+    extends: prod
+    kubernetes: {namespace: orders}
+discover:
+  offered:
+    "DEV_ID": [AdministratorAccess, ReadOnly] # acme-dev
+    "PROD_ID": [AdministratorAccess, ReadOnly] # acme-prod
+    "STAGING_ID": [AdministratorAccess] # acme-staging

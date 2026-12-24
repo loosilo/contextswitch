@@ -2,11 +2,14 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
@@ -40,9 +43,18 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		names[len(shown)] = []string{c.Name}
 		shown = append(shown, c)
 	}
+	restoringKube := false
 	for i, c := range shown {
 		from := a.source(p, c.From)
 		line := a.changeLine(c, strings.Join(names[i], ", "))
+		if to, ok := a.kubeRestore(p, c); ok {
+			restoringKube = true
+			mark := a.paint("33", "~")
+			if c.New == nil {
+				mark = a.paint("31", "-")
+			}
+			line, from = mark+" "+strings.Join(names[i], ", ")+" back to "+to, ""
+		}
 		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
 			var first []string
 			for _, d := range p.effect.Path {
@@ -56,6 +68,19 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		rows = append(rows, [2]string{line, from})
 	}
 	for _, f := range files {
+		// Removing this terminal's kubeconfig is part of going back, said on the KUBECONFIG line.
+		if f.removed && restoringKube && f.Path == (plugins.Kubernetes{}).Kubeconfig(p.input) {
+			continue
+		}
+		if a.width > 0 && !f.removed {
+			marker := a.paint("33", "~")
+			if f.created {
+				marker = a.paint("32", "+")
+			}
+			rows = append(rows, [2]string{marker + " " + a.short(f.Path), f.From},
+				[2]string{"  " + f.About, ""})
+			continue
+		}
 		switch {
 		case f.removed:
 			rows = append(rows, [2]string{a.paint("31", "-") + " " + a.short(f.Path), "removed, nothing needs it now"})
@@ -65,6 +90,13 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 			rows = append(rows, [2]string{a.paint("33", "~") + " " + a.short(f.Path) + ": " + f.About, f.From})
 		}
 	}
+	if p.cd != nil {
+		line := a.paint("33", "~") + " cd " + a.short(p.cd.to)
+		if p.cd.was != "" {
+			line += " (was " + a.short(p.cd.was) + ")"
+		}
+		rows = append(rows, [2]string{line, "folder of " + p.cd.of})
+	}
 	if len(rows) == 0 {
 		fmt.Fprintln(a.stderr, "  No variable or file changed.")
 	}
@@ -72,6 +104,23 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 	for _, c := range p.effect.Conflicts {
 		fmt.Fprintln(a.stderr, "  note: "+c)
 	}
+}
+
+// kubeRestore says where kubectl goes back to when c drops this terminal's own kubeconfig from
+// KUBECONFIG: ~/.kube/config, or the value the terminal had before coswitch.
+func (a *app) kubeRestore(p *plan, c terminal.Change) (to string, ok bool) {
+	if c.Name != "KUBECONFIG" || c.From != "" || c.Old == nil || p.input == nil {
+		return "", false
+	}
+	own := (plugins.Kubernetes{}).Kubeconfig(p.input)
+	if *c.Old != own && !strings.HasPrefix(*c.Old, own+string(os.PathListSeparator)) {
+		return "", false
+	}
+	to = a.short(filepath.Join(a.home, ".kube", "config"))
+	if c.New != nil && *c.New != "" {
+		to = a.shortValue(*c.New)
+	}
+	return to, true
 }
 
 // sameAs is the index of the change in shown that c can share a line with: the same setting moving
@@ -165,7 +214,7 @@ func (a *app) columns(rows [][2]string) {
 	const alignedUpTo = 56
 	width := 0
 	for _, r := range rows {
-		if w := visible(r[0]); w > width && w <= alignedUpTo {
+		if w := visible(r[0]); r[1] != "" && w > width && w <= alignedUpTo {
 			width = w
 		}
 	}

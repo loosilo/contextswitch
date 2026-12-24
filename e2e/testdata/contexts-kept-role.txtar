@@ -1,0 +1,40 @@
+# Every imported pair stays as it is on later runs, with --dry-run
+# and with --yes. Nothing is new, and no file is rewritten.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+env TERMINAL_TIMEOUT=120s
+terminal -tty zsh first.sh '[Y/n]' ''
+stdout 'ReadOnly via dev-reader'
+stdout '^Wrote ~/.config/coswitch/config.yaml: 5 new contexts, discover settings.$'
+grep 'profile: dev-reader' home/.config/coswitch/config.yaml
+
+terminal -tty zsh again.sh
+stdout -count=3 '^Read SSO session acme: 3 accounts with 5 roles; 2 EKS clusters in eu-west-1.$'
+! stdout 'new account'
+! stdout 'new role'
+stdout -count=3 'Nothing to write: each file already holds what discover found.'
+stdout '^PASS: repeat, dry-run and --yes kept all contexts and files$'
+
+-- first.sh --
+id=$(AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query "Accounts[?Name=='acme-dev'].Id | [0]" --output text)
+cat >> ~/.aws/config <<INI
+
+[profile dev-reader]
+sso_session = acme
+sso_account_id = $id
+sso_role_name = ReadOnly
+INI
+coswitch discover --session acme
+-- again.sh --
+set -eu
+cp ~/.config/coswitch/config.yaml before.yaml
+cp ~/.aws/config before.aws
+coswitch discover --session acme
+coswitch discover --session acme --dry-run
+coswitch discover --session acme --yes
+cmp before.yaml ~/.config/coswitch/config.yaml
+cmp before.aws ~/.aws/config
+echo 'PASS: repeat, dry-run and --yes kept all contexts and files'
+-- home/.config/coswitch/config.yaml --
+contexts:
+  local:
+    aws: {profile: local}

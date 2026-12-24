@@ -1,0 +1,272 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/secret"
+)
+
+func TestSecretPruneHasHelp(t *testing.T) {
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	cmd := a.secretCmd()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"prune", "--help"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "List stored items") || !strings.Contains(out.String(), "--yes") {
+		t.Fatalf("missing prune help: %s", &out)
+	}
+}
+
+type memorySecrets map[string]string
+
+func (s memorySecrets) Set(item, value string) error    { s[item] = value; return nil }
+func (s memorySecrets) Get(item string) (string, error) { return s[item], nil }
+func (s memorySecrets) Delete(item string) error        { delete(s, item); return nil }
+func (s memorySecrets) Items() ([]string, error) {
+	var items []string
+	for item := range s {
+		items = append(items, item)
+	}
+	return items, nil
+}
+func (s memorySecrets) Where() string                    { return "test store" }
+func (s memorySecrets) DeleteCommand(item string) string { return "" }
+
+func TestSecretSetRemovesPlaintextCopyAfterStoring(t *testing.T) {
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	a.cfg.Set("violet", "env.MESSAGE", "made-up-plaintext")
+	if err := a.cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	a.cfg, err = config.Load(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := memorySecrets{}
+	if err := a.storeSecrets("violet", store, [][2]string{{"MESSAGE", "made-up-secret"}}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "made-up-") {
+		t.Fatalf("plaintext remains: %s", saved)
+	}
+	cfg, err := config.Load(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Contexts["violet"].Settings["secrets.MESSAGE"] != "violet/MESSAGE" || store["violet/MESSAGE"] != "made-up-secret" {
+		t.Fatalf("secret was not saved: %s", saved)
+	}
+}
+
+func TestSecretPruneRefusesMissingConfig(t *testing.T) {
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	cmd := a.secretCmd()
+	a.cfg.Exists = false
+	cmd.SetArgs([]string{"prune"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "restore your config") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+type refusedSecrets struct{ memorySecrets }
+
+func (refusedSecrets) Set(string, string) error { return errors.New("permission denied") }
+
+func TestSecretSetKeepsPlaintextWhenStoreRefuses(t *testing.T) {
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	a.cfg.Set("violet", "env.MESSAGE", "invented-plaintext")
+	if err := a.cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	a.cfg, err = config.Load(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.storeSecrets("violet", refusedSecrets{}, [][2]string{{"MESSAGE", "invented-secret"}}); err == nil || !strings.Contains(err.Error(), "config was not changed") {
+		t.Fatalf("store refusal did not say what was kept: %v", err)
+	}
+	after, err := os.ReadFile(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("file changed on store failure: %s", after)
+	}
+}
+
+type failSecondSecret struct{ memorySecrets }
+
+func (s failSecondSecret) Set(item, value string) error {
+	if strings.HasSuffix(item, "/SECOND") {
+		return errors.New("permission denied")
+	}
+	return s.memorySecrets.Set(item, value)
+}
+
+func TestSecretImportFailureNamesItemsAlreadyStored(t *testing.T) {
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	a.cfg.Set("violet", "env.VISIBLE", "invented")
+	if err := a.cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	a.cfg, err = config.Load(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := failSecondSecret{memorySecrets{}}
+	err = a.storeSecrets("violet", store, [][2]string{{"FIRST", "invented-first"}, {"SECOND", "invented-second"}})
+	if err == nil || !strings.Contains(err.Error(), "violet/FIRST is stored") || !strings.Contains(err.Error(), "config was not saved") {
+		t.Fatalf("partial import error = %v", err)
+	}
+	if store.memorySecrets["violet/FIRST"] != "invented-first" {
+		t.Fatal("first write was not retained")
+	}
+	after, err := os.ReadFile(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("partial import changed config: %s", after)
+	}
+}
+
+func TestMissingKeychainErrorEndsAtRepair(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Keychain preflight")
+	}
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	a.cfg.Set("violet", "env.VISIBLE", "invented")
+	if err := a.cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	a.cfg, err = config.Load(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COSWITCH_KEYCHAIN", a.home+"/absent.keychain-db")
+	cmd := a.secretCmd()
+	cmd.SetArgs([]string{"set", "MESSAGE", "--context", "violet"})
+	err = cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "keychain ~/absent.keychain-db is unavailable") || strings.Contains(err.Error(), "check the store") || strings.Contains(err.Error(), "config was not changed") {
+		t.Fatalf("missing keychain error = %v", err)
+	}
+}
+
+func TestPruneRefusesConfigsWithoutContexts(t *testing.T) {
+	for _, text := range []string{"", "contexts: {}\n"} {
+		t.Run(text, func(t *testing.T) {
+			var out bytes.Buffer
+			a := emptyApp(t, &out, t.TempDir())
+			var err error
+			a.cfg, err = config.Parse(a.cfg.Path, []byte(text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("COSWITCH_KEYCHAIN", a.home+"/absent.keychain-db")
+			cmd := a.secretCmd()
+			cmd.SetArgs([]string{"prune"})
+			err = cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), "has no contexts") {
+				t.Fatalf("prune error = %v", err)
+			}
+		})
+	}
+}
+
+func TestLsAndPruneReportUnavailableKeychainWithShortPath(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Keychain preflight")
+	}
+	for _, command := range []string{"ls", "prune"} {
+		t.Run(command, func(t *testing.T) {
+			var out bytes.Buffer
+			a := emptyApp(t, &out, t.TempDir())
+			a.cfg.Set("violet", "secrets.MESSAGE", "violet/MESSAGE")
+			if err := a.cfg.Save(); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			a.cfg, err = config.Load(a.cfg.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("COSWITCH_KEYCHAIN", a.home+"/absent.keychain-db")
+			cmd := a.secretCmd()
+			cmd.SetArgs([]string{command})
+			err = cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), "keychain ~/absent.keychain-db is unavailable") {
+				t.Fatalf("%s error = %v; output = %s", command, err, &out)
+			}
+			if strings.Contains(out.String(), "not found") {
+				t.Fatalf("unavailable keychain was called missing items: %s", &out)
+			}
+		})
+	}
+}
+
+type unavailableRemovalSecrets struct{ memorySecrets }
+
+func (unavailableRemovalSecrets) Delete(string) error { return errors.New("store unavailable") }
+
+func TestRemovalGroupsStoreFailuresAfterOpen(t *testing.T) {
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	old := map[string]*config.Context{"retired": {Settings: config.Settings{"secrets.A": "retired/A", "secrets.B": "retired/B"}}}
+	next := map[string]*config.Context{"kept": {Settings: config.Settings{}}}
+	a.openSecrets = func() (secret.Store, error) { return unavailableRemovalSecrets{}, nil }
+	if n := a.pruneRemovedSecrets(old, next); n != 0 {
+		t.Fatalf("deleted = %d", n)
+	}
+	want := "Could not clean secrets retired/A, retired/B: store unavailable; retry with `coswitch secret prune`\n"
+	if out.String() != want {
+		t.Fatalf("output = %q; want %q", out.String(), want)
+	}
+}
+
+func TestRemovalCleansVariableFromSurvivingContext(t *testing.T) {
+	var out bytes.Buffer
+	a := emptyApp(t, &out, t.TempDir())
+	store := memorySecrets{"desk/TOKEN": "secret", "shared/TOKEN": "shared", "orphan/TOKEN": "orphan"}
+	a.openSecrets = func() (secret.Store, error) { return store, nil }
+	old := map[string]*config.Context{"desk": {Settings: config.Settings{"secrets.TOKEN": "desk/TOKEN", "secrets.SHARED": "shared/TOKEN"}}}
+	next := map[string]*config.Context{"desk": {Settings: config.Settings{}}, "other": {Settings: config.Settings{"secrets.SHARED": "shared/TOKEN"}}}
+	if n := a.pruneChangedSecrets(old, next); n != 1 {
+		t.Fatalf("deleted %d", n)
+	}
+	if _, ok := store["desk/TOKEN"]; ok {
+		t.Fatal("removed variable's item retained")
+	}
+	if len(store) != 2 {
+		t.Fatalf("unrelated or shared items deleted: %v", store)
+	}
+}

@@ -17,7 +17,7 @@ pid=$(printf '%s' "$owner" | sed -n 's/(uint32 \([0-9]*\),)/\1/p')
 process=$(ps -p "$pid" -o args=)
 printf 'Real Secret Service owner: %s\n' "$process"
 [[ "$process" == *gnome-keyring-daemon* ]]
-COSWITCH_REQUIRE_SECRET_SERVICE=1 go test -v -count=1 -timeout 2m ./e2e -run '^TestScripts$/^(secrets|secret-fix|first-hints)$' | tee "$output"
-for scenario in secrets secret-fix first-hints; do
+COSWITCH_REQUIRE_SECRET_SERVICE=1 go test -v -count=1 -timeout 2m ./e2e -run '^TestScripts$/^(secrets|secret-fix|first-hints|secret-prune|secret-removal)$' | tee "$output"
+for scenario in secrets secret-fix first-hints secret-prune secret-removal; do
   grep -Fq -- "--- PASS: TestScripts/$scenario " "$output"
 done

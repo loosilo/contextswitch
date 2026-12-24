@@ -173,3 +173,27 @@ func TestTipStorageFailureStillShowsTip(t *testing.T) {
 		t.Fatalf("existing file changed: %q, %v", data, err)
 	}
 }
+
+func TestSwitchReportNotesIgnoreStandaloneDescriptions(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{home: "/home/user", stderr: &out, width: 96}
+	profile, region := "local", "eu-west-1"
+	a.printChanges(&plan{}, []terminal.Change{
+		{Name: "AWS_PROFILE", New: &profile, From: "aws.profile"},
+		{Name: "AWS_REGION", New: &region, From: "aws.region"},
+		{Name: "AWS_DEFAULT_REGION", New: &region, From: "aws.region"},
+	}, []fileChange{{File: plugins.File{
+		Path: "/home/user/.local/state/coswitch/kube/12345.yaml",
+		From: "this terminal's kubeconfig",
+	}, About: "kubectl uses context rancher-desktop, namespace orders", created: true}})
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "AWS_PROFILE=local") {
+			want := "  + AWS_PROFILE=local" + strings.Repeat(" ", 26) + "aws.profile"
+			if line != want {
+				t.Fatalf("notes are pushed beyond the widest value:\nwant %q\ngot  %q", want, line)
+			}
+			return
+		}
+	}
+	t.Fatal("missing AWS_PROFILE change")
+}

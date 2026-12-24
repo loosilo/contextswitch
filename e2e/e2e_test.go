@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/loosilo/contextswitch/e2e/internal/flocilock"
 	"github.com/rogpeppe/go-internal/testscript"
 )
 
@@ -44,8 +45,17 @@ func isolatedSecretService() bool {
 }
 
 func (s sandbox) Run() int {
+	lock, err := flocilock.Acquire()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer lock.Close()
 	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://localhost:4566/_floci/health")
 	flociUp = err == nil && resp.StatusCode == http.StatusOK
+	if resp != nil {
+		resp.Body.Close()
+	}
 	if !flociUp && os.Getenv("COSWITCH_REQUIRE_FLOCI") == "1" {
 		fmt.Println("Floci is not running at localhost:4566; start it with e2e/floci/start.sh")
 		return 1
@@ -172,7 +182,11 @@ func terminal() {
 		out, code, err = bounded(cmd, limit)
 	}
 	if cmd.Process != nil {
-		out = regexp.MustCompile(`\b`+strconv.Itoa(cmd.Process.Pid)+`\b`).ReplaceAllLiteral(out, []byte("$$"))
+		label := os.Getenv("TERMINAL_PID_LABEL")
+		if label == "" {
+			label = "$$"
+		}
+		out = regexp.MustCompile(`\b`+strconv.Itoa(cmd.Process.Pid)+`\b`).ReplaceAllLiteral(out, []byte(label))
 	}
 	os.Stdout.Write(out)
 	if err != nil {
@@ -200,13 +214,24 @@ func bounded(cmd *exec.Cmd, limit time.Duration) ([]byte, int, error) {
 	return exitCode(out.Bytes(), err)
 }
 
+// arrows are the keys a script names in braces in what it types: what a terminal sends for them.
+var arrows = strings.NewReplacer("{up}", "\x1b[A", "{down}", "\x1b[B", "{right}", "\x1b[C", "{left}", "\x1b[D", "{esc}", "\x1b", "{enter}", "\r")
+
 var escapes = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]|\r`)
 
 // typed runs cmd in a 34x110 pseudo-terminal, typing each answer once the screen shows its
 // question, and returns what the terminal showed without escape sequences. At the limit it
 // kills the terminal's processes.
 func typed(cmd *exec.Cmd, answers []string, limit time.Duration) ([]byte, int, error) {
-	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 34, Cols: 110})
+	cols := uint16(110)
+	if value := os.Getenv("TERMINAL_COLUMNS"); value != "" {
+		n, err := strconv.ParseUint(value, 10, 16)
+		if err != nil || n == 0 {
+			return nil, -1, fmt.Errorf("invalid TERMINAL_COLUMNS %q", value)
+		}
+		cols = uint16(n)
+	}
+	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 34, Cols: cols})
 	if err != nil {
 		return nil, -1, err
 	}
@@ -229,7 +254,13 @@ func typed(cmd *exec.Cmd, answers []string, limit time.Duration) ([]byte, int, e
 					break
 				}
 				from += i + len(answers[0])
-				tty.WriteString(answers[1] + "\r")
+				answer := arrows.Replace(answers[1])
+				if keys, raw := strings.CutPrefix(answers[1], "="); raw { // keys of a screen that stays open: no Enter after them
+					answer = arrows.Replace(keys)
+				} else if len(answer) != 1 || answer[0] >= 32 {
+					answer += "\r"
+				}
+				tty.WriteString(answer)
 			}
 			mu.Unlock()
 		}

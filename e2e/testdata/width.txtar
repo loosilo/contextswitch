@@ -1,15 +1,27 @@
-# The report fits a terminal of 110 columns without hiding anything: every kubeconfig is shown,
+# The report fits a terminal of 96 columns without hiding anything: every kubeconfig is shown,
 # variables that one setting sets alike share a line, and the tip after the kubectl question
-# shows once ever.
+# shows once ever. A wide screen exposes overflow before wrapping; the seven-digit PID label
+# prevents output normalization from hiding the width of real process IDs.
+# The label is substituted after layout: a real five-digit PID becomes seven digits, so its
+# file-row note appears two columns farther right in these logs. Users see aligned notes.
 [!kubectl] skip 'needs kubectl (set $KUBECTL)'
+env TERMINAL_COLUMNS=200
+env TERMINAL_PID_LABEL=1234567
 terminal -tty zsh width.sh 'Y/n] ' y 'Y/n] ' y
-! stdout '^.{111}'
+! stdout '^.{97}'
+stdout '^    kubectl uses context rancher-desktop, namespace orders$'
 stdout '^  \+ AWS_REGION, AWS_DEFAULT_REGION=eu-west-1 '
-stdout '^  \+ KUBECONFIG=~/.local/state/coswitch/kube/\$\$.yaml:~/.kube/config'
+stdout '^  \+ KUBECONFIG=~/.local/state/coswitch/kube/1234567.yaml:~/.kube/config'
 ! stdout ' more'
 stdout 'kubectl uses namespace payments \(was orders\)'
 stdout -count=1 'To stop this question'
-stdout '^  KUBECONFIG=~/.local/state/coswitch/kube/\$\$.yaml:~/.kube/config '
+stdout '^  KUBECONFIG=~/.local/state/coswitch/kube/1234567.yaml:~/.kube/config '
+
+# Also exercise the actual 96-column screen.
+env TERMINAL_COLUMNS=96
+terminal -tty zsh width.sh 'Y/n] ' y 'Y/n] ' y
+! stdout '^.{97}'
+stdout '^    kubectl uses context rancher-desktop, namespace orders$'
 
 -- width.sh --
 coswitch use region

@@ -121,3 +121,21 @@ func TestInitIsValidShell(t *testing.T) {
 		t.Error("fish should be refused")
 	}
 }
+
+func TestLanesTakenFromAnotherContextSurviveTheTerminalsStateAndShowInThePrompt(t *testing.T) {
+	e := env{}
+	s := Load(e.getenv)
+	// aws came from acme-prod, though its own values equal the context's: only the lane's source is recorded.
+	s.Push(Frame{Context: "acme-dev", Lanes: map[string]string{"aws": "acme-prod"}, Guarded: true})
+	e.apply(s.Apply(nil, nil, e.lookup))
+	if got := e[VarPrompt]; got != "acme-dev*!" {
+		t.Errorf("prompt = %q, want acme-dev*!", got)
+	}
+	back := Load(e.getenv)
+	if back.Lanes["aws"] != "acme-prod" || back.Context != "acme-dev" {
+		t.Errorf("the state came back as %+v", back.Frame)
+	}
+	if (Frame{Lanes: map[string]string{"kubectl": "acme-prod"}}).Empty() {
+		t.Error("a frame with a lane taken from a context is not empty")
+	}
+}

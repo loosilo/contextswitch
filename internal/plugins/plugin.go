@@ -60,6 +60,7 @@ type Choice struct {
 
 // Input is what a plugin reads.
 type Input struct {
+	ContextName    string                      // empty without a named context
 	SecretContexts map[string]string           // saved context that owns each secrets setting
 	Settings       map[string]string           // every setting of this terminal, ${...} already filled in
 	Terminal       string                      // a name for this terminal's own files (see TerminalFile)
@@ -129,8 +130,9 @@ type File struct {
 	Path     string
 	Data     []byte
 	From     string
-	Describe func(old []byte) string // what is in Data, and how that differs from old
-	Same     func(old []byte) bool   // optional: whether old already does what Data does
+	Summary  func(data []byte) string // optional: describes one version for structured previews
+	Describe func(old []byte) string  // what is in Data, and how that differs from old
+	Same     func(old []byte) bool    // optional: whether old already does what Data does
 }
 
 // Login is a sign-in needed before the switch, like an expired AWS SSO token.

@@ -124,11 +124,15 @@ func TestKeychainGet(t *testing.T) {
 
 func TestKeychainSetUsesStdin(t *testing.T) {
 	capture := commandFixture(t, "security", `printf '%s\n' "$@" > "$CAPTURE"; cat >> "$CAPTURE"`)
-	k := keychain{file: "/tmp/test keychain"}
+	file := filepath.Join(t.TempDir(), "test keychain")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	k := keychain{file: file}
 	if err := k.Set("dev/TOKEN", "a\nb"); err != nil {
 		t.Fatal(err)
 	}
-	assertCapture(t, capture, "-i\nadd-generic-password -U -s coswitch -a \"dev/TOKEN\" -l \"coswitch: dev/TOKEN\" -X 610a62 \"/tmp/test keychain\"\n")
+	assertCapture(t, capture, "-i\nadd-generic-password -U -s coswitch -a \"dev/TOKEN\" -l \"coswitch: dev/TOKEN\" -X 610a62 \""+file+"\"\n")
 	if k.Where() != "keychain test keychain" || (&keychain{}).Where() != "macOS Keychain" {
 		t.Fatal("wrong keychain description")
 	}
@@ -238,5 +242,34 @@ func assertCapture(t *testing.T, path, want string) {
 	}
 	if string(got) != want {
 		t.Fatalf("command input = %q; want %q", got, want)
+	}
+}
+
+func TestStoreErrorsKeepDiagnosticWithoutExitStatus(t *testing.T) {
+	for _, tool := range []string{"security", "secret-tool"} {
+		t.Run(tool, func(t *testing.T) {
+			commandFixture(t, tool, "echo 'permission denied' >&2; exit 1")
+			var err error
+			if tool == "security" {
+				err = (&keychain{}).Set("violet/TOKEN", "invented")
+			} else {
+				err = (secretTool{}).Set("violet/TOKEN", "invented")
+			}
+			if err == nil || strings.Contains(err.Error(), "exit status") || !strings.Contains(err.Error(), "permission denied") {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestMissingKeychainNeverStartsInteractiveSecurity(t *testing.T) {
+	capture := commandFixture(t, "security", `echo called > "$CAPTURE"`)
+	k := &keychain{file: filepath.Join(t.TempDir(), "missing.keychain-db")}
+	err := k.Set("violet/TOKEN", "invented")
+	if err == nil || !strings.Contains(err.Error(), "create-keychain") {
+		t.Fatalf("error = %v; want a repair", err)
+	}
+	if _, err := os.Stat(capture); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("security was started: %v", err)
 	}
 }

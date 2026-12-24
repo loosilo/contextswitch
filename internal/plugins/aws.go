@@ -48,7 +48,7 @@ func (AWS) Apply(in *Input, out *Effect) error {
 		if key := cfg.TokenKey(p); key != "" {
 			t := aws.ReadToken(in.World.Home, key)
 			if t.Valid() {
-				out.Note("aws.profile", "signed in, "+left(time.Until(t.Expiry()))+" left")
+				out.Note("aws.profile", "signed in, "+Hours(time.Until(t.Expiry()))+" left")
 			} else {
 				out.Note("aws.profile", "signs in first")
 				out.Logins = append(out.Logins, login(p, key, t))
@@ -85,7 +85,7 @@ func (AWS) Choices(in *Input, key string) ([]Choice, error) {
 func login(p *aws.Profile, key string, t *aws.Token) Login {
 	about := "sign in to AWS SSO " + key
 	if t != nil && !t.Expiry().IsZero() {
-		about += " (the token expired " + left(time.Since(t.Expiry())) + " ago)"
+		about += " (the token expired " + Hours(time.Since(t.Expiry())) + " ago)"
 	}
 	return Login{About: about, Run: func() error {
 		// A refresh token renews the sign-in without a browser; the CLI does it on any call.
@@ -107,7 +107,8 @@ func login(p *aws.Profile, key string, t *aws.Token) Login {
 	}}
 }
 
-func left(d time.Duration) string {
+// Hours is a duration in hours and minutes, as sign-ins are told: 7h59m, 12m.
+func Hours(d time.Duration) string {
 	d = d.Round(time.Minute)
 	if d >= time.Hour {
 		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)

@@ -98,8 +98,26 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("Add this line to ~/.zshrc (or ~/.bashrc), above the coswitch line:",
                       result.stderr)
-        hint = result.stderr.splitlines()[-1]
+        hints = [line for line in result.stderr.splitlines() if line.startswith("export PATH=")]
+        self.assertEqual(len(hints), 1, result.stderr)
+        self.assertEqual(result.stderr.splitlines()[-1],
+                         "Run '" + str(self.dest / "coswitch").replace("'", "'\\''") + "' init to set up your shell, then open a new terminal and run coswitch doctor")
+        hint = hints[0]
         self.assertEqual(hint, 'export PATH="$HOME/.local/bin:$PATH"')
+        setup = result.stderr.splitlines()[-1].removeprefix("Run ").split(" init to set up", 1)[0] + " init"
+        isolated = dict(os.environ, HOME=self.home.name, SHELL="/bin/bash",
+                        COSWITCH_SHELL="", ZDOTDIR=self.home.name,
+                        XDG_STATE_HOME=str(Path(self.home.name) / "state"), PATH="/usr/bin:/bin")
+        before = subprocess.run(["sh", "-c", setup], env=isolated, input="y\n",
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(before.returncode, 1, before.stderr)
+        self.assertIn("export PATH=", before.stderr)
+        self.assertFalse((Path(self.home.name) / ".bashrc").exists())
+        after = subprocess.run(["sh", "-c", hint + "; " + setup], env=isolated, input="y\n",
+                               capture_output=True, text=True, timeout=10)
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertIn('eval "$(coswitch init bash)" # added by coswitch',
+                      (Path(self.home.name) / ".bashrc").read_text())
         run = subprocess.run(["sh", "-c", hint + "; coswitch --version"],
                              env=dict(os.environ, HOME=self.home.name),
                              capture_output=True, text=True, timeout=10)
@@ -112,7 +130,11 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Add this line to ~/.zshrc (or ~/.bashrc), above the coswitch line:",
                       result.stderr)
-        hint = result.stderr.splitlines()[-1]
+        hints = [line for line in result.stderr.splitlines() if line.startswith("export PATH=")]
+        self.assertEqual(len(hints), 1, result.stderr)
+        self.assertEqual(result.stderr.splitlines()[-1],
+                         "Run '" + str(self.dest / "coswitch").replace("'", "'\\''") + "' init to set up your shell, then open a new terminal and run coswitch doctor")
+        hint = hints[0]
         run = subprocess.run(["sh", "-c", hint + "; coswitch --version"],
                              capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, 0, run.stderr)

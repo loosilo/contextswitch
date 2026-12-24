@@ -12,7 +12,10 @@ On top of testscript's commands:
 terminal zsh|bash FILE      run FILE in a new terminal of that shell, with coswitch's shell function
 terminal -tty zsh FILE [SHOWN TYPED]...
                             the same in a 110-column pseudo-terminal, so coswitch asks its questions;
-                            each time the terminal shows SHOWN, type TYPED and Enter
+                            each time the terminal shows SHOWN, type TYPED and Enter;
+                            {up} {down} {right} {left} {esc} {enter} in TYPED are those keys;
+                            a TYPED that starts with = is sent as it is, with no Enter (for a screen that
+                            stays open, where a key is a command)
 [floci] [kubectl] [keychain]
                             Floci is running; the sandbox has kubectl; secrets have a keychain
 ```

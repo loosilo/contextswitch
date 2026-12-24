@@ -31,8 +31,11 @@ coswitch writes:
 - its config, when you `edit`, `save`, use `secret set`, `secret import` or `secret rm`, change a
   context in the panel, or accept the contexts `discover` offers. `edit` works on a copy,
   `.edit-config.yaml` beside it, which stays there if the editor fails or the edit does not parse.
-- one block of `~/.aws/config`, between `# BEGIN coswitch` and `# END coswitch`, and only on `discover`.
-  It copies the whole file to `~/.local/state/coswitch/backups/` first.
+- one block of `~/.aws/config`, between `# BEGIN coswitch` and `# END coswitch`, and only on `discover`
+  once you accept its plan. Before writing, it copies each file it changes (this one, the config and
+  `eks.kubeconfig`) to a folder of `~/.local/state/coswitch/backups/`, which `discover --undo` puts back.
+  While it lists clusters, the AWS CLI reads a copy of `~/.aws/config` with the profiles it would add,
+  in `~/.local/state/coswitch/`, removed when it is done.
 - `~/.config/coswitch/eks.kubeconfig`, on `discover`
 - the directory `~/.aws/cli/cache`, created empty on `discover` if missing, for the AWS CLI's
   credential cache

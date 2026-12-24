@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,8 +19,9 @@ import (
 func (a *app) showCmd() *cobra.Command {
 	var asJSON, verbose bool
 	cmd := &cobra.Command{
-		Use:   "show [context] [key=value...]",
-		Short: "Show this terminal, or what switching to a context would change",
+		Use:     "show [context] [key=value...]",
+		Aliases: []string{"status"},
+		Short:   "Show this terminal, or what switching to a context would change",
 		Long: `With no context, show what this terminal has: each setting with where it comes from, what
 changed here, and anything changed behind coswitch's back.
 
@@ -58,6 +60,7 @@ type settingRow struct {
 	Note    string `json:"note,omitempty"`
 	Changed bool   `json:"changed_here,omitempty"`
 	Saved   string `json:"saved,omitempty"`
+	From    string `json:"from,omitempty"` // the other context a lane's setting was taken from
 }
 
 func (a *app) rows(p *plan) []settingRow {
@@ -68,7 +71,7 @@ func (a *app) rows(p *plan) []settingRow {
 			r.Written = p.raw[k] // as written, ${...} shows no value
 		}
 		if _, ok := p.frame.Set[k]; ok {
-			r.Changed, r.Saved = true, p.shown(k, p.saved[k])
+			r.Changed, r.Saved, r.From = true, p.shown(k, p.saved[k]), p.frame.Lanes[laneOf(k)]
 		}
 		out = append(out, r)
 	}
@@ -91,7 +94,10 @@ func (a *app) printRows(rows []settingRow) {
 		if r.Note != "" {
 			notes = append(notes, r.Note)
 		}
-		if r.Changed {
+		switch {
+		case r.From != "":
+			notes = append(notes, "from "+r.From+", saved: "+orNone(r.Saved))
+		case r.Changed:
 			notes = append(notes, "changed here, saved: "+orNone(r.Saved))
 		}
 		cols = append(cols, [2]string{left, strings.Join(notes, ", ")})
@@ -101,6 +107,12 @@ func (a *app) printRows(rows []settingRow) {
 
 // showTerminal prints this terminal's settings; verbose adds every variable coswitch sets in it.
 func (a *app) showTerminal(asJSON, verbose bool) error {
+	if err := a.checkContextsLink(); err != nil {
+		return err
+	}
+	if !asJSON {
+		fmt.Fprintf(a.stderr, "Contexts read from %s\n", a.short(config.DefaultPath(a.home)))
+	}
 	f := a.state.Frame
 	if f.Empty() {
 		if asJSON {
@@ -126,7 +138,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 			changed[k] = shownSetting(k, v)
 		}
 		return a.json(map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
-			"settings": a.rows(p), "drift": append(drift, fileDrift...)})
+			"settings": a.rows(p), "lanes": laneRows(f), "drift": append(drift, fileDrift...)})
 	}
 	head := "This terminal: " + describe(f)
 	if f.At > 0 {
@@ -137,6 +149,9 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	}
 	fmt.Fprintln(a.stderr, head)
 	a.printRows(a.rows(p))
+	if l := laneSources(f); l != "" {
+		fmt.Fprintln(a.stderr, "  lanes: "+l)
+	}
 	if verbose {
 		fmt.Fprintln(a.stderr, "\nVariables coswitch sets here:")
 		var rows [][2]string
@@ -172,6 +187,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	if err != nil {
 		return err
 	}
+	p.cd, _ = a.folderMove(p) // a folder that is missing is told by use, which stops there
 	sim := a.state.Copy()
 	sim.Push(f)
 	changes := sim.Apply(p.vars(), dirs(p.effect), a.lookup)
@@ -203,6 +219,9 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	}
 	fmt.Fprintln(a.stderr, head)
 	a.printRows(a.rows(p))
+	if p.context.Folder != "" {
+		fmt.Fprintf(a.stderr, "  folder: %s\n", p.context.Folder)
+	}
 	if p.context.Confirm {
 		fmt.Fprintln(a.stderr, "  confirm: asks why before switching, and keeps the reason in history")
 	}
@@ -263,6 +282,9 @@ func (a *app) listCmd() *cobra.Command {
 		Short: "List the contexts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.checkContextsLink(); err != nil {
+				return err
+			}
 			if err := a.load(); err != nil {
 				return err
 			}
@@ -311,4 +333,20 @@ func (a *app) json(v any) error {
 	enc := json.NewEncoder(a.stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+func (a *app) checkContextsLink() error {
+	if os.Getenv("COSWITCH_CONFIG") != "" {
+		return nil
+	}
+	if _, err := os.Readlink(filepath.Join(config.Dir(a.home), "config.yaml")); err != nil {
+		return nil
+	}
+	path := config.DefaultPath(a.home)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return fmt.Errorf("contexts file %s (saved link target) is missing; run coswitch doctor", a.short(path))
+	} else if err != nil {
+		return fmt.Errorf("read contexts file %s: %s", a.short(path), a.shortValue(err.Error()))
+	}
+	return nil
 }

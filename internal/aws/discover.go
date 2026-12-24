@@ -3,6 +3,7 @@ package aws
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -14,8 +15,18 @@ import (
 type Run func(args ...string) ([]byte, error)
 
 // CLI runs the real aws command.
-func CLI(args ...string) ([]byte, error) {
+func CLI(args ...string) ([]byte, error) { return cli(nil, args...) }
+
+// CLIWith runs the real aws command with configFile in place of ~/.aws/config.
+func CLIWith(configFile string) Run {
+	return func(args ...string) ([]byte, error) {
+		return cli(append(os.Environ(), "AWS_CONFIG_FILE="+configFile), args...)
+	}
+}
+
+func cli(env []string, args ...string) ([]byte, error) {
 	cmd := exec.Command("aws", append(args, "--output", "json")...)
+	cmd.Env = env
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -32,6 +43,7 @@ func CLI(args ...string) ([]byte, error) {
 
 type Account struct {
 	ID, Name string
+	Session  string // the SSO session that lists it
 	Roles    []string
 	Unread   bool // its roles could not be listed this time
 }
@@ -53,7 +65,7 @@ func Accounts(run Run, s *Session, token string) (accounts []Account, problems [
 	var mu sync.Mutex
 	parallel(len(accounts), func(i int) {
 		a := list.AccountList[i]
-		accounts[i] = Account{ID: a.AccountID, Name: a.AccountName}
+		accounts[i] = Account{ID: a.AccountID, Name: a.AccountName, Session: s.Name}
 		out, err := run("sso", "list-account-roles", "--access-token", token, "--region", s.Region, "--account-id", a.AccountID)
 		var roles struct {
 			RoleList []struct{ RoleName string } `json:"roleList"`
@@ -77,10 +89,11 @@ func Accounts(run Run, s *Session, token string) (accounts []Account, problems [
 	return accounts, problems, nil
 }
 
-// Profiles names one profile per account and role of a session. A role that already has a profile
+// PlanProfiles names one profile per account and role of a session. A role that already has a profile
 // keeps it, so names stay stable when an account is renamed and profiles written by hand are not
-// duplicated. It returns the profiles of coswitch's block for this session, and every profile of it.
-func (c *Config) PlanProfiles(s *Session, accounts []Account) (block, all []*Profile, added, gone []string) {
+// duplicated. Names in planned are reserved by earlier sessions in this discovery.
+// It returns the profiles of coswitch's block for this session, and every profile of it.
+func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile) (block, all []*Profile, added, gone []string) {
 	byRole := map[string]*Profile{}
 	for _, name := range c.Order {
 		p := c.Profiles[name]
@@ -96,6 +109,9 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account) (block, all []*Pro
 	for n := range c.Profiles {
 		used[n] = true
 	}
+	for _, p := range planned {
+		used[p.Name] = true
+	}
 	seen := map[string]bool{}
 	for _, a := range accounts {
 		if a.Unread { // keep what this account had: nothing of it is known to be gone
@@ -105,7 +121,9 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account) (block, all []*Pro
 					if p.Managed {
 						block = append(block, p)
 					}
-					all = append(all, p)
+					profile := *p
+					profile.Account = a.Name
+					all = append(all, &profile)
 				}
 			}
 			continue
@@ -118,12 +136,18 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account) (block, all []*Pro
 					p = &Profile{Name: p.Name, Session: s.Name, AccountID: a.ID, Role: role, Region: or(p.Region, s.Region), Account: a.Name, Managed: true}
 					block = append(block, p)
 				}
-				all = append(all, p)
+				// Discovery metadata comes from the account, never the saved profile name.
+				profile := *p
+				profile.Account = a.Name
+				all = append(all, &profile)
 				continue
 			}
 			name := Slug(a.Name) + "/" + role
 			if used[name] {
 				name = Slug(a.Name) + "-" + a.ID + "/" + role
+			}
+			for i := 2; used[name]; i++ {
+				name = fmt.Sprintf("%s-%s-%d/%s", Slug(a.Name), a.ID, i, role)
 			}
 			used[name] = true
 			p := &Profile{Name: name, Session: s.Name, AccountID: a.ID, Role: role, Region: s.Region, Account: a.Name, Managed: true}

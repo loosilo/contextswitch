@@ -1,0 +1,49 @@
+# Every offered pair is imported without a terminal; own profiles are reused.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+env TERMINAL_TIMEOUT=120s
+terminal zsh discover.sh
+stdout '^PASS: every pair imported, own profiles reused, production guarded$'
+
+-- discover.sh --
+set -eu
+trap 'cat found.json ~/.config/coswitch/config.yaml' ZERR
+staging=$(AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query "Accounts[?Name=='acme-staging'].Id | [0]" --output text)
+prod=$(AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query "Accounts[?Name=='acme-prod'].Id | [0]" --output text)
+cat >> ~/.aws/config <<INI
+
+[profile my-staging-admin]
+sso_session = acme
+sso_account_id = $staging
+sso_role_name = AdministratorAccess
+
+[profile wrong-role]
+sso_session = acme
+sso_account_id = $staging
+sso_role_name = ReadOnly
+
+[profile prod-admin]
+sso_session = acme
+sso_account_id = $prod
+sso_role_name = AdministratorAccess
+
+[profile prod-reader]
+sso_session = acme
+sso_account_id = $prod
+sso_role_name = ReadOnly
+INI
+coswitch discover --session acme --json > found.json || { cat found.json; exit 1; }
+grep -A6 '"contexts_added"' found.json | tr -d ' \n' | grep -q '^"contexts_added":\["dev","dev-administratoraccess","prod","prod-administratoraccess","staging"\]'
+! grep -q '"my-staging-admin"' found.json
+grep -A2 '^  staging:' ~/.config/coswitch/config.yaml | grep -q 'profile: my-staging-admin'
+grep -A3 '^  prod:' ~/.config/coswitch/config.yaml | grep -q 'profile: prod-reader'
+awk '/^  prod:/{inside=1; next} inside && /^  [^ ]/{exit} inside' ~/.config/coswitch/config.yaml | grep -q 'confirm: true'
+grep -q 'profile: prod-admin' ~/.config/coswitch/config.yaml
+grep -q '^  dev:' ~/.config/coswitch/config.yaml
+grep -q '"[0-9]*": \[AdministratorAccess, ReadOnly\] # acme-prod$' ~/.config/coswitch/config.yaml
+aws configure list-profiles | grep -qx my-staging-admin
+[ "$(grep -c '^\[profile my-staging-admin\]' ~/.aws/config)" = 1 ]
+echo 'PASS: every pair imported, own profiles reused, production guarded'
+-- home/.config/coswitch/config.yaml --
+contexts:
+  local:
+    aws: {profile: local}

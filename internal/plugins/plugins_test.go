@@ -154,3 +154,15 @@ func TestKubectlFollowsOnlyWhenAsked(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestKubectlFalseAloneLeavesKubectlAlone(t *testing.T) {
+	in := input(World{Home: t.TempDir(), StateDir: t.TempDir()}, map[string]string{"kubernetes.kubectl": "false"})
+	in.ContextName = "hand-written"
+	var effect Effect
+	if err := (Kubernetes{}).Apply(in, &effect); err != nil {
+		t.Fatal(err)
+	}
+	if len(effect.Files)+len(effect.Vars) != 0 {
+		t.Fatalf("kubectl false changed terminal: %+v", effect)
+	}
+}

@@ -1,0 +1,103 @@
+# Real shells find the selected file without exporting a config variable.
+env TERMINAL_COLUMNS=80
+terminal -tty zsh choose.sh '[Y/n] ' y '(Enter keeps it): ' ''
+stdout 'default folder found in fresh shell'
+stdout 'created contexts file\nOpen a new terminal'
+! stdout 'coswitch: contexts folder was not read'
+stdout 'second run kept file'
+terminal -tty bash choose.sh '[Y/n] ' y '(Enter keeps it): ' '~/dot files/Orin''s contexts'
+stdout 'chosen folder found in fresh shell'
+stdout 'second run kept file'
+env CHOICE_CASE=home-spelling
+terminal -tty zsh choose.sh '[Y/n] ' y '(Enter keeps it): ' '$HOME/dotfiles/coswitch'
+stdout 'chosen folder found in fresh shell'
+env CHOICE_CASE=file-answer
+terminal -tty zsh choose.sh '[Y/n] ' y '(Enter keeps it): ' '~/dotfiles/cs/config.yaml'
+stdout 'chosen folder found in fresh shell'
+stdout 'missing saved target reported by list and status'
+terminal -tty zsh relative.sh '[Y/n] ' y '(Enter keeps it): ' 'dotfiles/cs'
+stdout 'use ~/dotfiles/cs or an absolute path'
+terminal -tty zsh existing.sh '[Y/n] ' y
+stdout 'old default kept byte-for-byte'
+! stdout 'Contexts folder \['
+terminal -tty bash explicit.sh '[Y/n] ' y
+stdout 'COSWITCH_CONFIG wins'
+! stdout 'Contexts folder \['
+
+-- choose.sh --
+set -e
+if [ -n "$ZSH_VERSION" ]; then chosen_shell=zsh; else chosen_shell=bash; fi
+export HOME="$WORK/choice-$chosen_shell-${CHOICE_CASE:-first}" ZDOTDIR="$WORK/choice-$chosen_shell-${CHOICE_CASE:-first}"
+export SHELL=/bin/$chosen_shell
+unset COSWITCH_CONFIG XDG_CONFIG_HOME
+mkdir -p "$HOME"
+coswitch init
+contexts_file="$HOME/.config/coswitch/config.yaml"
+if [ -L "$contexts_file" ]; then
+  contexts_file=$(readlink "$contexts_file")
+  label=chosen
+else
+  label=default
+fi
+cp "$contexts_file" "$HOME/before"
+coswitch init
+cmp "$contexts_file" "$HOME/before"
+printf 'second run kept file\n'
+printf 'contexts:\n  orin-lab:\n    env:\n      ORIN_HOME: found\n' > "$contexts_file"
+# A new interactive shell reads the installed rc and the file chosen by init.
+"$chosen_shell" -i -c 'coswitch list | grep orin-lab; coswitch status; coswitch doctor || [ "$?" = 1 ]' > "$HOME/report" 2>&1
+cat "$HOME/report"
+grep -F "Contexts read from ~${contexts_file#"$HOME"}" "$HOME/report"
+grep -F "contexts read from ~${contexts_file#"$HOME"}" "$HOME/report"
+printf '%s folder found in fresh shell\n' "$label"
+if [ "$label" = chosen ]; then
+  mv "$(dirname "$contexts_file")" "$HOME/moved-contexts"
+  for verb in list status; do
+    coswitch "$verb" > "$HOME/missing" 2>&1 && exit 9 || [ "$?" = 1 ]
+    cat "$HOME/missing"
+    grep -F "contexts file ~${contexts_file#"$HOME"} (saved link target) is missing; run coswitch doctor" "$HOME/missing"
+    ! grep 'No contexts.*yet' "$HOME/missing"
+  done
+  printf 'missing saved target reported by list and status\n'
+fi
+
+-- existing.sh --
+set -e
+export HOME="$WORK/legacy" ZDOTDIR="$WORK/legacy" SHELL=/bin/zsh
+unset COSWITCH_CONFIG XDG_CONFIG_HOME
+mkdir -p "$HOME/.config/coswitch"
+contexts_file="$HOME/.config/coswitch/config.yaml"
+printf '# hand-written\ncontexts:\n  talven-lab: {}\n' > "$contexts_file"
+cp "$contexts_file" "$HOME/before"
+coswitch init
+coswitch init
+zsh -i -c 'coswitch list' | grep talven-lab
+cmp "$contexts_file" "$HOME/before"
+printf 'old default kept byte-for-byte\n'
+
+-- explicit.sh --
+set -e
+export HOME="$WORK/explicit" ZDOTDIR="$WORK/explicit" SHELL=/bin/bash
+unset XDG_CONFIG_HOME
+mkdir -p "$HOME/.config/coswitch"
+printf 'contexts:\n  talven-default: {}\n' > "$HOME/.config/coswitch/config.yaml"
+export COSWITCH_CONFIG="$HOME/Orin config.yaml"
+printf '# custom\ncontexts:\n  orin-override: {}\n' > "$COSWITCH_CONFIG"
+cp "$COSWITCH_CONFIG" "$HOME/before"
+coswitch init
+coswitch init
+bash -i -c 'coswitch list; coswitch status; coswitch doctor || [ "$?" = 1 ]' > "$HOME/report" 2>&1
+cat "$HOME/report"
+grep orin-override "$HOME/report"
+! grep talven-default "$HOME/report"
+grep -F "Contexts read from ~${COSWITCH_CONFIG#"$HOME"}" "$HOME/report"
+cmp "$COSWITCH_CONFIG" "$HOME/before"
+printf 'COSWITCH_CONFIG wins\n'
+
+-- relative.sh --
+set -e
+export HOME="$WORK/relative-answer" ZDOTDIR="$WORK/relative-answer" SHELL=/bin/zsh
+unset COSWITCH_CONFIG XDG_CONFIG_HOME
+mkdir -p "$HOME"
+coswitch init && exit 9 || [ "$?" = 1 ]
+[ ! -e "$HOME/.config" ]

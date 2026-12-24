@@ -1,0 +1,36 @@
+# Leaving Here, which a bare `use` opens, must leave the shell alone and return 2.
+terminal -tty zsh cancel.sh '/ find' '={esc}'
+stdout 'cancel status 2'
+stdout 'context staging'
+# Suggestions and previews work through the real shell function.
+terminal zsh preview.sh
+stdout '^Did you mean this\?$'
+stdout '^[[:space:]]+show$'
+stdout '^coswitch: no context "stagign" in ~/\.config/coswitch/config\.yaml\. Did you mean staging\?$'
+stdout '^prefix status 0$'
+stdout '^Switched this terminal to staging\.$'
+stdout 'Would save'
+stdout 'preview status 0'
+cmp home/.config/coswitch/config.yaml original.yaml
+
+-- cancel.sh --
+coswitch use staging
+coswitch use
+echo "cancel status $?"
+echo "context $COSWITCH_CONTEXT"
+-- preview.sh --
+coswitch shw
+coswitch use stagign
+coswitch use stagin
+echo "prefix status $?"
+coswitch set A=new
+coswitch save --dry-run
+echo "preview status $?"
+-- original.yaml --
+contexts:
+  staging:
+    env: {A: old}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  staging:
+    env: {A: old}

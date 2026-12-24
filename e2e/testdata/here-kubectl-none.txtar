@@ -1,0 +1,171 @@
+cp shared-kube.yaml home/.kube/config
+cp home/.kube/config before.yaml
+# A context setting only one variable must not inherit the shared production cluster.
+terminal zsh variable-only.sh
+stdout '^== variable-only value=one current-context-exit=1$'
+stdout '^== variable-back context=shared-prod$'
+cmp before.yaml home/.kube/config
+terminal bash variable-only.sh
+stdout '^== variable-only value=one current-context-exit=1$'
+stdout '^== variable-back context=shared-prod$'
+cmp before.yaml home/.kube/config
+terminal zsh compatibility.sh
+stdout '^== custom context=dev$'
+stdout '^== false context=shared-prod baseline=unset$'
+stdout '^== inherited-custom context=dev$'
+cmp before.yaml home/.kube/config
+terminal bash compatibility.sh
+stdout '^== custom context=dev$'
+stdout '^== false context=shared-prod baseline=unset$'
+stdout '^== inherited-custom context=dev$'
+cmp before.yaml home/.kube/config
+terminal zsh none.sh
+stdout '^== none current-context-exit=1$'
+stdout '^== reset context=dev$'
+stdout '^== back context=dev$'
+stdout '^== context-back context=dev$'
+stdout '^== off context=shared-prod baseline=unset$'
+stdout '^== explicit restored=yes context=shared-prod$'
+cmp before.yaml home/.kube/config
+terminal bash none.sh
+stdout '^== none current-context-exit=1$'
+stdout '^== reset context=dev$'
+stdout '^== back context=dev$'
+stdout '^== context-back context=dev$'
+stdout '^== off context=shared-prod baseline=unset$'
+stdout '^== explicit restored=yes context=shared-prod$'
+cmp before.yaml home/.kube/config
+
+# Other saved server overrides are refused before changing the terminal.
+terminal zsh unsafe.sh
+stdout '^== unsafe exit=1 context=shared-prod baseline=unset master=unset$'
+terminal bash unsafe.sh
+stdout '^== unsafe exit=1 context=shared-prod baseline=unset master=unset$'
+cmp before.yaml home/.kube/config
+
+# An unwritable owned-config path rejects the switch without changing the existing terminal.
+terminal zsh refused.sh
+stdout '^== refused exit=1 context=shared-prod baseline=unset$'
+grep '^keep$' home/blocked/coswitch/kube
+cmp before.yaml home/.kube/config
+
+-- variable-only.sh --
+coswitch use variable-only >/dev/null 2>&1 || exit
+kubectl config current-context >/dev/null 2>&1
+rc=$?
+echo "== variable-only value=$ONLY current-context-exit=$rc"
+[ "$rc" = 1 ] && [ "$ONLY" = one ] || exit 1
+case "$KUBECONFIG" in "$HOME"/.local/state/coswitch/kube/*.yaml) ;; *) exit 1;; esac
+case "$KUBECONFIG" in *:*) exit 1;; esac
+[ -f "$KUBECONFIG" ] || exit 1
+coswitch back >/dev/null 2>&1 || exit
+echo "== variable-back context=$(kubectl config current-context)"
+-- unsafe.sh --
+coswitch use unsafe-override >/dev/null 2>&1
+rc=$?
+echo "== unsafe exit=$rc context=$(kubectl config current-context) baseline=${KUBECONFIG-unset} master=${KUBERNETES_MASTER-unset}"
+-- compatibility.sh --
+cp "$HOME/.kube/config" "$HOME/.kube/client-a.yaml"
+kubectl config use-context dev --kubeconfig "$HOME/.kube/client-a.yaml" >/dev/null || exit
+coswitch show env-selected >/dev/null 2>&1 || exit
+coswitch use env-selected >/dev/null 2>&1 || exit
+[ "$KUBECONFIG" = "$HOME/.kube/client-a.yaml" ] || exit 1
+echo "== custom context=$(kubectl config current-context)"
+coswitch off >/dev/null 2>&1 || exit
+coswitch show opted-out >/dev/null 2>&1 || exit
+coswitch use opted-out >/dev/null 2>&1 || exit
+echo "== false context=$(kubectl config current-context) baseline=${KUBECONFIG-unset}"
+coswitch off >/dev/null 2>&1 || exit
+coswitch use inherited-custom >/dev/null 2>&1 || exit
+echo "== inherited-custom context=$(kubectl config current-context)"
+coswitch off >/dev/null 2>&1 || exit
+-- none.sh --
+export KUBERNETES_MASTER=https://production.example.invalid
+export KUBERNETES_SERVICE_HOST=production.example.invalid KUBERNETES_SERVICE_PORT=443
+none() {
+  kubectl config current-context >/dev/null 2>&1
+  rc=$?
+  echo "== none current-context-exit=$rc"
+  [ "$rc" = 1 ] || return 1
+  case "$KUBECONFIG" in
+    "$HOME"/.local/state/coswitch/kube/*.yaml) ;;
+    *) echo "unexpected none config: $KUBECONFIG"; return 1;;
+  esac
+  case "$KUBECONFIG" in *:*) echo 'shared files exposed'; return 1;; esac
+  [ -f "$KUBECONFIG" ] || return 1
+  [ -z "${KUBERNETES_MASTER-}" ] && [ -z "${KUBERNETES_SERVICE_HOST-}" ] && [ -z "${KUBERNETES_SERVICE_PORT-}" ] || return 1
+}
+clear_lane() {
+  coswitch set kubernetes.context= kubernetes.namespace= kubernetes.kubectl_namespace= >/dev/null 2>&1
+}
+coswitch use with-kube >/dev/null 2>&1 || exit
+clear_lane || exit
+none || exit
+coswitch reset kubectl >/dev/null 2>&1 || exit
+echo "== reset context=$(kubectl config current-context)"
+clear_lane || exit
+none || exit
+coswitch back >/dev/null 2>&1 || exit
+echo "== back context=$(kubectl config current-context)"
+coswitch use cleared >/dev/null 2>&1 || exit
+none || exit
+coswitch back >/dev/null 2>&1 || exit
+echo "== context-back context=$(kubectl config current-context)"
+coswitch use no-cluster >/dev/null 2>&1 || exit
+none || exit
+owned=$KUBECONFIG
+coswitch off >/dev/null 2>&1 || exit
+[ ! -e "$owned" ] || exit 1
+[ "$KUBERNETES_MASTER" = https://production.example.invalid ] && [ "$KUBERNETES_SERVICE_HOST" = production.example.invalid ] && [ "$KUBERNETES_SERVICE_PORT" = 443 ] || exit 1
+echo "== off context=$(kubectl config current-context) baseline=${KUBECONFIG-unset}"
+# An explicit list is restored byte for byte, and is never appended while none is active.
+cp "$HOME/.kube/config" custom-kube.yaml
+export KUBECONFIG="$PWD/custom-kube.yaml:$HOME/.kube/config"
+baseline=$KUBECONFIG
+coswitch use no-cluster >/dev/null 2>&1 || exit
+none || exit
+coswitch back >/dev/null 2>&1 || exit
+restored=no
+[ "$KUBECONFIG" = "$baseline" ] && restored=yes
+echo "== explicit restored=$restored context=$(kubectl config current-context)"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  variable-only: {env: {ONLY: one}}
+  unsafe-override:
+    env: {KUBERNETES_MASTER: 'https://production.example.invalid'}
+  env-selected:
+    env: {KUBECONFIG: '${HOME}/.kube/client-a.yaml'}
+  opted-out:
+    kubernetes: {kubectl: false}
+  inherited-custom:
+    extends: cleared
+    env: {KUBECONFIG: '${HOME}/.kube/client-a.yaml'}
+  cleared:
+    extends: with-kube
+    kubernetes: {context: null, namespace: null}
+  with-kube:
+    kubernetes: {context: dev, namespace: default}
+  no-cluster: {}
+-- shared-kube.yaml --
+apiVersion: v1
+kind: Config
+current-context: shared-prod
+clusters:
+- name: c
+  cluster: {server: 'https://127.0.0.1:6443'}
+contexts:
+- name: shared-prod
+  context: {cluster: c, user: u}
+- name: dev
+  context: {cluster: c, user: u}
+users:
+- name: u
+  user: {}
+
+-- refused.sh --
+mkdir -p "$HOME/blocked/coswitch"
+printf 'keep\n' > "$HOME/blocked/coswitch/kube"
+export XDG_STATE_HOME="$HOME/blocked"
+coswitch use no-cluster
+rc=$?
+echo "== refused exit=$rc context=$(kubectl config current-context) baseline=${KUBECONFIG-unset}"

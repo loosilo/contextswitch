@@ -8,7 +8,7 @@ A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md)
 | Path | What it is |
 | --- | --- |
 | `internal/plugins/` | One file per part of a context (`aws.go`, `kubernetes.go`, `versions.go`, ...), all behind the `Plugin` interface in `plugin.go`. `external.go` runs your own plugins |
-| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `show.go`, `run.go`, `edit.go`, `secret.go`, `discover.go`, `panel.go`. `plan.go` turns a context into changes, `print.go` prints them |
+| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `show.go`, `run.go`, `edit.go`, `secret.go`, `discover.go` (with `discover_plan.go`, what it would write and its printing, and `undo.go`, its backups and `--undo`), `panel.go`. `plan.go` turns a context into changes, `print.go` prints them |
 | `internal/config/` | Reads and edits `config.yaml`, and fills in `${...}` |
 | `internal/terminal/` | A terminal's state (kept in its own `COSWITCH_STATE` variable) and the shell function |
 | `internal/aws/`, `internal/kube/` | The AWS CLI's files and SSO discovery; kubeconfig files |
@@ -42,9 +42,11 @@ downloads a kubectl into the sandbox's home on every run; point `$KUBECTL` at a 
 KUBECTL=~/.kuberlr/darwin-amd64/kubectl1.37.2 COSWITCH_REQUIRE_FLOCI=1 go test -count=1 -v ./e2e/
 ```
 
-Floci is one container set on fixed ports (4566, 6500, 6501), and `start.sh` removes the running one before it
-starts. Run one end-to-end suite at a time per machine: if a second one starts Floci under a running suite, the
-first fails with `connection to the server localhost:6500 was refused` or `Connection was closed`.
+Floci is one container set on fixed ports (4566, 6500, 6501). Each end-to-end suite and
+`start.sh` (including `stop`) takes a machine-wide lock shared by all worktrees for this user.
+If another run holds it, the command exits without changing Floci and names the holder's PID and
+working directory. Retry after that run ends. The lock is released when the process exits, including
+on failure; the lock file in `/tmp` stays in place and must not be removed.
 
 To try coswitch by hand in the same made-up world:
 

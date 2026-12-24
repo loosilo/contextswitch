@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,11 +25,14 @@ type Context struct {
 	Name        string
 	Description string
 	Extends     string
+	Folder      string // the directory `coswitch use` moves the terminal into
 	Confirm     bool
 	Expires     time.Duration
-	Settings    Settings
-	Line        int
-	Lines       map[string]int // the line of each setting
+	// Cleared lists settings and context keys explicitly cleared with null, overriding inheritance.
+	Cleared  []string
+	Settings Settings
+	Line     int
+	Lines    map[string]int // the line of each setting
 }
 
 type Config struct {
@@ -37,18 +41,29 @@ type Config struct {
 	Contexts map[string]*Context
 	Order    []string
 	Regions  []string // discover.regions
-	doc      *yaml.Node
+	Sessions []string // discover.sessions
+	// discover.offered: each account discover has shown, and its roles then. nil roles are an
+	// account an earlier discover recorded without roles: its roles are unknown and imported.
+	Offered map[string][]string
+	doc     *yaml.Node
 }
 
 // Context keys that are not plugins.
-var contextKeys = map[string]bool{"description": true, "extends": true, "confirm": true, "expires": true}
+var contextKeys = map[string]bool{"description": true, "extends": true, "folder": true, "confirm": true, "expires": true}
 
-// DefaultPath is $COSWITCH_CONFIG, or config.yaml in $XDG_CONFIG_HOME/coswitch (~/.config/coswitch).
+// DefaultPath is $COSWITCH_CONFIG, or the config.yaml selected during init.
 func DefaultPath(home string) string {
 	if p := os.Getenv("COSWITCH_CONFIG"); p != "" {
 		return p
 	}
-	return filepath.Join(Dir(home), "config.yaml")
+	path := filepath.Join(Dir(home), "config.yaml")
+	if target, err := os.Readlink(path); err == nil {
+		if filepath.IsAbs(target) {
+			return target
+		}
+		return filepath.Join(filepath.Dir(path), target)
+	}
+	return path
 }
 
 // Dir is coswitch's config directory, which also holds plugins/ and eks.kubeconfig.
@@ -115,11 +130,17 @@ func (c *Config) parse(b []byte) error {
 				c.Order = append(c.Order, ctx.Name)
 			}
 		case "discover":
-			var d struct{ Regions []string }
-			if err := v.Decode(&d); err != nil {
-				return c.errorf(v, "discover must look like `discover: {regions: [eu-west-1]}`")
+			var d struct {
+				Regions, Sessions []string
+				Offered           yaml.Node
 			}
-			c.Regions = d.Regions
+			if err := v.Decode(&d); err != nil {
+				return c.errorf(v, "discover must look like `discover: {regions: [eu-west-1], sessions: [acme]}`")
+			}
+			c.Regions, c.Sessions = d.Regions, d.Sessions
+			if err := c.parseOffered(&d.Offered); err != nil {
+				return err
+			}
 		default:
 			return c.errorf(k, "unknown key %q: the file has `contexts:` and `discover:`", k.Value)
 		}
@@ -151,6 +172,12 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 				ctx.Description = pv.Value
 			case "extends":
 				ctx.Extends = pv.Value
+			case "folder":
+				if pv.Tag == "!!null" {
+					ctx.Cleared = append(ctx.Cleared, "folder")
+				} else {
+					ctx.Folder = pv.Value
+				}
 			case "confirm":
 				if pv.Value != "true" && pv.Value != "false" {
 					return nil, c.errorf(pv, "%s.confirm must be true or false", ctx.Name)
@@ -174,6 +201,10 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 			if kv.Kind != yaml.ScalarNode {
 				return nil, c.errorf(kv, "%s.%s must be a single value", ctx.Name, full)
 			}
+			if kv.Tag == "!!null" {
+				ctx.Cleared = append(ctx.Cleared, full)
+				continue
+			}
 			ctx.Settings[full] = kv.Value
 			ctx.Lines[full] = kk.Line
 		}
@@ -183,6 +214,9 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 
 // Resolve returns a context merged with what it extends, and its settings.
 func (c *Config) Resolve(name string) (*Context, Settings, error) {
+	if name == "" {
+		return nil, nil, fmt.Errorf("no context named: a terminal with no context has none to look up")
+	}
 	var chain []*Context
 	seen := map[string]bool{}
 	for n := name; n != ""; {
@@ -203,15 +237,24 @@ func (c *Config) Resolve(name string) (*Context, Settings, error) {
 	merged := *chain[0]
 	s := Settings{}
 	for i := len(chain) - 1; i >= 0; i-- {
+		for _, k := range chain[i].Cleared {
+			delete(s, k)
+		}
 		for k, v := range chain[i].Settings {
 			s[k] = v
 		}
 	}
-	// confirm and expires are inherited: a context extending a guarded one is guarded too.
+	// confirm, expires and folder are inherited: a context extending a guarded one is guarded too.
 	for _, ctx := range chain {
 		merged.Confirm = merged.Confirm || ctx.Confirm
 		if merged.Expires == 0 {
 			merged.Expires = ctx.Expires
+		}
+	}
+	for _, ctx := range chain {
+		if ctx.Folder != "" || slices.Contains(ctx.Cleared, "folder") {
+			merged.Folder = ctx.Folder
+			break
 		}
 	}
 	return &merged, s, nil
@@ -237,29 +280,140 @@ func (c *Config) Unset(context, full string) {
 	}
 }
 
-// SetContextKey writes description, extends, confirm or expires.
+// RemoveContext deletes a context from the file.
+func (c *Config) RemoveContext(name string) {
+	remove(mapping(c.root(), "contexts", true), name)
+	delete(c.Contexts, name)
+	c.Order = slices.DeleteFunc(c.Order, func(n string) bool { return n == name })
+}
+
+// SetContextKey writes description, extends, folder, confirm or expires.
 func (c *Config) SetContextKey(context, key, value string) {
 	ctx := mapping(mapping(c.root(), "contexts", true), context, true)
 	if value == "" {
 		remove(ctx, key)
 		return
 	}
-	setScalar(ctx, key, value, false)
+	setScalar(ctx, key, value, key == "folder")
 }
 
-// Save writes the config, after checking that what it writes reads back.
-func (c *Config) Save() error {
+// SetDiscoverSessions writes discover.sessions, the SSO sessions discover reads.
+func (c *Config) SetDiscoverSessions(names []string) {
+	seq := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	for _, n := range names {
+		seq.Content = append(seq.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: n})
+	}
+	d := mapping(c.root(), "discover", true)
+	for i := 0; i < len(d.Content); i += 2 {
+		if d.Content[i].Value == "sessions" {
+			seq.LineComment = d.Content[i+1].LineComment
+			d.Content[i+1] = seq
+			return
+		}
+	}
+	d.Content = append(d.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "sessions"}, seq)
+}
+
+// parseOffered reads discover.offered: a map of account IDs to roles, or the list of account IDs
+// (and "<id>/<cluster>") an earlier discover wrote.
+func (c *Config) parseOffered(n *yaml.Node) error {
+	c.Offered = map[string][]string{}
+	switch n.Kind {
+	case 0:
+	case yaml.SequenceNode:
+		for _, item := range n.Content {
+			id, _, _ := strings.Cut(item.Value, "/")
+			c.Offered[id] = nil
+		}
+	case yaml.MappingNode:
+		for i := 0; i < len(n.Content); i += 2 {
+			var roles []string
+			if err := n.Content[i+1].Decode(&roles); err != nil {
+				return c.errorf(n.Content[i+1], "discover.offered must map account IDs to roles, like `\"111111111111\": [ReadOnly]`")
+			}
+			c.Offered[n.Content[i].Value] = roles
+		}
+	default:
+		if n.Tag != "!!null" {
+			return c.errorf(n, "discover.offered must map account IDs to roles, like `\"111111111111\": [ReadOnly]`")
+		}
+	}
+	return nil
+}
+
+// Offered is an account discover has shown, with the roles it had.
+type Offered struct {
+	Key   string // the account ID
+	Label string // the account's name, written beside the ID
+	Roles []string
+}
+
+// AddDiscoverOffered writes accounts into discover.offered, one per line with its name, replacing
+// what an account had.
+func (c *Config) AddDiscoverOffered(add []Offered) {
+	d := mapping(c.root(), "discover", true)
+	d.Style = 0 // block style: the lines carry comments
+	m := mapping(d, "offered", false)
+	if m == nil || m.Kind != yaml.MappingNode {
+		old := m
+		m = &yaml.Node{Kind: yaml.MappingNode}
+		if old != nil && old.Kind == yaml.SequenceNode { // the list an earlier discover wrote
+			for _, item := range old.Content {
+				id, _, _ := strings.Cut(item.Value, "/")
+				m.Content = append(m.Content, offeredKey(id), &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null", LineComment: item.LineComment})
+			}
+		}
+		remove(d, "offered")
+		d.Content = append(d.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "offered"}, m)
+	}
+	if c.Offered == nil {
+		c.Offered = map[string][]string{}
+	}
+	for _, o := range add {
+		roles := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle, LineComment: "# " + o.Label}
+		for _, r := range o.Roles {
+			roles.Content = append(roles.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: r})
+		}
+		c.Offered[o.Key] = o.Roles
+		found := false
+		for i := 0; i < len(m.Content); i += 2 {
+			if m.Content[i].Value == o.Key {
+				m.Content[i+1], found = roles, true
+			}
+		}
+		if !found {
+			m.Content = append(m.Content, offeredKey(o.Key), roles)
+		}
+	}
+}
+
+// offeredKey is quoted, so an ID with a leading zero stays a string.
+func offeredKey(id string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Value: id, Style: yaml.DoubleQuotedStyle}
+}
+
+// Bytes is the file Save would write, after checking that it reads back.
+func (c *Config) Bytes() ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	c.root()
 	if err := enc.Encode(c.doc); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := Parse(c.Path, buf.Bytes()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// Save writes the config, after checking that what it writes reads back.
+func (c *Config) Save() error {
+	b, err := c.Bytes()
+	if err != nil {
 		return err
 	}
-	return safefile.Write(c.Path, buf.Bytes(), 0o600)
+	return safefile.Write(c.Path, b, 0o600)
 }
 
 func (c *Config) root() *yaml.Node {
@@ -275,6 +429,9 @@ func mapping(n *yaml.Node, key string, create bool) *yaml.Node {
 			v := n.Content[i+1]
 			if v.Kind != yaml.MappingNode && create {
 				*v = yaml.Node{Kind: yaml.MappingNode}
+			}
+			if create && v.Kind == yaml.MappingNode && len(v.Content) == 0 {
+				v.Style &^= yaml.FlowStyle
 			}
 			return v
 		}
@@ -311,6 +468,24 @@ func remove(n *yaml.Node, key string) {
 		if n.Content[i].Value == key {
 			n.Content = append(n.Content[:i], n.Content[i+2:]...)
 			return
+		}
+	}
+}
+
+// Clear keeps an explicit absence when a parent supplies a value.
+func (c *Config) Clear(context, full string) {
+	ctx := mapping(mapping(c.root(), "contexts", true), context, true)
+	key := full
+	if plugin, part, ok := strings.Cut(full, "."); ok {
+		ctx = mapping(ctx, plugin, true)
+		key = part
+	}
+	setScalar(ctx, key, "", true)
+	for i := 0; i < len(ctx.Content); i += 2 {
+		if ctx.Content[i].Value == key {
+			ctx.Content[i+1].Style = 0
+			ctx.Content[i+1].Tag = "!!null"
+			ctx.Content[i+1].Value = "null"
 		}
 	}
 }

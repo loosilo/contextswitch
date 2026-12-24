@@ -65,7 +65,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -80,7 +80,9 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       # Floci needs Docker, so the end-to-end tests that need AWS run on Linux only.
       - run: sudo apt-get update && sudo apt-get install -y zsh && e2e/floci/start.sh
-      - run: go test -v -timeout 2m ./...
+      # The scripts that start Floci clusters take 20 to 80 s each, so the whole suite runs from one to four
+      # minutes. The job's limit leaves room for this to end first, with the name of the script it stopped in.
+      - run: go test -v -timeout 8m ./...
         env:
           COSWITCH_REQUIRE_FLOCI: '1'
   linux-secrets:
@@ -105,7 +107,7 @@ jobs:
       && needs.linux-secrets.result == 'success' && needs.from-next.result != 'failure'
       && (github.event_name != 'pull_request' || github.base_ref == 'main')
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -113,7 +115,7 @@ jobs:
           go-version-file: go.mod
       - run: python3 tests/install_test.py
       - run: go vet ./...
-      - run: go test -v -timeout 2m ./...
+      - run: go test -v -timeout 8m ./...
         env:
           COSWITCH_REQUIRE_FLOCI: '0'
   # Every change reaches main through next, so main takes a pull request from next only.

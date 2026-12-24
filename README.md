@@ -68,9 +68,11 @@ its shell's variables. Before each prompt it checks one variable, to switch back
 AWS needs the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html),
 and clusters need `kubectl`.
 
-`discover` reads each `[sso-session]` in `~/.aws/config` and writes one profile per account and role
-into a block of that file marked as its own; everything outside the block is kept byte for byte. EKS
-clusters go to `~/.config/coswitch/eks.kubeconfig`.
+`discover` asks which `[sso-session]` of `~/.aws/config` to read, then prints its plan and asks
+before writing. It writes the contexts you keep and a profile for each role they use, into a block
+of `~/.aws/config` marked as its own; everything outside the block is kept byte for byte. Their EKS
+clusters go to `~/.config/coswitch/eks.kubeconfig`. `coswitch discover --dry-run` only prints the
+plan, and `coswitch discover --undo` puts back the files from before.
 
 ## First switch without AWS
 
@@ -95,15 +97,17 @@ YAML
 coswitch use demo
 ```
 
-The switch prints each changed variable and the setting behind it:
+The switch prints each change (`12345` is this terminal’s process ID):
 
 ```text
 Switched this terminal to demo.
-  + GIT_AUTHOR_NAME=Example Developer           git.name
-  + GIT_COMMITTER_NAME=Example Developer        git.name
-  + GIT_AUTHOR_EMAIL=developer@example.com      git.email
-  + GIT_COMMITTER_EMAIL=developer@example.com   git.email
-  + APP_ENV=development                         env.APP_ENV
+  + KUBECONFIG=~/.local/state/coswitch/kube/12345.yaml   kubernetes.context
+  + GIT_AUTHOR_NAME=Example Developer                    git.name
+  + GIT_COMMITTER_NAME=Example Developer                 git.name
+  + GIT_AUTHOR_EMAIL=developer@example.com               git.email
+  + GIT_COMMITTER_EMAIL=developer@example.com            git.email
+  + APP_ENV=development                                  env.APP_ENV
+  + ~/.local/state/coswitch/kube/12345.yaml: kubectl has no context   this terminal's kubeconfig
 ```
 
 Check what this shell now uses:
@@ -119,6 +123,9 @@ developer@example.com
 ```
 
 Git reads those identity variables for commits in this terminal. Your global git config stays as it was.
+A context without kubectl gives this terminal no cluster until you switch to one that has it.
+A hand-written `env.KUBECONFIG` picks its own file; `kubectl: false` leaves kubectl alone.
+`back` and `off` restore the previous kubeconfig; `~/.kube/config` stays unchanged.
 Inspect the context, then restore the variables from before the switch:
 
 ```sh

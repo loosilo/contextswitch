@@ -113,3 +113,6 @@ case ":${PATH-}:" in
         fi
         ;;
 esac
+
+quoted=$(printf '%s' "$destination/coswitch" | sed "s/'/'\\\\''/g")
+printf "Run '%s' init to set up your shell, then open a new terminal and run coswitch doctor\n" "$quoted" >&2

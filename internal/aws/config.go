@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/loosilo/contextswitch/internal/safefile"
 )
 
 type Profile struct {
@@ -172,9 +170,26 @@ func ReadToken(home, key string) *Token {
 	return &t
 }
 
-// WriteBlock replaces coswitch's block of profiles, keeping everything outside it byte for byte. The
-// old file is copied to backup first.
-func (c *Config) WriteBlock(profiles []*Profile, backup string) error {
+// Raw is the file as it was read.
+func (c *Config) Raw() []byte { return c.raw }
+
+// Hand counts the profiles outside coswitch's block: the person's own.
+func (c *Config) Hand() int {
+	n := 0
+	for _, p := range c.Profiles {
+		if !p.Managed {
+			n++
+		}
+	}
+	return n
+}
+
+// WithBlock is the file with coswitch's block of profiles replaced, everything outside it byte
+// for byte. With no profile and no block yet, the file is as it was: no empty block.
+func (c *Config) WithBlock(profiles []*Profile) ([]byte, error) {
+	if len(profiles) == 0 && !bytes.Contains(c.raw, []byte(blockBegin)) {
+		return c.raw, nil
+	}
 	var block strings.Builder
 	block.WriteString(blockBegin + "\n# Written by `coswitch discover`, which replaces this block each time it runs.\n")
 	for _, p := range profiles {
@@ -194,7 +209,7 @@ func (c *Config) WriteBlock(profiles []*Profile, backup string) error {
 	if i := strings.Index(old, blockBegin); i >= 0 {
 		end := strings.Index(old[i:], blockEnd)
 		if end < 0 {
-			return fmt.Errorf("%s has %q without %q; fix the file and run discover again", c.Path, blockBegin, blockEnd)
+			return nil, fmt.Errorf("%s has %q without %q; fix the file and run discover again", c.Path, blockBegin, blockEnd)
 		}
 		rest := strings.TrimPrefix(old[i+end+len(blockEnd):], "\n")
 		out = old[:i] + block.String() + rest
@@ -204,19 +219,5 @@ func (c *Config) WriteBlock(profiles []*Profile, backup string) error {
 		}
 		out = old + block.String()
 	}
-	if out == old {
-		return nil
-	}
-	if len(c.raw) > 0 {
-		if err := os.MkdirAll(filepath.Dir(backup), 0o700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(backup, c.raw, 0o600); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(c.Path), 0o700); err != nil {
-		return err
-	}
-	return safefile.Write(c.Path, []byte(out), 0o600)
+	return []byte(out), nil
 }

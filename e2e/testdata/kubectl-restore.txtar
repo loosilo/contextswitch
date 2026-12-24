@@ -1,0 +1,58 @@
+# Opt-out and hand-picked configs can reach shared-prod; never call that no cluster.
+[!kubectl] skip 'needs kubectl (set $KUBECTL)'
+cp shared-kube.yaml home/.kube/config
+terminal zsh restore.sh
+cmp stdout restore.out
+terminal bash restore.sh
+cmp stdout restore.out
+
+-- restore.sh --
+for target in opted-out env-selected; do
+  coswitch use with-kube >switch.log 2>&1 || { cat switch.log; exit 1; }
+  coswitch use "$target" >use.log 2>&1 || { cat use.log; exit 1; }
+  echo "== use $target"
+  grep 'KUBECONFIG' use.log
+  kubectl config current-context || exit
+  coswitch use with-kube >switch.log 2>&1 || { cat switch.log; exit 1; }
+  coswitch back >back.log 2>&1 || { cat back.log; exit 1; }
+  echo "== back $target"
+  grep 'KUBECONFIG' back.log
+  kubectl config current-context || exit
+  coswitch off >off.log 2>&1 || { cat off.log; exit 1; }
+done
+-- restore.out --
+== use opted-out
+  - KUBECONFIG back to ~/.kube/config
+shared-prod
+== back opted-out
+  - KUBECONFIG back to ~/.kube/config
+shared-prod
+== use env-selected
+  ~ KUBECONFIG=~/.kube/config (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   env.KUBECONFIG = ${HOME}/.kube/config
+shared-prod
+== back env-selected
+  ~ KUBECONFIG=~/.kube/config (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   env.KUBECONFIG = ${HOME}/.kube/config
+shared-prod
+-- home/.config/coswitch/config.yaml --
+contexts:
+  with-kube:
+    kubernetes: {context: dev}
+  opted-out:
+    kubernetes: {kubectl: false}
+  env-selected:
+    env: {KUBECONFIG: '${HOME}/.kube/config'}
+-- shared-kube.yaml --
+apiVersion: v1
+kind: Config
+current-context: shared-prod
+clusters:
+- name: c
+  cluster: {server: 'https://127.0.0.1:6443'}
+contexts:
+- name: shared-prod
+  context: {cluster: c, user: u}
+- name: dev
+  context: {cluster: c, user: u}
+users:
+- name: u
+  user: {}

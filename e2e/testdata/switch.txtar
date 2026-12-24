@@ -23,12 +23,18 @@ terminal bash switch.sh
 cmp stdout zsh.out
 cmp home/.kube/config kube.before
 
-# show <context> prints the changes use would make, without making them.
+# show <context> prints the changes use would make, without making them. Leaving a cluster says
+# what the panel says: kubectl has no context, with only this terminal's empty file.
 terminal zsh preview.sh
 cmp preview.txt use.txt
 grep '^  \+ A=b ' use.txt
 grep '^  - APP_NAMESPACE \(was orders\) ' use.txt
-grep '"removed": true' preview.json
+grep '^  ~ KUBECONFIG=~/.local/state/coswitch/kube/[0-9]+.yaml \(was ' use.txt
+grep 'kubectl has no context' use.txt
+! grep 'back to ~/.kube/config' use.txt
+grep '"about": "kubectl has no context"' preview.json
+grep '"removed": false' preview.json
+! grep '"removed": true' preview.json
 
 # save writes what set changed into the context, and keeps the file's comments.
 terminal zsh save.sh

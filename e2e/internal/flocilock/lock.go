@@ -8,6 +8,14 @@ import (
 	"syscall"
 )
 
+type heldError struct {
+	holder string
+}
+
+func (e heldError) Error() string {
+	return fmt.Sprintf("Floci is held by %s; retry when that run ends", e.holder)
+}
+
 // Acquire returns a lock released by Close or process exit. Never remove the lock file:
 // another process may already have opened the same inode.
 func Acquire() (*os.File, error) {
@@ -34,7 +42,7 @@ func acquire(path string) (*os.File, error) {
 		if n == 0 {
 			holder = "another run"
 		}
-		return fail(fmt.Errorf("Floci is held by %s; retry when that run ends", holder))
+		return fail(heldError{holder: holder})
 	}
 	cwd, err := os.Getwd()
 	if err != nil {

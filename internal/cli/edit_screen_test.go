@@ -543,7 +543,8 @@ func TestEditReportsSaveBeforeWrappedSecretCleanup(t *testing.T) {
 	if _, ok := store[item]; ok {
 		t.Fatal("cleanup did not delete the secret item")
 	}
-	if strings.Index(text, "Saved ") < 0 || strings.Index(text, "Deleted ") < strings.Index(text, "Saved ") {
+	savedAt := strings.Index(text, "Saved ")
+	if savedAt < 0 || strings.Index(text, "Deleted ") < savedAt {
 		t.Fatalf("cleanup precedes save:\n%s", text)
 	}
 	for _, line := range strings.Split(text, "\n") {

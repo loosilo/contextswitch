@@ -244,7 +244,8 @@ func (a *app) columns(rows [][2]string) {
 			continue
 		}
 		at := 2 + max(width, visible(r[0])) + 3
-		if a.width == 0 || at+visible(r[1]) <= a.width {
+		wrapped := strings.Contains(r[1], "\n") // already broken into lines: they go below
+		if !wrapped && (a.width == 0 || at+visible(r[1]) <= a.width) {
 			if r[0] == "" { // a second line for the row above
 				left = ""
 			}
@@ -254,7 +255,9 @@ func (a *app) columns(rows [][2]string) {
 		if r[0] != "" {
 			a.reportLine(left)
 		}
-		a.reportLine("    " + a.dim(r[1]))
+		for _, line := range strings.Split(r[1], "\n") {
+			a.reportLine("    " + a.dim(line))
+		}
 	}
 }
 

@@ -145,7 +145,7 @@ type Effect struct {
 	Files     []File // files of coswitch's own to write
 	Logins    []Login
 	Notes     map[string]string // setting -> how it stands: "signed in, 7h59m left"
-	Conflicts []string
+	Conflicts []string          // lines told as notes: what one setting replaced, what was left as it was
 }
 
 // Var is one variable to set (Value non-nil) or unset.

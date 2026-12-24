@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -196,4 +197,24 @@ func TestSwitchReportNotesIgnoreStandaloneDescriptions(t *testing.T) {
 		}
 	}
 	t.Fatal("missing AWS_PROFILE change")
+}
+
+// What a profile unsets is a long list: `coswitch set` breaks it between names, not inside one.
+func TestListKeysKeepsVariableNamesWhole(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{stderr: &out, width: 80, reg: plugins.NewRegistry(nil), state: &terminal.State{}}
+	if err := a.listKeys(); err != nil {
+		t.Fatal(err)
+	}
+	words := strings.Fields(strings.ReplaceAll(out.String(), ",", " "))
+	for _, name := range strings.Fields(strings.ReplaceAll((plugins.AWS{}).Keys()[0].Changes, ",", " ")) {
+		if !slices.Contains(words, name) {
+			t.Errorf("%s was cut:\n%s", name, out.String())
+		}
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "AWS_") && ansi.StringWidth(line) > a.width {
+			t.Errorf("line overflowed: %q", line)
+		}
+	}
 }

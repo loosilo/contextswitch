@@ -158,7 +158,7 @@ Set up:
 
 `ctx` already pairs AWS with Kubernetes, so that alone isn't new. If you try `coswitch`, try it for Here, for taking one lane from another context, and for building the list from AWS SSO.
 
-Using [aws-vault](https://github.com/ByteNess/aws-vault) or [Granted](https://github.com/fwdcloudsec/granted) for credentials? Keep them, and leave the `aws` section out of those contexts: setting a profile unsets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` in that terminal.
+Using [aws-vault](https://github.com/ByteNess/aws-vault) or [Granted](https://github.com/fwdcloudsec/granted) for credentials? Keep them, and leave the `aws` section out of those contexts: setting a profile [unsets their keys](#what-a-profile-unsets) in that terminal.
 
 ## Config
 
@@ -203,6 +203,18 @@ contexts:
 | secrets | any NAME | that variable, from the macOS Keychain or Secret Service |
 
 A context can also have a `folder`, which `use` takes you to.
+
+### What a profile unsets
+
+Some variables make an AWS tool act as someone else even with `AWS_PROFILE` set. A context with `aws.profile` unsets these when your terminal has them, and `off` or `back` to before the switch gives them back:
+
+- `AWS_DEFAULT_PROFILE`: boto3 (Python) reads it before `AWS_PROFILE`.
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`: keys, which the AWS CLI, boto3 and Go use instead of the profile.
+- `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`: the same keys under names Go also reads.
+- `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`: a web identity role, which the AWS CLI, boto3 and Go take over the profile.
+- `AWS_BEARER_TOKEN_BEDROCK`: an Amazon Bedrock API key, used for Bedrock calls instead of the profile.
+
+`AWS_REGION` and `AWS_DEFAULT_REGION` are not unset, because you may have set them on purpose. If the context has no `aws.region` and one of them differs from the profile's region, the switch says so.
 
 ### kubectl
 

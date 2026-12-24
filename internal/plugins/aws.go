@@ -11,6 +11,16 @@ import (
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
+// overridesProfile are the variables that make at least one AWS tool act as someone other than
+// AWS_PROFILE says. Setting a profile unsets the ones the terminal has.
+var overridesProfile = []string{
+	"AWS_DEFAULT_PROFILE", // boto3 reads it before AWS_PROFILE
+	"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+	"AWS_ACCESS_KEY", "AWS_SECRET_KEY", // the SDK for Go also reads these names for the keys
+	"AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE", // the CLI, boto3 and Go take this role over the profile
+	"AWS_BEARER_TOKEN_BEDROCK", // Amazon Bedrock calls use it instead of the profile
+}
+
 // AWS chooses the profile and region the AWS CLI and SDKs use in this terminal, and signs in to
 // AWS SSO first when the profile's token has expired.
 type AWS struct{}
@@ -20,7 +30,7 @@ func (AWS) About() string { return "The AWS account and role, as a profile of ~/
 func (AWS) Keys() []Key {
 	return []Key{
 		{Name: "profile", Help: "profile in ~/.aws/config; signs in to AWS SSO first when its token has expired",
-			Changes: "AWS_PROFILE; unsets AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN", Example: "acme-dev/AdministratorAccess"},
+			Changes: "AWS_PROFILE; unsets " + strings.Join(overridesProfile, ", "), Example: "acme-dev/AdministratorAccess"},
 		{Name: "region", Help: "region for the AWS CLI and SDKs; the profile's own when not set", Changes: "AWS_REGION, AWS_DEFAULT_REGION", Example: "eu-west-1"},
 	}
 }
@@ -45,7 +55,7 @@ func (AWS) Apply(in *Input, out *Effect) error {
 				tilde(cfg.Path, in.World.Home), name, hint, in.repair("aws.profile", typed))
 		}
 		out.Set("AWS_PROFILE", name, "aws.profile")
-		for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} {
+		for _, k := range overridesProfile {
 			if _, ok := in.Base(k); ok {
 				out.Unset(k, "aws.profile")
 			}
@@ -59,12 +69,31 @@ func (AWS) Apply(in *Input, out *Effect) error {
 				out.Logins = append(out.Logins, login(p, key, t))
 			}
 		}
+		if in.Get("aws", "region") == "" {
+			noteRegion(in, out, p.Region)
+		}
 	}
 	if region := in.Get("aws", "region"); region != "" {
 		out.Set("AWS_REGION", region, "aws.region")
 		out.Set("AWS_DEFAULT_REGION", region, "aws.region")
 	}
 	return nil
+}
+
+// noteRegion names a region variable the terminal already had, which some tools would use instead
+// of the profile's region. It may be there on purpose, so it is left as it is.
+func noteRegion(in *Input, out *Effect, profile string) {
+	for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
+		v, _ := in.Base(k)
+		if _, ours := in.Settings["env."+k]; ours || v == "" || v == profile {
+			continue
+		}
+		why := "some tools use it, not " + profile
+		if profile == "" {
+			why = "the context sets no region"
+		}
+		out.Conflicts = append(out.Conflicts, fmt.Sprintf("%s=%s stays: %s", k, v, why))
+	}
 }
 
 func (AWS) Choices(in *Input, key string) ([]Choice, error) {

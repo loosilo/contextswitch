@@ -270,7 +270,11 @@ func (a *app) listKeys() error {
 					val += "*"
 				}
 			}
-			rows = append(rows, [2]string{fmt.Sprintf("%-22s %s", full, val), k.Help}, [2]string{"", "changes " + k.Changes})
+			changes := "changes " + k.Changes
+			if a.width > 4 {
+				changes = wrapWords(changes, a.width-4) // a long list breaks between names
+			}
+			rows = append(rows, [2]string{fmt.Sprintf("%-22s %s", full, val), k.Help}, [2]string{"", changes})
 		}
 		a.columns(rows)
 	}

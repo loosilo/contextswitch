@@ -37,20 +37,20 @@ func (a *app) here(reason string) error {
 			res.Reason = reason
 		}
 		switch res.Action {
-		case "use":
+		case ui.HereActionUse:
 			return a.useAs(res.Context, nil, res.Reason, d.report("Switched to "+res.Context, res.Context))
-		case "take":
+		case ui.HereActionTake:
 			c := ui.HereContext{Name: res.Context}
 			return a.takeAs(res.Lane, res.Context, res.Reason, d.reportLane("Took "+res.Lane+" from "+res.Context, res.Lane, c))
-		case "lane":
+		case ui.HereActionLane:
 			c := ui.HereContext{Name: res.Value, Kind: "value"}
 			return a.laneAs(res.Lane, res.Value, "", res.Reason, d.reportLane("Switched "+res.Lane+" alone", res.Lane, c))
-		case "save":
+		case ui.HereActionSave:
 			return a.save([]string{res.Context}, false, true)
-		case "reset":
+		case ui.HereActionReset:
 			cur := a.state.Frame
 			return a.putBackAs(cur, sortedKeys(cur.Lanes), sortedKeys(cur.Set), true, d.report("Put back "+cur.Context, cur.Context))
-		case "new", "edit":
+		case ui.HereActionNew, ui.HereActionEdit:
 			made, err := a.editScreen(res.Context)
 			a.tell(err)
 			if made != "" {
@@ -60,7 +60,7 @@ func (a *app) here(reason string) error {
 				}
 				return a.useAs(made, nil, reason, (&hereData{a: a}).report("Switched to "+made, made))
 			}
-		case "discover":
+		case ui.HereActionDiscover:
 			var exit exitError
 			if err := a.discover(discoverOpts{regions: a.cfg.Regions}); err != nil && !errors.As(err, &exit) {
 				a.tell(err)

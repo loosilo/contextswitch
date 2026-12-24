@@ -64,9 +64,23 @@ type HereContext struct {
 	Kind string
 }
 
+const (
+	HereActionUse      HereAction = "use"
+	HereActionTake     HereAction = "take"
+	HereActionLane     HereAction = "lane"
+	HereActionReset    HereAction = "reset"
+	HereActionSave     HereAction = "save"
+	HereActionNew      HereAction = "new"
+	HereActionEdit     HereAction = "edit"
+	HereActionDiscover HereAction = "discover"
+)
+
+// HereAction is the operation chosen in Here. Its zero value means quit.
+type HereAction string
+
 // HereResult is what the person asked for on leaving Here.
 type HereResult struct {
-	Action  string // "use", "reset", "edit", "new", "discover", "take", "lane", "save", or "" to just quit
+	Action  HereAction
 	Context string // the context to use, edit or take a lane from; the name of a mix to save
 	Lane    string // "aws" or "kubectl", for take and lane
 	Value   string // the role or kube context a lane is switched to by hand
@@ -185,16 +199,16 @@ func (m *here) mainKey(k string) bool {
 	case k == "s" && m.term.Mix:
 		m.mode, m.query, m.problem = hereName, "", ""
 	case k == "+":
-		m.result = HereResult{Action: "new"}
+		m.result = HereResult{Action: HereActionNew}
 		return true
 	case k == "e" && m.term.Name != "":
-		m.result = HereResult{Action: "edit", Context: m.term.Name}
+		m.result = HereResult{Action: HereActionEdit, Context: m.term.Name}
 		return true
 	case k == "r" && m.term.Putback:
-		m.result = HereResult{Action: "reset", Context: m.term.Name}
+		m.result = HereResult{Action: HereActionReset, Context: m.term.Name}
 		return true
 	case k == "d" && len(m.all) == 0:
-		m.result = HereResult{Action: "discover"}
+		m.result = HereResult{Action: HereActionDiscover}
 		return true
 	default:
 		if n, err := strconv.Atoi(k); err == nil && n >= 1 && n <= len(m.recent) {

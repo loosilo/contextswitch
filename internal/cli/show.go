@@ -254,8 +254,8 @@ func (a *app) listKeys() error {
 			if k.Name == plugins.AnyName {
 				var have []string
 				if p != nil {
-					for _, kv := range p.input.Section(pl.Name()) {
-						have = append(have, kv[0])
+					for _, setting := range p.input.Section(pl.Name()) {
+						have = append(have, setting.Key)
 					}
 				}
 				val := strings.Join(have, " ")

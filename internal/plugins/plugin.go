@@ -120,15 +120,21 @@ func (in *Input) TerminalFile(dir, ext string) string {
 // Get returns one of this plugin's settings.
 func (in *Input) Get(plugin, key string) string { return in.Settings[plugin+"."+key] }
 
-// Section returns a plugin's settings by key, sorted by key.
-func (in *Input) Section(plugin string) [][2]string {
-	var out [][2]string
+// Setting is a key and value within a plugin's section.
+type Setting struct {
+	Key   string
+	Value string
+}
+
+// Section returns a plugin's settings sorted by key.
+func (in *Input) Section(plugin string) []Setting {
+	var out []Setting
 	for k, v := range in.Settings {
 		if rest, ok := strings.CutPrefix(k, plugin+"."); ok {
-			out = append(out, [2]string{rest, v})
+			out = append(out, Setting{Key: rest, Value: v})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 

@@ -359,18 +359,18 @@ func (d *discovery) read(s *aws.Session, accounts []aws.Account) {
 		acc.Session = s.Name
 		accs[i] = acc
 	}
-	block, all, added, gone := d.aws.PlanProfiles(s, accs, d.planned)
-	d.planned, d.all, d.accounts = append(d.planned, block...), append(d.all, all...), append(d.accounts, accs...)
-	d.gone = append(d.gone, gone...)
-	for _, n := range added {
+	profiles := d.aws.PlanProfiles(s, accs, d.planned)
+	d.planned, d.all, d.accounts = append(d.planned, profiles.Managed...), append(d.all, profiles.All...), append(d.accounts, accs...)
+	d.gone = append(d.gone, profiles.Gone...)
+	for _, n := range profiles.Added {
 		d.added[n] = true
 	}
-	for _, p := range all {
+	for _, p := range profiles.All {
 		d.profiles[s.Name+"/"+p.AccountID+"/"+p.Role] = p
 	}
 	for _, acc := range accs {
 		if acc.Unread { // its roles could not be listed: its profiles stay as they are
-			for _, p := range block {
+			for _, p := range profiles.Managed {
 				if p.AccountID == acc.ID {
 					d.unread[p.Name] = true
 				}

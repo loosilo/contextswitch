@@ -35,6 +35,9 @@ type Context struct {
 	Lines    map[string]int // the line of each setting
 }
 
+// Config holds the parsed context index and the YAML document used for edits.
+// Set, Unset, SetContextKey and Clear edit the document. Resolve sees those edits after the
+// document is parsed again or saved and reloaded. RemoveContext also updates the parsed index.
 type Config struct {
 	Path     string
 	Exists   bool

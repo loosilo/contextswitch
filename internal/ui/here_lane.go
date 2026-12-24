@@ -25,11 +25,11 @@ func (m *here) openLane(lane string) {
 func (m *here) resultOf(c HereContext, reason string) HereResult {
 	switch {
 	case m.lane == "":
-		return HereResult{Action: "use", Context: c.Name, Reason: reason}
+		return HereResult{Action: HereActionUse, Context: c.Name, Reason: reason}
 	case c.Kind != "":
-		return HereResult{Action: "lane", Lane: m.lane, Value: c.Name, Reason: reason}
+		return HereResult{Action: HereActionLane, Lane: m.lane, Value: c.Name, Reason: reason}
 	}
-	return HereResult{Action: "take", Lane: m.lane, Context: c.Name, Reason: reason}
+	return HereResult{Action: HereActionTake, Lane: m.lane, Context: c.Name, Reason: reason}
 }
 
 // nameKey takes a key in the name asked for a mix that is saved as a new context.
@@ -43,7 +43,7 @@ func (m *here) nameKey(msg tea.KeyPressMsg) bool {
 			return false
 		}
 		if m.problem = m.data.CheckName(name); m.problem == "" {
-			m.result = HereResult{Action: "save", Context: name}
+			m.result = HereResult{Action: HereActionSave, Context: name}
 			return true
 		}
 	case "backspace":

@@ -40,8 +40,8 @@ func (e *External) Apply(in *Input, out *Effect) error {
 	}
 	cmd := exec.Command(e.path, "apply")
 	cmd.Env = os.Environ()
-	for _, kv := range settings {
-		cmd.Env = append(cmd.Env, "COSWITCH_"+envKey(kv[0])+"="+kv[1])
+	for _, setting := range settings {
+		cmd.Env = append(cmd.Env, "COSWITCH_"+envKey(setting.Key)+"="+setting.Value)
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -63,7 +63,7 @@ func (e *External) Apply(in *Input, out *Effect) error {
 	}
 	from := e.name
 	if len(settings) == 1 {
-		from += "." + settings[0][0]
+		from += "." + settings[0].Key
 	}
 	for _, line := range strings.Split(string(b), "\n") {
 		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
@@ -121,7 +121,7 @@ func FindExternal(dir string) []Plugin {
 	return out
 }
 
-// describe asks a plugin for its keys. One that does not answer takes any key.
+// describe asks a plugin for its keys. A plugin that gives no description exposes the value key.
 func describe(path string) []Key {
 	b, err := exec.Command(path, "describe").Output()
 	if err != nil {

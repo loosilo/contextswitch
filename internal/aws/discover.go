@@ -89,11 +89,19 @@ func Accounts(run Run, s *Session, token string) (accounts []Account, problems [
 	return accounts, problems, nil
 }
 
+// ProfilePlan describes a session's profiles and which managed names changed.
+type ProfilePlan struct {
+	Managed []*Profile // profiles that belong in coswitch's block for the session
+	All     []*Profile // every profile of the session, including unmanaged profiles
+	Added   []string
+	Gone    []string
+}
+
 // PlanProfiles names one profile per account and role of a session. A role that already has a profile
 // keeps it, so names stay stable when an account is renamed and profiles written by hand are not
 // duplicated. Names in planned are reserved by earlier sessions in this discovery.
-// It returns the profiles of coswitch's block for this session, and every profile of it.
-func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile) (block, all []*Profile, added, gone []string) {
+func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile) ProfilePlan {
+	var result ProfilePlan
 	byRole := map[string]*Profile{}
 	for _, name := range c.Order {
 		p := c.Profiles[name]
@@ -114,16 +122,16 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile
 	}
 	seen := map[string]bool{}
 	for _, a := range accounts {
-		if a.Unread { // keep what this account had: nothing of it is known to be gone
+		if a.Unread { // keep what this account had: nothing of it is known to be result.Gone
 			for _, name := range c.Order {
 				if p := c.Profiles[name]; p.AccountID == a.ID && p.Session == s.Name {
 					seen[p.AccountID+"/"+p.Role] = true
 					if p.Managed {
-						block = append(block, p)
+						result.Managed = append(result.Managed, p)
 					}
 					profile := *p
 					profile.Account = a.Name
-					all = append(all, &profile)
+					result.All = append(result.All, &profile)
 				}
 			}
 			continue
@@ -134,12 +142,12 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile
 			if p, ok := byRole[key]; ok {
 				if p.Managed {
 					p = &Profile{Name: p.Name, Session: s.Name, AccountID: a.ID, Role: role, Region: or(p.Region, s.Region), Account: a.Name, Managed: true}
-					block = append(block, p)
+					result.Managed = append(result.Managed, p)
 				}
 				// Discovery metadata comes from the account, never the saved profile name.
 				profile := *p
 				profile.Account = a.Name
-				all = append(all, &profile)
+				result.All = append(result.All, &profile)
 				continue
 			}
 			name := Slug(a.Name) + "/" + role
@@ -151,15 +159,17 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile
 			}
 			used[name] = true
 			p := &Profile{Name: name, Session: s.Name, AccountID: a.ID, Role: role, Region: s.Region, Account: a.Name, Managed: true}
-			block, all, added = append(block, p), append(all, p), append(added, name)
+			result.Managed = append(result.Managed, p)
+			result.All = append(result.All, p)
+			result.Added = append(result.Added, name)
 		}
 	}
 	for _, name := range c.Order {
 		if p := c.Profiles[name]; p.Managed && p.Session == s.Name && !seen[p.AccountID+"/"+p.Role] {
-			gone = append(gone, name)
+			result.Gone = append(result.Gone, name)
 		}
 	}
-	return block, all, added, gone
+	return result
 }
 
 // Cluster is an EKS cluster and the profile that found it.

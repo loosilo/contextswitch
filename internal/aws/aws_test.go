@@ -39,7 +39,8 @@ func TestPlanReusesProfilesAndKeepsNames(t *testing.T) {
 	c := load(t, mine)
 	s := c.Sessions["acme"]
 	accounts := []Account{{ID: "111111111111", Name: "Acme Dev", Roles: []string{"AdministratorAccess", "ReadOnly"}}}
-	block, all, added, _ := c.PlanProfiles(s, accounts, nil)
+	plan := c.PlanProfiles(s, accounts, nil)
+	block, all, added := plan.Managed, plan.All, plan.Added
 	if len(all) != 2 || all[0].Name != "dev-admin" {
 		t.Fatalf("the hand-written profile was not reused: %v", names(all))
 	}
@@ -61,14 +62,16 @@ func TestPlanReusesProfilesAndKeepsNames(t *testing.T) {
 	}
 	c2, _ := Load(filepath.Dir(filepath.Dir(c.Path)))
 	accounts[0].Name = "Acme Development"
-	_, all, added, gone := c2.PlanProfiles(s, accounts, nil)
+	plan = c2.PlanProfiles(s, accounts, nil)
+	all, added, gone := plan.All, plan.Added, plan.Gone
 	if len(added) != 0 || len(gone) != 0 || all[1].Name != "acme-dev/ReadOnly" {
 		t.Errorf("after a rename: all %v, added %v, gone %v", names(all), added, gone)
 	}
 
 	// An account whose roles cannot be read keeps its profiles.
 	accounts[0].Unread, accounts[0].Roles = true, nil
-	block, _, _, gone = c2.PlanProfiles(s, accounts, nil)
+	plan = c2.PlanProfiles(s, accounts, nil)
+	block, gone = plan.Managed, plan.Gone
 	if len(gone) != 0 || len(block) != 1 {
 		t.Errorf("unread account: block %v, gone %v", names(block), gone)
 	}
@@ -152,7 +155,7 @@ region = eu-west-1
 [profile audit-222222222222/ReadOnly]
 region = eu-west-1
 `)
-	block, _, _, _ := c.PlanProfiles(c.Sessions["acme"], []Account{{ID: "222222222222", Name: "Audit", Roles: []string{"ReadOnly"}}}, nil)
+	block := c.PlanProfiles(c.Sessions["acme"], []Account{{ID: "222222222222", Name: "Audit", Roles: []string{"ReadOnly"}}}, nil).Managed
 	if len(block) != 1 {
 		t.Fatalf("profiles = %v", names(block))
 	}
@@ -164,9 +167,9 @@ region = eu-west-1
 func TestPlanProfilesReservesNamesFromEarlierSessions(t *testing.T) {
 	c := load(t, mine)
 	accounts := []Account{{ID: "222222222222", Name: "Audit", Roles: []string{"ReadOnly"}}}
-	first, _, _, _ := c.PlanProfiles(c.Sessions["acme"], accounts, nil)
+	first := c.PlanProfiles(c.Sessions["acme"], accounts, nil).Managed
 	other := &Session{Name: "other", StartURL: "https://other.awsapps.com/start", Region: "eu-west-1"}
-	second, _, _, _ := c.PlanProfiles(other, accounts, first)
+	second := c.PlanProfiles(other, accounts, first).Managed
 	if len(first) != 1 || len(second) != 1 {
 		t.Fatalf("profiles: first %v, second %v", names(first), names(second))
 	}
@@ -186,7 +189,7 @@ func TestHandWrittenProfileReuseRequiresAccountAndRoleAndKeepsAccountName(t *tes
 		{ID: "111111111111", Name: "acme-payments-dev", Roles: []string{"AdministratorAccess", "ReadOnly"}},
 		{ID: "222222222222", Name: "acme-orders-staging", Roles: []string{"AdministratorAccess"}},
 	}
-	_, all, _, _ := c.PlanProfiles(c.Sessions["acme"], accounts, nil)
+	all := c.PlanProfiles(c.Sessions["acme"], accounts, nil).All
 	if len(all) != 3 || all[0].Name != "dev-admin" || all[0].Account != "acme-payments-dev" || all[1].Name == "dev-admin" || all[2].Name == "dev-admin" {
 		t.Fatalf("reused profiles: %+v", all)
 	}
@@ -197,7 +200,7 @@ func TestHandWrittenProfileReuseRequiresAccountAndRoleAndKeepsAccountName(t *tes
 
 func TestUnreadRolesKeepTheAccountNameOnRetainedProfiles(t *testing.T) {
 	c := load(t, mine)
-	_, all, _, _ := c.PlanProfiles(c.Sessions["acme"], []Account{{ID: "111111111111", Name: "acme-payments-production", Unread: true}}, nil)
+	all := c.PlanProfiles(c.Sessions["acme"], []Account{{ID: "111111111111", Name: "acme-payments-production", Unread: true}}, nil).All
 	if len(all) != 1 || all[0].Account != "acme-payments-production" {
 		t.Fatalf("retained profile lost its account name: %+v", all)
 	}

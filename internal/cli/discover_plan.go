@@ -352,7 +352,7 @@ func (a *app) printPlan(d *discovery, p *discoverPlan, dryRun bool, pattern stri
 		fmt.Fprintf(a.stderr, "    + discover.offered: %s; deleted contexts stay absent\n", count(len(p.offered), "account", "accounts"))
 	}
 
-	hand := d.aws.Hand()
+	hand := d.aws.UnmanagedProfileCount()
 	if len(p.added)+len(p.goneProfiles)+len(p.removed) == 0 {
 		fmt.Fprintln(a.stderr, fit(a.short(d.aws.Path)+": unchanged, "+count(len(p.block), "profile", "profiles")+" in coswitch's block", yours(hand, "profile", "profiles")+"."))
 	} else {

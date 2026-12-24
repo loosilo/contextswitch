@@ -173,8 +173,8 @@ func ReadToken(home, key string) *Token {
 // Raw is the file as it was read.
 func (c *Config) Raw() []byte { return c.raw }
 
-// Hand counts the profiles outside coswitch's block: the person's own.
-func (c *Config) Hand() int {
+// UnmanagedProfileCount counts the profiles outside coswitch's block: the person's own.
+func (c *Config) UnmanagedProfileCount() int {
 	n := 0
 	for _, p := range c.Profiles {
 		if !p.Managed {

@@ -22,8 +22,8 @@ func (Env) Keys() []Key {
 }
 
 func (Env) Apply(in *Input, out *Effect) error {
-	for _, kv := range in.Section("env") {
-		out.Set(kv[0], kv[1], "env."+kv[0])
+	for _, setting := range in.Section("env") {
+		out.Set(setting.Key, setting.Value, "env."+setting.Key)
 	}
 	return nil
 }
@@ -61,20 +61,20 @@ func (Secrets) Apply(in *Input, out *Effect) error {
 	if err != nil {
 		return err
 	}
-	for _, kv := range items {
-		v, err := store.Get(kv[1])
+	for _, setting := range items {
+		v, err := store.Get(setting.Value)
 		if errors.Is(err, secret.ErrNotFound) {
-			msg := fmt.Sprintf("secrets.%s: %s has no item %q", kv[0], store.Where(), kv[1])
-			if owner := in.SecretContexts["secrets."+kv[0]]; owner != "" {
-				msg += fmt.Sprintf(". Add it with `coswitch secret set %s --context %s`", kv[0], terminal.Quote(owner))
+			msg := fmt.Sprintf("secrets.%s: %s has no item %q", setting.Key, store.Where(), setting.Value)
+			if owner := in.SecretContexts["secrets."+setting.Key]; owner != "" {
+				msg += fmt.Sprintf(". Add it with `coswitch secret set %s --context %s`", setting.Key, terminal.Quote(owner))
 			}
 			return errors.New(msg)
 		}
 		if err != nil {
-			return fmt.Errorf("secrets.%s: %w", kv[0], err)
+			return fmt.Errorf("secrets.%s: %w", setting.Key, err)
 		}
-		out.SetSecret(kv[0], v, "secrets."+kv[0])
-		out.Note("secrets."+kv[0], store.Where()+" item "+kv[1])
+		out.SetSecret(setting.Key, v, "secrets."+setting.Key)
+		out.Note("secrets."+setting.Key, store.Where()+" item "+setting.Value)
 	}
 	return nil
 }

@@ -67,7 +67,8 @@ stdout '^== aws=dev kube=dev-cluster env=dev prompt=acme-dev$'
 
 # discover's clusters (in eks.kubeconfig, which ~/.kube/config does not hold) are offered by the kubectl find: an
 # ordinary one is chosen by hand, a production one is not preselected and asks why
-terminal -tty zsh eks.sh 'find' '=k' 'kubectl ›' '=harbor-dev' 'by hand' '={enter}' 'Switched kubectl alone' '=q'
+terminal -tty zsh eks.sh 'find' '=k' 'kubectl ›' '=harbor-dev' 'by hand' '={enter}'
+stdout 'Switched kubectl alone$'
 stdout '^== aws=dev kube=harbor-dev/orders env=dev prompt=acme-dev\*$'
 terminal -tty zsh eks-prod.sh 'find' '=k' 'kubectl ›' '=harbor-prod' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you switching?' 'checking eks'
 stdout 'Switched kubectl alone  production$'

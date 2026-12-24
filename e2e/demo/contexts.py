@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive and check discover at 80x24 against 30 synthetic Floci accounts, and keep its frames.
+"""Drive and check discover, then Here's find list, at 80x24 against 30 synthetic Floci accounts, and keep the frames.
 
 Seed a private emulator with the accompanying contexts-seed.sh; pass an empty DIR. The real AWS
 CLI must be on PATH. FLOCI_ENDPOINT defaults to localhost:4587. COSWITCH_BINARY tests a binary
@@ -80,7 +80,7 @@ strip = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1
 
 
 class Terminal:
-    """An 80x24 pseudo-terminal running coswitch discover, answering as a terminal would."""
+    """An 80x24 pseudo-terminal running a coswitch command, or Here under zsh when command is None, answering as a terminal would."""
 
     def __init__(self, args, theme='dark', label='run', command='discover'):
         env = dict(base_env)
@@ -89,7 +89,10 @@ class Terminal:
         self.theme, self.label, self.out = theme, label, bytearray()
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
-        self.proc = subprocess.Popen([str(root / 'bin/coswitch'), *([command] if command else []), *args], env=env, stdin=slave, stdout=slave,
+        argv = [str(root / 'bin/coswitch'), command, *args]
+        if command is None:  # Here switches the shell it was opened from, so it needs the shell function
+            argv = ['/bin/zsh', '-f', '-c', 'eval "$(coswitch init zsh)"; coswitch; rc=$?; print "context=[$COSWITCH_CONTEXT]"; exit $rc']
+        self.proc = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave,
                                      stderr=slave, start_new_session=True)
         os.close(slave)
         self.seen = 0
@@ -223,21 +226,21 @@ text = Terminal(['--session', 'acme', '--name', '{{account}}', '--dry-run'], lab
 assert '+ acme-payments-staging ' in text and '+ acme-payments-production' in text and files() == before
 cc.write_text(saved)
 
-# Search among all 90 contexts, including each role of a production account, at 80x24.
+# Here's find list over all 90 contexts at 80x24: typing finds the production administrator, which asks why.
 for theme in ['dark', 'light', 'nocolor']:
-    t = Terminal([], theme, f'picker-{theme}', command='')
-    t.wait('type to filter')
-    t.frame(f'picker-all-{theme}', '90 contexts before filtering')
-    t.keys(*'pay prod admin')
-    t.frame(f'picker-filter-{theme}', 'typing finds the production administrator among 90 contexts')
-    # "prod" is also inside "nonprod": the production administrator must be the one Enter takes.
-    screen = screens[f'picker-filter-{theme}']
-    assert re.search(r'^│ payments-production-administratoraccess +as AdministratorAccess', screen, re.M), screen
-    t.keys('\r')
-    t.wait('others stay')
-    assert 'payments-production-administratoraccess' in flat(t.text()[-2000:])
-    t.keys('n', '\x1b')
-    t.finish(2)
+    t = Terminal([], theme, f'here-{theme}', command=None)
+    t.wait('find')
+    t.frame(f'here-{theme}', 'Here, before a context is chosen')
+    t.keys('/', *'pay production admin')  # "prod" alone is also inside "nonprod"
+    t.frame(f'find-filter-{theme}', 'typing finds the production administrator among 90 contexts')
+    screen = screens[f'find-filter-{theme}']
+    assert 'payments-production-administratoraccess' in screen and '1 of 90' in screen, screen
+    t.keys('\x1b[B', '\r')  # production is never preselected
+    t.frame(f'find-why-{theme}', 'production asks why before switching')
+    screen = screens[f'find-why-{theme}']
+    assert 'payments-production-administratoraccess' in screen and 'Why are you switching?' in screen, screen
+    t.keys('\x1b', '\x1b', 'q')  # leave the question, the find list and Here
+    assert 'context=[]' in t.finish(2)
 
 # AWS removes one role and offers a new one. Automated runs keep the gone context; only an
 # accepted interactive plan removes it. Always restore emulator assignments.
@@ -278,5 +281,5 @@ finally:
 (frames / 'frames.json').write_text(json.dumps(index, indent=1) + '\n')
 (root / 'proof.txt').write_text('PASS: 30 synthetic accounts, 90 pairs, 80x24, dark/light/NO_COLOR; all pairs in one plan;\n'
                               'own profiles reused; production admin confirm; decline writes nothing; unattended parity;\n'
-                              'repeat stable; full names; picker filtering; new and gone roles with accepted removal.\n')
+                              'repeat stable; full names; Here\'s find list; new and gone roles with accepted removal.\n')
 print((root / 'proof.txt').read_text())

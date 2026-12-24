@@ -119,11 +119,11 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 			o.repair, o.again = true, a.state.Drift(a.lookup)
 		}
 	}
-	if err := a.switchTo(f, o); err != nil {
-		return err
+	err = a.switchTo(f, o)
+	if switched(err) {
+		a.logHistory("use", f)
 	}
-	a.logHistory("use", f)
-	return nil
+	return err
 }
 
 func (a *app) expiryNote(name, before string) []string {
@@ -612,7 +612,7 @@ func (a *app) backCmd() *cobra.Command {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
 			if err := a.switchTo(prev, switchOpts{header: []string{header}}); err != nil {
-				if !expired {
+				if !expired || switched(err) {
 					return err
 				}
 				// An expiry must end the context even when what came before no longer works.

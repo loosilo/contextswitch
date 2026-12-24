@@ -2,9 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -38,7 +41,14 @@ func (a *app) fileChanges(id string, want []plugins.File) []fileChange {
 		}
 		out = append(out, c)
 	}
-	for _, k := range keptFiles(a.world.StateDir) {
+	// This terminal's kubeconfig is looked for by its path too: a folder that cannot be listed hides it
+	// from keptFiles, and it is still there.
+	own := (plugins.Kubernetes{}).Kubeconfig(&plugins.Input{Terminal: id, World: a.world})
+	kept := keptFiles(a.world.StateDir)
+	if _, err := os.Lstat(own); !errors.Is(err, fs.ErrNotExist) && !slices.ContainsFunc(kept, func(k keptFile) bool { return k.path == own }) {
+		kept = append(kept, keptFile{own, id})
+	}
+	for _, k := range kept {
 		if k.terminal == id && !wanted[k.path] {
 			out = append(out, fileChange{File: plugins.File{Path: k.path}, removed: true})
 		}
@@ -68,7 +78,84 @@ func keptFiles(stateDir string) []keptFile {
 	return out
 }
 
-// applyFiles writes the new files, then removes the old ones.
+// leftBehind is the error for files that nothing needs any more and that could not be removed. Its
+// message says what is left and how to remove it.
+type leftBehind struct {
+	paths   map[string]bool
+	message string
+}
+
+func (e *leftBehind) Error() string { return e.message }
+
+// switched says whether the terminal moved: a file left behind does not stop that.
+func switched(err error) bool {
+	var left *leftBehind
+	return err == nil || errors.As(err, &left)
+}
+
+// made drops the removals that did not happen, so that none is reported as done.
+func made(changes []fileChange, err error) []fileChange {
+	var left *leftBehind
+	if !errors.As(err, &left) {
+		return changes
+	}
+	return slices.DeleteFunc(changes, func(c fileChange) bool { return c.removed && left.paths[c.Path] })
+}
+
+// removalError says which files are still there, why, and the command that removes them. A folder
+// that cannot be written is made writable first.
+func (a *app) removalError(paths []string, why error) *leftBehind {
+	left := &leftBehind{paths: map[string]bool{}}
+	var names, args []string
+	var locked [][2]string // the chmod mode and the folder it is for
+	seen := true           // whether each file is known to exist
+	for _, p := range paths {
+		left.paths[p] = true
+		names = append(names, a.short(p))
+		args = append(args, a.shellPath(p))
+		dir := filepath.Dir(p)
+		if _, err := os.Lstat(p); err != nil {
+			seen = false
+		}
+		// Removing a file takes writing to its folder and entering it.
+		mode := "u+"
+		if info, err := os.Stat(dir); err == nil {
+			if info.Mode().Perm()&0o200 == 0 {
+				mode += "w"
+			}
+			if info.Mode().Perm()&0o100 == 0 {
+				mode += "x"
+			}
+		}
+		if fix := [2]string{mode, a.shellPath(dir)}; mode != "u+" && !slices.Contains(locked, fix) {
+			locked = append(locked, fix)
+		}
+	}
+	repair := "rm "
+	if !seen { // it may be gone already, and the command must still work
+		repair += "-f "
+	}
+	repair += strings.Join(args, " ")
+	for _, fix := range slices.Backward(locked) {
+		repair = "chmod " + fix[0] + " " + fix[1] + " && " + repair
+	}
+	still, it := "it is", "it"
+	if len(paths) > 1 {
+		still, it = "they are", "them"
+	}
+	still += " still there"
+	if !seen {
+		still = it + " may still be there"
+		if len(paths) > 1 {
+			still = "they may still be there"
+		}
+	}
+	left.message = fmt.Sprintf("could not remove %s: %v; %s\nremove %s with `%s`", strings.Join(names, ", "), why, still, it, repair)
+	return left
+}
+
+// applyFiles writes the new files, then removes the old ones. A *leftBehind error means all was
+// written and some old file is still there.
 func (a *app) applyFiles(changes []fileChange) error {
 	removeClosedTerminals(a.world.StateDir)
 	for _, c := range changes {
@@ -78,10 +165,22 @@ func (a *app) applyFiles(changes []fileChange) error {
 			}
 		}
 	}
+	var kept []string
+	var why error
 	for _, c := range changes {
-		if c.removed {
-			os.Remove(c.Path)
+		if !c.removed {
+			continue
 		}
+		if err := os.Remove(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			var path *fs.PathError
+			if errors.As(err, &path) {
+				err = path.Err
+			}
+			kept, why = append(kept, c.Path), err
+		}
+	}
+	if len(kept) > 0 {
+		return a.removalError(kept, why)
 	}
 	return nil
 }

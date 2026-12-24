@@ -279,7 +279,7 @@ keeps the mix as a new context. Taking a lane from a context with confirm: true
 asks why before the lane is taken, and keeps the reason in history.`,
 		Example:           "  coswitch take kubectl acme-staging",
 		Args:              cobra.ExactArgs(2),
-		ValidArgsFunction: a.completeContexts,
+		ValidArgsFunction: a.completeTake,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.checkLane(args[0]); err != nil {
 				return err
@@ -352,11 +352,11 @@ func (a *app) changeLane(command string, cur, next terminal.Frame, head []string
 	if cur.Context != "" {
 		foot = cur.Context + "'s other lanes and " + a.short(a.cfg.Path) + " are unchanged. Undo: coswitch back"
 	}
-	if err := a.switchTo(next, switchOpts{push: !cur.SameSelection(next), header: head, footer: []string{a.fit(foot)}, report: report}); err != nil {
-		return err
+	err := a.switchTo(next, switchOpts{push: !cur.SameSelection(next), header: head, footer: []string{a.fit(foot)}, report: report})
+	if switched(err) {
+		a.logHistory(command, next)
 	}
-	a.logHistory(command, next)
-	return nil
+	return err
 }
 
 // wrapWords wraps at spaces, so that a name is not cut at its hyphen. A text with a word longer than

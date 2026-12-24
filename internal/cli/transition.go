@@ -71,9 +71,11 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		return fmt.Errorf("%w; this terminal is unchanged", err)
 	}
 	files := a.fileChanges(terminalID(), p.effect.Files)
-	if err := a.applyFiles(files); err != nil {
-		return fmt.Errorf("%v; this terminal is unchanged", err)
+	applied := a.applyFiles(files)
+	if !switched(applied) {
+		return fmt.Errorf("%v; this terminal is unchanged", applied)
 	}
+	files = made(files, applied) // a file left behind is told at the end, never as removed
 	if o.push {
 		a.state.Push(p.frame)
 	} else {
@@ -111,7 +113,10 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		}
 	}
 	a.printLines(o.footer)
-	return writeShellChanges(code, changes, p.cd)
+	if err := writeShellChanges(code, changes, p.cd); err != nil {
+		return err
+	}
+	return applied
 }
 
 // off needs nothing but the terminal's own state: it works with a broken or missing config.
@@ -125,11 +130,15 @@ func (a *app) off(header []string) error {
 	changes := a.state.Apply(nil, nil, a.lookup)
 	a.printLines(header)
 	files := a.fileChanges(terminalID(), nil)
-	if err := a.applyFiles(files); err != nil {
+	applied := a.applyFiles(files)
+	if !switched(applied) {
+		return applied
+	}
+	a.printChanges(&plan{}, changes, made(files, applied))
+	if err := writeShellChanges(code, changes, nil); err != nil {
 		return err
 	}
-	a.printChanges(&plan{}, changes, files)
-	return writeShellChanges(code, changes, nil)
+	return applied
 }
 
 func hasVisible(changes []terminal.Change) bool {

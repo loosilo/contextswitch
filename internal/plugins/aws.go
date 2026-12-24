@@ -51,8 +51,19 @@ func (AWS) Apply(in *Input, out *Effect) error {
 			if len(cfg.Order) == 0 {
 				typed = "`coswitch discover` adds a profile for each of your AWS SSO roles"
 			}
+			repair := in.repair("aws.profile", typed)
+			if in.savedIn("aws.profile") != "" && in.AWSProfileBackup != nil {
+				session := in.AWSProfileBackup(cfg.Path, name)
+				if cfg.Sessions[session] != nil {
+					discover := "coswitch discover"
+					if len(cfg.Sessions) > 1 {
+						discover += " --session " + terminal.Quote(session)
+					}
+					repair = "run `" + discover + "` to restore it if AWS still offers the role\n" + repair
+				}
+			}
 			return fmt.Errorf("aws.profile: %s has no profile %q%s\n%s",
-				tilde(cfg.Path, in.World.Home), name, hint, in.repair("aws.profile", typed))
+				tilde(cfg.Path, in.World.Home), name, hint, repair)
 		}
 		out.Set("AWS_PROFILE", name, "aws.profile")
 		for _, k := range overridesProfile {

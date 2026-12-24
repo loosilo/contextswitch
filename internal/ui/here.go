@@ -502,9 +502,6 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 	case l.Off:
 		value = m.yellow(value)
 	}
-	if l.Role != "" {
-		value += "  " + dim(l.Role)
-	}
 	avail := inner - labelW
 	check := ""
 	if l.Check {
@@ -512,6 +509,14 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 	}
 	var below []string
 	indent := strings.Repeat(" ", labelW)
+	if l.Role != "" {
+		role := dim(l.Role)
+		if m.mode == hereWhy && ansi.StringWidth(value+"  "+role)+ansi.StringWidth(check)+1 > avail {
+			below = append(below, indent+clip(role, avail))
+		} else {
+			value += "  " + role
+		}
+	}
 	fits := func(r string) bool { return ansi.StringWidth(value)+2+ansi.StringWidth(r) <= avail }
 	note := dim(l.Note)
 	right := check

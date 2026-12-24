@@ -48,11 +48,22 @@ stdout '^  - acme-dev/AdministratorAccess  no context uses it$'
 ! stdout 'Copies go to'
 stdout '^Nothing was written \(--dry-run\).$'
 
-# --undo puts back each file as it was before, and removes the one discover created.
-terminal zsh undo.sh
+# Undo explains how to clear a profile that would disappear, then restores the files on retry.
+terminal zsh undo-active.sh
+stdout '^active undo exit 1, files kept$'
+stdout 'run `coswitch off`, then `coswitch discover --undo`'
 stdout '^  ~ ~/.aws/config +put back as it was$'
 stdout '^  - ~/.config/coswitch/eks.kubeconfig +removed: discover had created it$'
 stdout '^  ~ ~/.config/coswitch/config.yaml +put back as it was$'
+stdout '^exit 0, files as before discover$'
+
+# Undo names a changed file and says how to put back its copy before retrying.
+terminal zsh undo-edited.sh
+stdout 'config.yaml .*kept: it changed after discover wrote it'
+stdout '5 AWS profiles are still in use'
+stdout -count=3 'is needed by context'
+stdout '^edited undo exit 1, files kept$'
+stdout '^  = ~/.config/coswitch/config.yaml +already as it was before$'
 stdout '^exit 0, files as before discover$'
 
 -- setup.zsh --
@@ -104,9 +115,49 @@ cp ~/.config/coswitch/config.yaml written.yaml
 sed '/^  dev-administratoraccess:$/,/^      context: /d' written.yaml > ~/.config/coswitch/config.yaml
 coswitch discover --dry-run
 cp written.yaml ~/.config/coswitch/config.yaml
--- undo.sh --
+-- undo-edited.sh --
+set -e
+printf '\n# My notes\n' >> ~/.config/coswitch/config.yaml
+cp ~/.config/coswitch/config.yaml contexts-edited.yaml
+rc=0
+out=$(coswitch discover --undo 2>&1) || rc=$?
+printf '%s\n' "$out"
+cmp ~/.aws/config aws-written.ini
+cmp ~/.config/coswitch/eks.kubeconfig eks-written.yaml
+cmp ~/.config/coswitch/config.yaml contexts-edited.yaml
+echo "edited undo exit $rc, files kept"
+repair=$(printf '%s\n' "$out" | sed -n 's/.*Put the copy back with `\(cp [^`]*\)`.*/\1/p')
+test -n "$repair"
+eval "$repair"
+cmp ~/.config/coswitch/config.yaml before/config.yaml
 coswitch discover --undo
-echo "exit $?, $(cmp -s ~/.aws/config before/aws-config && cmp -s ~/.config/coswitch/config.yaml before/config.yaml && [ ! -e ~/.config/coswitch/eks.kubeconfig ] && echo files as before discover)"
+. ./undo-check.sh
+-- undo-active.sh --
+set -e
+cp ~/.aws/config aws-written.ini
+cp ~/.config/coswitch/eks.kubeconfig eks-written.yaml
+coswitch use dev
+rc=0
+out=$(coswitch discover --undo 2>&1) || rc=$?
+printf '%s\n' "$out"
+cmp ~/.aws/config aws-written.ini
+cmp ~/.config/coswitch/eks.kubeconfig eks-written.yaml
+cmp ~/.config/coswitch/config.yaml written.yaml
+echo "active undo exit $rc, files kept"
+repair=$(printf '%s\n' "$out" | sed -n 's/^run `\([^`]*\)`, then `\([^`]*\)`$/\1; \2/p')
+test -n "$repair"
+eval "$repair"
+test -z "$AWS_PROFILE"
+. ./undo-check.sh
+# Replay discover's files for the changed-file scenario using the same backup.
+cp aws-written.ini ~/.aws/config
+cp written.yaml ~/.config/coswitch/config.yaml
+cp eks-written.yaml ~/.config/coswitch/eks.kubeconfig
+-- undo-check.sh --
+cmp ~/.aws/config before/aws-config
+cmp ~/.config/coswitch/config.yaml before/config.yaml
+test ! -e ~/.config/coswitch/eks.kubeconfig
+echo 'exit 0, files as before discover'
 -- home/.config/coswitch/config.yaml --
 # my own context
 contexts:

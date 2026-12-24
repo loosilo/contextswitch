@@ -316,9 +316,15 @@ func (a *app) printReport(r *hereReport, notes []string) {
 	}
 	title := a.paint("1", r.title)
 	if r.production {
-		title += a.paint("31", "  production")
+		if visible(title)+len("  production") > width {
+			title = ansi.Truncate(title, width, "…") + "\n  " + a.paint("31", "production")
+		} else {
+			title += a.paint("31", "  production")
+		}
+	} else {
+		title = ansi.Truncate(title, width, "…")
 	}
-	fmt.Fprintln(a.stderr, ansi.Truncate(title, width, "…"))
+	fmt.Fprintln(a.stderr, title)
 	labelW := 11 // from ordinary names: one long variable name overhangs its own line, not every line
 	for _, l := range r.lanes {
 		if len(l.Label) <= 16 { // the settings' own names; a longer variable overhangs
@@ -330,15 +336,21 @@ func (a *app) printReport(r *hereReport, notes []string) {
 		if value == "" {
 			value = a.dim(l.DisplayValue())
 		}
-		if l.Role != "" {
-			value += "  " + a.dim(l.Role)
-		}
 		line := "  " + l.Label + strings.Repeat(" ", max(2, labelW-len(l.Label)))
+		var roleBelow string
+		if l.Role != "" {
+			role := a.dim(l.Role)
+			if r.production && visible(line+value+"  "+role) > width {
+				roleBelow = ansi.Truncate(strings.Repeat(" ", 2+labelW)+role, width, "…")
+			} else {
+				value += "  " + role
+			}
+		}
 		line += ansi.Truncate(value, max(1, width-visible(line)), "…")
 		var below string
 		if l.Was != "" {
 			was := a.dim("was " + l.Was)
-			if visible(line)+2+visible(was) <= width {
+			if roleBelow == "" && visible(line)+2+visible(was) <= width {
 				line += "  " + was
 			} else {
 				below = ansi.Truncate(strings.Repeat(" ", 2+labelW)+was, width, "…")
@@ -348,11 +360,14 @@ func (a *app) printReport(r *hereReport, notes []string) {
 		var left string
 		if l.Label == "AWS" && strings.HasSuffix(l.Note, " left") {
 			left = a.dim(l.Note)
-			if below == "" && visible(line)+2+visible(left) <= width {
+			if roleBelow == "" && below == "" && visible(line)+2+visible(left) <= width {
 				line, left = line+"  "+left, ""
 			}
 		}
 		fmt.Fprintln(a.stderr, line)
+		if roleBelow != "" {
+			fmt.Fprintln(a.stderr, roleBelow)
+		}
 		if below != "" {
 			fmt.Fprintln(a.stderr, below)
 		}

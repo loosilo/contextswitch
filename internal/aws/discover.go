@@ -141,7 +141,9 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile
 			seen[key] = true
 			if p, ok := byRole[key]; ok {
 				if p.Managed {
-					p = &Profile{Name: p.Name, Session: s.Name, AccountID: a.ID, Role: role, Region: or(p.Region, s.Region), Account: a.Name, Managed: true}
+					saved := *p
+					saved.Session, saved.Region, saved.Account = s.Name, or(p.Region, s.Region), a.Name
+					p = &saved
 					result.Managed = append(result.Managed, p)
 				}
 				// Discovery metadata comes from the account, never the saved profile name.

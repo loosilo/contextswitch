@@ -3,6 +3,7 @@
 # comes from. A production choice asks why and is never preselected, s saves the mix as a new context, and
 # the main screen's keys line says nothing new.
 [!kubectl] skip 'needs kubectl (set $KUBECTL)'
+env NO_COLOR=
 
 # a lane is taken from a context: what Enter brings, with the old value, is shown before it is pressed
 terminal -tty zsh take.sh 'find' '=a' 'aws ›' '=stag' 'from acme-staging' '={enter}'
@@ -29,10 +30,18 @@ terminal -tty zsh prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={d
 stdout 'Took kubectl from acme-prod  production$'
 stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
 grep '"command":"take".*"reason":"checking a rollout"' home/.local/state/coswitch/history.jsonl
-terminal -tty zsh cluster-prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' '▸ prod-cluster' '={enter}' 'Why are you switching?' 'second look'
+terminal -tty zsh cluster-prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'second look'
 stdout 'Switched kubectl alone  production$'
 stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
 grep '"command":"lane".*"reason":"second look"' home/.local/state/coswitch/history.jsonl
+
+# Without colour the redraw can move the selection marker without rewriting the row.
+env NO_COLOR=1
+terminal -tty zsh cluster-prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'no-colour look'
+stdout 'Switched kubectl alone  production$'
+stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
+grep '"command":"lane".*"reason":"no-colour look"' home/.local/state/coswitch/history.jsonl
+env NO_COLOR=
 
 # Escape leaves the find and the confirm without changing the terminal
 terminal -tty zsh leave.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' '={esc}' '▸ acme-prod' '={esc}' 'find' '=q'

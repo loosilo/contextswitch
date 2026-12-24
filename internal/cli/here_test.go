@@ -639,3 +639,30 @@ func TestHereReportCallsEmptyKubectlNone(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestProductionReportShowsTheWholeRoleAndProductionAt60Columns(t *testing.T) {
+	w := newHereWorld(t)
+	w.a.width = 60
+	w.a.printReport(&hereReport{
+		title: "Switched to payments-production-administratoraccess", production: true,
+		lanes: []ui.HereLane{
+			{Label: "AWS", Value: "acme-payments-production", Role: "AdministratorAccess", Note: "7h41m left"},
+			{Label: "AWS_SESSION_EXPIRATION", Value: "2026-12-24T18:00:00Z"},
+		},
+	}, nil)
+	out := w.a.stderr.(*bytes.Buffer).String()
+	for _, want := range []string{
+		"Switched to payments-production-administratoraccess\n  production\n",
+		"acme-payments-production",
+		"AdministratorAccess",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the report lacks %q:\n%s", want, out)
+		}
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if width := ansi.StringWidth(line); width > 60 {
+			t.Errorf("line width %d: %q", width, line)
+		}
+	}
+}

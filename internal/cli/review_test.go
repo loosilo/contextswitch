@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/loosilo/contextswitch/internal/aws"
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
@@ -143,6 +145,56 @@ func TestARepairForAnAWSProfileFitsWhereItCameFrom(t *testing.T) {
 	}
 	if _, err := w.a.planHere(typed); err == nil || !strings.Contains(err.Error(), "`coswitch discover`") || strings.Contains(err.Error(), "coswitch set") {
 		t.Errorf("no profiles: %v", err)
+	}
+}
+
+func TestDiscoverRepairForASavedProfileNeedsAMatchingBackup(t *testing.T) {
+	w := newHereWorld(t)
+	w.reconfigure("contexts:\n  checkout: {aws: {profile: " + sharedAdmin + "}}\n")
+	path := filepath.Join(w.a.home, ".aws", "config")
+	writeDiscoverFixture(t, path, duplicateRolesConfig)
+	cfg, err := aws.Load(w.a.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, err := cfg.WithBlock(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeDiscoverFixture(t, path, string(without))
+	f := terminal.Frame{Context: "checkout"}
+	if _, err := w.a.planHere(f); err == nil || strings.Contains(err.Error(), "coswitch discover") ||
+		!strings.Contains(err.Error(), "`coswitch edit checkout`") {
+		t.Fatalf("missing profile without a backup: %v", err)
+	}
+	writeDiscoverFixture(t, path, duplicateRolesConfig)
+	if _, err := w.a.saveBackup([]write{{path, without}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	writeDiscoverFixture(t, path, string(without))
+	if _, err := w.a.planHere(f); err == nil || !strings.Contains(err.Error(), "`coswitch discover`") {
+		t.Fatalf("missing profile with a backup: %v", err)
+	}
+}
+
+// With kubectl none, a variable that could select a cluster is refused: a saved one is removed where it is
+// saved, following extends, and a typed one is in no context to edit.
+func TestARepairForAVariableRefusedWithoutKubectlFitsWhereItCameFrom(t *testing.T) {
+	w := newHereWorld(t)
+	w.reconfigure("contexts:\n  no kube:\n    kubernetes: {context: \"\"}\n    env: {KUBERNETES_MASTER: \"https://x\"}\n  child:\n    extends: no kube\n  clean:\n    kubernetes: {context: \"\"}\n")
+	saved := "remove it with `coswitch edit 'no kube'`"
+	for name, c := range map[string]struct {
+		frame terminal.Frame
+		want  string
+	}{
+		"saved":     {terminal.Frame{Context: "no kube"}, saved},
+		"inherited": {terminal.Frame{Context: "child"}, saved},
+		"typed":     {terminal.Frame{Context: "clean", Set: map[string]string{"env.KUBERNETES_MASTER": "https://x"}}, "leave it out of what you type"},
+	} {
+		_, err := w.a.planHere(c.frame)
+		if err == nil || !strings.Contains(err.Error(), "env.KUBERNETES_MASTER must go") || !strings.HasSuffix(err.Error(), "\n"+c.want) {
+			t.Errorf("%s: %v, want the repair %q", name, err, c.want)
+		}
 	}
 }
 

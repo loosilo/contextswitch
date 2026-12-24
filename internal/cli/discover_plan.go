@@ -49,35 +49,31 @@ type discoverPlan struct {
 // as it was.
 func (a *app) planWrites(d *discovery, keep []proposal, remove []removal) (*discoverPlan, error) {
 	p := &discoverPlan{contexts: keep, why: map[string]string{}}
-	staleProfile := map[string]bool{} // what a context kept though its role is gone signs in with
+	removed := map[string]bool{}
 	for _, r := range remove {
 		if r.kept {
 			p.stale = append(p.stale, r)
-			staleProfile[a.settingsOf(r.name)["aws.profile"]] = true
 		} else {
 			p.gone = append(p.gone, r)
+			removed[r.name] = true
 		}
 	}
-	usedCluster := map[string]bool{}
-	usedProfile := map[string]bool{}
-	for _, c := range keep {
-		usedProfile[c.profile] = true
-		usedCluster[c.kube] = true
+	configs, err := a.discoverConfigs()
+	if err != nil {
+		return nil, err
 	}
-	removed := map[string]bool{}
-	for _, r := range p.gone {
-		removed[r.name] = true
+	uses := a.contextProfileUsers(configs, removed)
+	a.terminalProfiles(uses)
+	usedCluster := map[string]bool{}
+	for _, c := range keep {
+		uses.add(c.profile, "")
+		usedCluster[c.kube] = true
 	}
 	for _, n := range a.cfg.Order {
 		if removed[n] {
 			continue
 		}
-		s := a.settingsOf(n)
-		if pr := s["aws.profile"]; !usedProfile[pr] {
-			usedProfile[pr] = true
-			p.why[pr] = "context " + n + " uses it"
-		}
-		usedCluster[s["kubernetes.context"]] = true
+		usedCluster[a.settingsOf(n)["kubernetes.context"]] = true
 	}
 	key := func(c kube.Cluster) string { return c.AccountID + "/" + c.Region + "/" + c.Name }
 	known, unreadCluster := map[string]bool{}, map[string]bool{}
@@ -100,18 +96,21 @@ func (a *app) planWrites(d *discovery, keep []proposal, remove []removal) (*disc
 			continue
 		}
 		p.clusters = append(p.clusters, c)
-		if !usedProfile[c.Profile] {
-			usedProfile[c.Profile] = true
-			p.why[c.Profile] = "cluster " + c.Name + " signs in with it"
-		}
+		uses.add(c.Profile, "cluster "+c.Name)
 	}
+	uses.includeSources(d.aws)
+	listed := map[string]bool{}
 	for _, pr := range d.planned {
+		listed[pr.Name] = true
 		old := d.aws.Profiles[pr.Name]
 		switch {
-		case usedProfile[pr.Name] || d.unread[pr.Name]:
+		case len(uses[pr.Name]) > 0 || d.unread[pr.Name]:
 			p.block = append(p.block, pr)
 			if d.added[pr.Name] {
 				p.added = append(p.added, pr.Name)
+				if len(uses[pr.Name]) > 0 && !slices.ContainsFunc(keep, func(c proposal) bool { return c.profile == pr.Name }) {
+					p.why[pr.Name] = "used by " + uses[pr.Name][0]
+				}
 			}
 		case old != nil && old.Managed:
 			p.removed = append(p.removed, pr.Name)
@@ -119,26 +118,21 @@ func (a *app) planWrites(d *discovery, keep []proposal, remove []removal) (*disc
 			p.unused++
 		}
 	}
-	// The profile of a context kept though its role is gone stays as it is, where it is.
+	// Choosing a profile for a pair does not replace the exact names others use.
+	// Older names still in use stay in their original order, even when AWS no
+	// longer offers their role.
 	kept := false
-	for _, name := range d.gone {
-		if staleProfile[name] {
-			p.block, kept = append(p.block, d.aws.Profiles[name]), true
-		} else {
-			p.goneProfiles = append(p.goneProfiles, name)
-		}
-	}
-	// A block profile for a role a profile of the person's own now covers is never planned, yet the
-	// new block leaves it out: say so, so the plan is all that is written.
-	listed := map[string]bool{}
-	for _, pr := range p.block {
-		listed[pr.Name] = true
-	}
-	for _, n := range append(append([]string(nil), p.removed...), p.goneProfiles...) {
-		listed[n] = true
-	}
 	for _, n := range d.aws.Order {
-		if pr := d.aws.Profiles[n]; pr.Managed && !listed[n] {
+		pr := d.aws.Profiles[n]
+		if !pr.Managed || listed[n] {
+			continue
+		}
+		switch {
+		case len(uses[n]) > 0:
+			p.block, kept = append(p.block, pr), true
+		case slices.Contains(d.gone, n):
+			p.goneProfiles = append(p.goneProfiles, n)
+		default:
 			p.removed = append(p.removed, n)
 		}
 	}

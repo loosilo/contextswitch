@@ -846,3 +846,28 @@ func TestHereCallsEmptyKubectlNone(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+type longProductionRole struct{ hereFixture }
+
+func (longProductionRole) Bring(name string) HereTerminal {
+	return HereTerminal{Name: name, Production: true, Lanes: []HereLane{
+		{Label: "AWS", Value: "acme-payments-production", Role: "AdministratorAccess", Check: true, Note: "7h41m left"},
+		{Label: "AWS_SESSION_EXPIRATION", Value: "2026-12-24T18:00:00Z"},
+	}}
+}
+
+func TestProductionConfirmShowsTheWholeRoleAt60Columns(t *testing.T) {
+	m := newTestHere(60, longProductionRole{})
+	key(m, "1")
+	s := screen(m)
+	for _, want := range []string{"acme-payments-production", "AdministratorAccess", "production", "Why are you switching?"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the confirm lacks %q:\n%s", want, s)
+		}
+	}
+	for _, line := range strings.Split(s, "\n") {
+		if width := ansi.StringWidth(line); width > 60 {
+			t.Errorf("line width %d: %q", width, line)
+		}
+	}
+}

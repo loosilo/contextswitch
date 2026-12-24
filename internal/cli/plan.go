@@ -70,6 +70,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	p.settings = s
 	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
 	p.input.Owner = func(key string) string { return a.owner(f, key) }
+	p.input.AWSProfileBackup = a.awsProfileBackupSession
 	for _, pl := range a.reg.List {
 		if len(quiet) > 0 && quiet[0] {
 			if _, theirs := pl.(*plugins.External); theirs || pl.Name() == "secrets" {

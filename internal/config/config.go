@@ -59,6 +59,11 @@ func DefaultPath(home string) string {
 	if p := os.Getenv("COSWITCH_CONFIG"); p != "" {
 		return p
 	}
+	return SelectedPath(home)
+}
+
+// SelectedPath is the config.yaml selected during init, regardless of COSWITCH_CONFIG.
+func SelectedPath(home string) string {
 	path := filepath.Join(Dir(home), "config.yaml")
 	if target, err := os.Readlink(path); err == nil {
 		if filepath.IsAbs(target) {

@@ -78,8 +78,8 @@ Then it prints the plan and asks once before writing:
 In the sessions it reads, profiles and clusters an earlier discover wrote that
 no context uses any more are removed, and the plan lists them; those of other
 sessions stay as they are. Each file is copied to
-~/.local/state/coswitch/backups first, and --undo puts back the copies of the
-last discover.
+~/.local/state/coswitch/backups first. --undo puts back the copies of the last
+discover if the files still match and the profiles it removes are unused.
 
 When a session's accounts cannot be listed, discover stops before the plan:
 nothing is written. Failed sign-in or refused listing exits 4; a successful
@@ -180,6 +180,13 @@ func (a *app) discover(o discoverOpts) error {
 		return err
 	}
 
+	configs, err := a.discoverConfigs()
+	if err != nil {
+		return err
+	}
+	if err := a.restoreProfiles(d, configs); err != nil {
+		return err
+	}
 	pairs := a.pairs(d)
 	asked := interactive && !o.yes && !o.dryRun && len(pairs) > 0
 	create, remove := a.contextsFor(d, pairs, o.name, asked)
@@ -399,7 +406,19 @@ func (a *app) readClusters(d *discovery) error {
 	}
 	scan := aws.Scan{Read: map[string]bool{}}
 	if accounts := uniqueAccounts(d.accounts); len(accounts) > 0 {
-		full, err := d.aws.WithBlock(d.planned)
+		// A user's profile may sign in through one of ours, even if a different
+		// profile was selected for that role in this run.
+		profiles := append([]*aws.Profile(nil), d.planned...)
+		planned := map[string]bool{}
+		for _, p := range profiles {
+			planned[p.Name] = true
+		}
+		for _, name := range d.aws.Order {
+			if p := d.aws.Profiles[name]; p.Managed && !planned[name] {
+				profiles = append(profiles, p)
+			}
+		}
+		full, err := d.aws.WithBlock(profiles)
 		if err != nil {
 			return err
 		}
@@ -503,7 +522,11 @@ func (a *app) warnGone(res found) {
 // settingsOf is a context's settings as `use` applies them: with what it extends, and ${...}
 // filled in.
 func (a *app) settingsOf(name string) config.Settings {
-	s := a.savedSettings(name)
+	return a.settingsIn(a.cfg, name)
+}
+
+func (a *app) settingsIn(cfg *config.Config, name string) config.Settings {
+	_, s, _ := cfg.Resolve(name) // the config has already checked inheritance
 	if e, err := config.Expand(s, name, a.reg.Resolve, a.state.BaseLookup(a.lookup)); err == nil {
 		return e
 	}

@@ -16,14 +16,15 @@ import (
 )
 
 type Profile struct {
-	Name      string
-	Session   string // sso_session
-	StartURL  string // sso_start_url, on profiles without a session
-	AccountID string
-	Role      string
-	Region    string
-	Account   string // account name, kept in a comment by discover
-	Managed   bool   // inside coswitch's block
+	Name          string
+	Session       string // sso_session
+	StartURL      string // sso_start_url, on profiles without a session
+	AccountID     string
+	Role          string
+	Region        string
+	Account       string // account name, kept in a comment by discover
+	Managed       bool   // inside coswitch's block
+	SourceProfile string // source_profile for a role that uses another profile's credentials
 }
 
 // ReadOnly is a role whose name says it only reads, such as ReadOnly or ReadOnlyAccess.
@@ -55,12 +56,17 @@ func ConfigPath(home string) string {
 
 // Load reads the config. A missing file is an empty config.
 func Load(home string) (*Config, error) {
-	c := &Config{Path: ConfigPath(home), Profiles: map[string]*Profile{}, Sessions: map[string]*Session{}}
-	raw, err := os.ReadFile(c.Path)
+	path := ConfigPath(home)
+	raw, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	c.raw = raw
+	return Parse(path, raw)
+}
+
+// Parse reads an AWS config snapshot, such as a copy made before discover.
+func Parse(path string, raw []byte) (*Config, error) {
+	c := &Config{Path: path, Profiles: map[string]*Profile{}, Sessions: map[string]*Session{}, raw: raw}
 	var prof *Profile
 	var sess *Session
 	managed := false
@@ -112,6 +118,8 @@ func Load(home string) (*Config, error) {
 					prof.Role = v
 				case "region":
 					prof.Region = v
+				case "source_profile":
+					prof.SourceProfile = v
 				}
 			}
 			if sess != nil {
@@ -200,6 +208,9 @@ func (c *Config) WithBlock(profiles []*Profile) ([]byte, error) {
 		fmt.Fprintf(&block, "sso_session = %s\nsso_account_id = %s\nsso_role_name = %s\n", p.Session, p.AccountID, p.Role)
 		if p.Region != "" {
 			fmt.Fprintf(&block, "region = %s\n", p.Region)
+		}
+		if p.SourceProfile != "" {
+			fmt.Fprintf(&block, "source_profile = %s\n", p.SourceProfile)
 		}
 	}
 	block.WriteString(blockEnd + "\n")

@@ -34,6 +34,11 @@ func TestKubernetesOwnsNamespaceQuestion(t *testing.T) {
 			if err := os.WriteFile(live, data, 0600); err != nil {
 				t.Fatal(err)
 			}
+			// The shared file a terminal lists after its own: it defines the cluster and user, or kubectl refuses the context.
+			shared := filepath.Join(w.Home, "shared.yaml")
+			if err := os.WriteFile(shared, []byte("clusters:\n- {name: dev, cluster: {server: https://127.0.0.1:6443}}\nusers:\n- {name: dev, user: {}}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			before := map[string]string{"kubernetes.context": "dev", "kubernetes.namespace": "orders"}
 			after := maps.Clone(before)
 			after["kubernetes.namespace"] = "payments"
@@ -42,7 +47,7 @@ func TestKubernetesOwnsNamespaceQuestion(t *testing.T) {
 			overrides := map[string]string{"kubernetes.namespace": "payments"}
 			asked := false
 			got := questioner.AskSet(&SetChange{Before: before, After: after, Overrides: overrides, Plan: func() (*Input, *Effect, error) { return in, &effect, nil },
-				Lookup: func(string) (string, bool) { return live, true },
+				Lookup: func(string) (string, bool) { return live + string(filepath.ListSeparator) + shared, true },
 				Ask: func(prompt string, def bool) bool {
 					asked = true
 					wantPrompt := "kubectl in this terminal uses namespace manual. Move it to namespace payments as well? [Y/n] "

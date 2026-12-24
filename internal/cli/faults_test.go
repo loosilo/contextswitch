@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,5 +63,58 @@ func TestDiscoverSaysWhenSigningInLeftNoToken(t *testing.T) {
 				t.Errorf("said:\n%s", said)
 			}
 		})
+	}
+}
+
+// kubectl rejects a current-context that names no context, or one whose cluster or user is gone.
+func TestHereShowsNoClusterThatKubectlWouldReject(t *testing.T) {
+	for name, current := range map[string]string{
+		"no such context": "current-context: gone\n",
+		"no such cluster": "current-context: orphan\ncontexts:\n- {name: orphan, context: {cluster: deleted, user: u}}\nusers:\n- {name: u, user: {}}\n",
+		"no such user":    "current-context: orphan\ncontexts:\n- {name: orphan, context: {cluster: c, user: deleted}}\nclusters:\n- {name: c, cluster: {server: 'https://localhost:1'}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newHereWorld(t)
+			path := filepath.Join(w.a.home, ".kube", "config")
+			if err := os.WriteFile(path, []byte("apiVersion: v1\nkind: Config\n"+current), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if l := lane(t, w.a.hereTerminal().Lanes, "kubectl"); l.Value != "" || l.Note != "" {
+				t.Errorf("kubectl = %+v", l)
+			}
+		})
+	}
+}
+
+func TestTakeCompletesLanesThenTheContextsThatHaveThem(t *testing.T) {
+	complete := func(args ...string) []string {
+		w := newHereWorld(t)
+		out := w.a.stderr.(*bytes.Buffer)
+		root := w.a.commands()
+		root.SetArgs(append([]string{"__complete", "take"}, args...))
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, line := range strings.Split(out.String(), "\n") {
+			if line != "" && !strings.HasPrefix(line, ":") && !strings.HasPrefix(line, "Completion ended") {
+				name, _, _ := strings.Cut(line, "\t")
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{""}, []string{"aws", "kubectl"}},
+		{[]string{"aws", ""}, []string{"checkout-staging", "checkout-prod"}},
+		{[]string{"kubectl", ""}, []string{"checkout-staging", "checkout-prod", "ledger"}},
+		{[]string{"aws", "ledger", ""}, nil},
+	} {
+		if got := complete(c.args...); !slices.Equal(got, c.want) {
+			t.Errorf("take %q offers %q, want %q", c.args, got, c.want)
+		}
 	}
 }

@@ -29,6 +29,7 @@ type Files struct {
 	Order    []string
 	Current  string
 	Users    map[string]map[string]any
+	Clusters map[string]bool
 }
 
 type config struct {
@@ -71,7 +72,7 @@ func Shared(kubeconfig, home string) []string {
 
 // Read merges the files that exist; the others are skipped, as kubectl skips them.
 func Read(paths []string) Files {
-	f := Files{Paths: paths, Contexts: map[string]Context{}, Users: map[string]map[string]any{}}
+	f := Files{Paths: paths, Contexts: map[string]Context{}, Users: map[string]map[string]any{}, Clusters: map[string]bool{}}
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -89,6 +90,9 @@ func Read(paths []string) Files {
 				f.Contexts[x.Name] = Context{x.Name, x.Context.Cluster, x.Context.User, x.Context.Namespace, p}
 				f.Order = append(f.Order, x.Name)
 			}
+		}
+		for _, x := range c.Clusters {
+			f.Clusters[x.Name] = true
 		}
 		for _, u := range c.Users {
 			if _, ok := f.Users[u.Name]; !ok {
@@ -263,12 +267,17 @@ func orNone(s string) string {
 }
 
 // Using is what kubectl uses with these files: the current context and its namespace ("default"
-// when the context names none), merged as kubectl merges them.
+// when the context names none), merged as kubectl merges them. A current-context that names no
+// context, or one whose cluster or user no file defines, is one kubectl refuses: ok is then false.
 func (f Files) Using() (context, namespace string, ok bool) {
-	if f.Current == "" {
+	current, found := f.Contexts[f.Current]
+	if f.Current == "" || !found || current.Cluster != "" && !f.Clusters[current.Cluster] {
 		return "", "", false
 	}
-	ns := f.Contexts[f.Current].Namespace
+	if _, defined := f.Users[current.User]; current.User != "" && !defined {
+		return "", "", false
+	}
+	ns := current.Namespace
 	if ns == "" {
 		ns = "default"
 	}

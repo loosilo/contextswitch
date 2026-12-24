@@ -100,13 +100,13 @@ func secretArg(arg string) bool {
 // typed.
 func redact(message string, args []string) string {
 	for _, arg := range args {
-		name, value, _ := strings.Cut(arg, "=")
-		if !secretArg(arg) || value == "" {
+		if _, value, _ := strings.Cut(arg, "="); !secretArg(arg) || value == "" {
 			continue
 		}
-		quoted := strconv.Quote(value) // as %q writes it
-		for _, v := range []string{value, quoted[1 : len(quoted)-1]} {
-			message = strings.ReplaceAll(message, name+"="+v, name+"="+mask)
+		quoted := strconv.Quote(arg) // as %q writes it: the name is escaped too
+		for _, form := range []string{arg, quoted[1 : len(quoted)-1]} {
+			name, _, _ := strings.Cut(form, "=")
+			message = strings.ReplaceAll(message, form, name+"="+mask)
 		}
 	}
 	return message

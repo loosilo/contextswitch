@@ -286,3 +286,31 @@ func TestDoctorShortensContextsPath(t *testing.T) {
 		})
 	}
 }
+
+func TestDoctorSaysWhenAToolTimesOut(t *testing.T) {
+	bin := t.TempDir()
+	// The sleep is a child, as under a wrapper script: it keeps the output open after aws is killed.
+	for name, body := range map[string]string{"aws": "/bin/sleep 20\n", "kubectl": "echo ok\n"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var out bytes.Buffer
+	a := &app{home: t.TempDir(), stdout: &out, stderr: &out, reg: plugins.NewRegistry(nil)}
+	cmd := a.commands()
+	cmd.SetArgs([]string{"doctor"})
+	start := time.Now()
+	if err := cmd.ExecuteContext(ctx); err == nil {
+		t.Fatal("doctor passed with an aws that never answers")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("doctor waited %s for a killed tool's child", took)
+	}
+	want := "!   aws: `aws --version` timed out after 5 seconds; a first start can be slow, so run coswitch doctor again\n    run: time aws --version\n"
+	if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "aws: missing") {
+		t.Fatalf("want %q in:\n%s", want, out.String())
+	}
+}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -193,15 +194,22 @@ func (a *app) rcCheck() (bool, string, string) {
 }
 
 func toolCheck(ctx context.Context, name string, args ...string) (bool, string, string) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	const limit = 5 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second // a child of a killed wrapper keeps the output open
+	out, err := cmd.CombinedOutput()
 	ok := err == nil
 	if name == "aws" {
 		ok = ok && strings.HasPrefix(strings.TrimSpace(string(out)), "aws-cli/2.")
 	}
 	if ok {
 		return true, name + ": " + strings.Join(strings.Fields(string(out)), " "), ""
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		run := name + " " + strings.Join(args, " ")
+		return false, fmt.Sprintf("%s: `%s` timed out after %.0f seconds; a first start can be slow, so run coswitch doctor again", name, run, limit.Seconds()), "time " + run
 	}
 	description := name + ": missing or unusable"
 	if name == "aws" {

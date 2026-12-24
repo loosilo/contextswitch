@@ -129,7 +129,7 @@ func Main(args []string) int {
 	case errors.As(err, &exit):
 		return int(exit)
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "coswitch: "+err.Error())
+		fmt.Fprintln(os.Stderr, "coswitch: "+redact(err.Error(), args))
 		return 1
 	}
 	return 0
@@ -212,7 +212,7 @@ func helpCmd(root *cobra.Command) *cobra.Command {
 				if target == nil {
 					target, rest = root, args
 				}
-				cmd.PrintErrln("coswitch: " + unknownUnder(target, rest, strings.Join(args, " ")).Error())
+				cmd.PrintErrln("coswitch: " + redact(unknownUnder(target, rest, strings.Join(args, " ")).Error(), args))
 			}
 			target.InitDefaultHelpFlag()
 			return target.Help()

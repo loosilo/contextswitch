@@ -183,7 +183,7 @@ func (a *app) source(p *plan, from string) string {
 		return "this context has no kubectl lane" // nothing in it is called kubernetes.context
 	}
 	s := from
-	if raw := p.raw[from]; len(config.Refs(raw)) > 0 {
+	if raw := a.writtenSetting(from, p.frame.Context, p.raw); raw != mask && len(config.Refs(raw)) > 0 {
 		s += " = " + raw
 	}
 	if note := p.effect.Notes[from]; note != "" {

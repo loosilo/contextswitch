@@ -44,8 +44,19 @@ an item for NAME, that item gets the new value.`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if typed, _, ok := strings.Cut(name, "="); ok {
+				if !plugins.IsVariable(typed) {
+					typed = "NAME"
+				}
+				repair := "coswitch secret set " + typed
+				if context != "" {
+					repair += " --context " + shellWord(context)
+				}
+				return fmt.Errorf("secret set takes the name only, and asks for the value\nrun `%s`", repair)
+			}
 			if !plugins.IsVariable(name) {
-				return fmt.Errorf("%s is not a variable name; use UPPER_CASE, like DB_PASSWORD", name)
+				// Not quoted: what was typed here may be the secret itself.
+				return errors.New("that is not a variable name; use UPPER_CASE, like DB_PASSWORD")
 			}
 			ctx, store, err := a.secretTarget(context)
 			if err != nil {

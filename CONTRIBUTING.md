@@ -8,9 +8,9 @@ A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md)
 | Path | What it is |
 | --- | --- |
 | `internal/plugins/` | One file per part of a context (`aws.go`, `kubernetes.go`, `versions.go`, ...), all behind the `Plugin` interface in `plugin.go`. `external.go` runs your own plugins |
-| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `lanes.go` (lane, take), `show.go` (show, list), `history.go`, `run.go`, `edit.go`, `secret.go`, `init.go`, `doctor.go`, `discover.go` (with `discover_contexts.go`, the names it gives, `discover_plan.go`, what it would write and its printing, and `undo.go`, its backups and `--undo`). `here.go` feeds Here, the screen. `plan.go` turns a context into changes, `transition.go` moves the terminal there, `terminal_files.go` writes and removes the terminal's files, `print.go` prints them |
+| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `lanes.go` (lane, take), `show.go` (show, list), `history.go`, `run.go`, `edit.go`, `secret.go`, `init.go`, `doctor.go`, `discover.go` (with `discover_contexts.go`, the names it gives, `discover_plan.go`, what it would write and its printing, and `undo.go`, its backups and `--undo`). `here.go` feeds Here, the screen, and `here_edit.go` its form. `plan.go` turns a context into changes, `transition.go` moves the terminal there, `terminal_files.go` writes and removes the terminal's files, `print.go` prints them |
 | `internal/config/` | Reads and edits `config.yaml`, and fills in `${...}` |
-| `internal/terminal/` | A terminal's state (kept in its own `COSWITCH_STATE` variable) and the shell function |
+| `internal/terminal/` | A terminal's state (kept in its own `COSWITCH_STATE` variable), the lane rules (`lanes.go`), the shell function and the shell startup files (`shell_setup.go`) |
 | `internal/aws/`, `internal/kube/` | The AWS CLI's files and SSO discovery; kubeconfig files |
 | `internal/secret/` | The macOS Keychain and Secret Service |
 | `internal/ui/` | Here (`here.go`, `here_lane.go`), its form for a context (`edit.go`) and the list you pick from (`pick.go`) |

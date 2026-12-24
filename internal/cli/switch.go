@@ -41,6 +41,9 @@ reason; one with expires: 1h switches back after that long.`,
 				name, args = args[0], args[1:]
 			}
 			if name == "" && len(args) > 0 {
+				if slices.ContainsFunc(args, secretArg) {
+					return fmt.Errorf("use takes a context before key=value; `coswitch list` shows them\nto change only this terminal's settings, run the same command with set in place of use")
+				}
 				quoted := make([]string, len(args))
 				for i, arg := range args {
 					quoted[i] = shellWord(arg)

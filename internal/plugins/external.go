@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 // External is a plugin the user wrote: an executable in ~/.config/coswitch/plugins, or coswitch-<name>
@@ -65,13 +67,14 @@ func (e *External) Apply(in *Input, out *Effect) error {
 	if len(settings) == 1 {
 		from += "." + settings[0].Key
 	}
-	for _, line := range strings.Split(string(b), "\n") {
+	for i, line := range strings.Split(string(b), "\n") {
 		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok || !IsVariable(k) {
-			return fmt.Errorf("plugin %s printed %q; each line must be NAME=value", e.name, line)
+			// The line is not quoted: what a plugin prints is often a secret.
+			return fmt.Errorf("plugin %s printed a line that is not NAME=value (line %d of its output)\nrun `%s apply` to see what it prints", e.name, i+1, terminal.Quote(e.path))
 		}
 		out.Set(k, v, from)
 	}

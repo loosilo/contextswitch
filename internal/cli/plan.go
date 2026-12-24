@@ -65,7 +65,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	p.raw = f.SettingsWithOverrides(p.saved)
 	s, err := config.Expand(p.raw, f.Context, a.reg.Resolve, base)
 	if err != nil {
-		return nil, inContext(f.Context, err)
+		return nil, inContext(f.Context, a.expandError(f, err))
 	}
 	p.settings = s
 	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
@@ -78,7 +78,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 			}
 		}
 		if err := pl.Apply(p.input, &p.effect); err != nil {
-			return nil, inContext(f.Context, err)
+			return nil, inContext(f.Context, a.scrub(p, err))
 		}
 	}
 	if context, _, managed := p.plannedKube(); managed && context == "" {

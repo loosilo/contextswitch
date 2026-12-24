@@ -61,3 +61,16 @@ func TestTerminalFilesStayInTheStateDir(t *testing.T) {
 		}
 	}
 }
+
+// Only the typed NAME=value is masked: a one-letter value must not eat into coswitch's own words.
+func TestRedactMasksTheTypedArgumentAlone(t *testing.T) {
+	args := []string{"use", "API_TOKEN=v"}
+	for in, want := range map[string]string{
+		"use takes a context before key=value": "use takes a context before key=value",
+		`"API_TOKEN=v" is not a context`:       `"API_TOKEN=••••••" is not a context`,
+	} {
+		if got := redact(in, args); got != want {
+			t.Errorf("redact(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -276,7 +277,7 @@ func (d *editData) Save(draft ui.EditDraft) error {
 	}
 	for name := range draft.Secrets {
 		if !plugins.IsVariable(name) {
-			return fmt.Errorf("%s is not a variable name", name)
+			return errors.New("a secret has a name that is not a variable name; use UPPER_CASE, like DB_PASSWORD")
 		}
 		cfg.Unset(draft.Name, "env."+name)
 	}

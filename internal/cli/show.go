@@ -68,8 +68,8 @@ func (a *app) rows(p *plan) []settingRow {
 	var out []settingRow
 	add := func(k string) {
 		r := settingRow{Key: k, Value: p.shown(k, p.settings[k]), Note: p.effect.Notes[k]}
-		if len(config.Refs(p.raw[k])) > 0 {
-			r.Written = p.raw[k] // as written, ${...} shows no value
+		if w := a.writtenSetting(k, p.frame.Context, p.raw); w != mask && len(config.Refs(w)) > 0 {
+			r.Written = w
 		}
 		if _, ok := p.frame.Set[k]; ok {
 			r.Changed, r.Saved, r.From = true, p.shown(k, p.saved[k]), p.frame.Lanes[terminal.LaneOfSetting(k)]
@@ -300,8 +300,12 @@ func (a *app) listCmd() *cobra.Command {
 				var out []map[string]any
 				for _, n := range a.cfg.Order {
 					ctx, s, _ := a.cfg.Resolve(n)
+					shown := config.Settings{} // s stays as written: each value is expanded against it
+					for k := range s {
+						shown[k] = a.writtenSetting(k, n, s)
+					}
 					out = append(out, map[string]any{"name": n, "description": ctx.Description, "extends": ctx.Extends,
-						"confirm": ctx.Confirm, "settings": s, "current": n == a.state.Context})
+						"confirm": ctx.Confirm, "settings": shown, "current": n == a.state.Context})
 				}
 				return a.json(out)
 			}

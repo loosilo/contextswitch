@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -106,10 +108,30 @@ func (c *Config) errorf(n *yaml.Node, format string, a ...any) error {
 	return fmt.Errorf("%s:%d: %s", c.Path, n.Line, fmt.Sprintf(format, a...))
 }
 
+// syntaxError is the YAML library's error without anything it quotes from the file. It quotes one
+// thing while reading the text: the name after a *, which is a password when one starts with * and
+// has no quotes.
+func (c *Config) syntaxError(b []byte, err error) error {
+	message := strings.TrimPrefix(err.Error(), "yaml: ")
+	name, ok := strings.CutPrefix(message, "unknown anchor '")
+	if !ok {
+		return fmt.Errorf("%s: %s", c.Path, message)
+	}
+	name = strings.TrimSuffix(name, "' referenced")
+	// The library gives no line: it is the first * with that name that is not inside quotes or a word.
+	at := regexp.MustCompile(`(?m)(^|[\s\[{,])\*` + regexp.QuoteMeta(name) + `($|[\s\]},])`).FindIndex(b)
+	where := c.Path
+	if at != nil {
+		star := at[0] + bytes.IndexByte(b[at[0]:], '*')
+		where += ":" + strconv.Itoa(1+bytes.Count(b[:star], []byte("\n")))
+	}
+	return fmt.Errorf("%s: a value that starts with `*` needs quotes, as in '*…'; without them YAML reads it as a reference to nothing", where)
+}
+
 func (c *Config) parse(b []byte) error {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(b, &doc); err != nil {
-		return fmt.Errorf("%s: %s", c.Path, strings.TrimPrefix(err.Error(), "yaml: "))
+		return c.syntaxError(b, err)
 	}
 	c.doc = &doc
 	if len(doc.Content) == 0 {

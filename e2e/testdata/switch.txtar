@@ -20,8 +20,14 @@ stdout '^== orders dev$'
 stdout '^coswitch is off in this terminal; every variable is as it was before.$'
 stdout '^  - ~/.local/state/coswitch/kube/\$\$.yaml +removed, nothing needs it now$'
 stdout '^== same$'
+# The harness writes $$ for the shell's process ID after the columns are laid out, so the gap on those
+# lines follows the ID's length. Every other line is compared as printed.
+cp stdout zsh.raw
+exec sed '/kube\/\$\$\.yaml/s/   */   /g' zsh.raw
 cp stdout zsh.out
 terminal bash switch.sh
+cp stdout bash.raw
+exec sed '/kube\/\$\$\.yaml/s/   */   /g' bash.raw
 cmp stdout zsh.out
 cmp home/.kube/config kube.before
 
@@ -94,4 +100,7 @@ contexts:
       python: "3.11"
     env:
       APP_NAMESPACE: ${kubernetes.namespace}
+      # Its "was" line is the widest aligned row. Without it the kubeconfig's row, whose length
+      # follows the shell's process ID, sets the column, and zsh and bash can differ by a space.
+      APP_OWNER: payments-platform-team@example.com
   plain: {env: {A: b}}

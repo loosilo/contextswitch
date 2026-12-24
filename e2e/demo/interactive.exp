@@ -1,6 +1,7 @@
 #!/usr/bin/expect -f
 # The namespace picker and Here in a real terminal. Run from the repository, after e2e/sandbox.sh:
 #   REC=/tmp/rec expect e2e/demo/interactive.exp && go run ./e2e/render /tmp/rec/a.raw /tmp/rec/frames
+# The sandbox's config needs a context acme-dev with a kubectl context whose namespaces can be listed.
 source [file dirname [info script]]/lib.tcl
 
 term a
@@ -11,6 +12,8 @@ quiet a
 frame a namespace-picker
 keys a "pay"
 frame a namespace-filtered
+send -i $terms(a) "\r"
+wait_for a "as well"
 send -i $terms(a) "\r"
 wait_prompt a
 frame a namespace-set

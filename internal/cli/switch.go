@@ -116,7 +116,7 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 			o.repair, o.again = true, a.state.Drift(a.lookup)
 		}
 	}
-	if err := a.switchTo("use", f, o); err != nil {
+	if err := a.switchTo(f, o); err != nil {
 		return err
 	}
 	a.logHistory("use", f)
@@ -292,7 +292,7 @@ func (a *app) set(set map[string]string, order []string) error {
 	if maps.Equal(cur.Set, next.Set) {
 		// Nothing to change in the settings, but what they drive may have drifted: set it again, and
 		// say so only if something was off.
-		return a.switchTo("set", next, switchOpts{header: header, quiet: true})
+		return a.switchTo(next, switchOpts{header: header, quiet: true})
 	}
 	header = append(header, a.askPlugins(cur, next, saved)...)
 	footer := "No context: these settings live in this terminal only. Undo: coswitch back. Keep them as a context: coswitch save NAME"
@@ -301,7 +301,7 @@ func (a *app) set(set map[string]string, order []string) error {
 	} else if cur.Context != "" {
 		footer = fmt.Sprintf("%s is unchanged in %s. Undo: coswitch back. Keep: coswitch save", cur.Context, a.short(a.cfg.Path))
 	}
-	return a.switchTo("set", next, switchOpts{push: true, header: header, footer: []string{footer}})
+	return a.switchTo(next, switchOpts{push: true, header: header, footer: []string{footer}})
 }
 
 // askPlugins lets plugins ask about a set before applying its effect.
@@ -448,7 +448,7 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 	if report != nil { // the lanes it lists say what is as saved
 		footer = nil
 	}
-	return a.switchTo("reset", next, switchOpts{push: !sameFrame(cur, next), enter: all, header: header, footer: footer, quiet: len(lanes)+len(keys) == 0, report: report})
+	return a.switchTo(next, switchOpts{push: !sameFrame(cur, next), enter: all, header: header, footer: footer, quiet: len(lanes)+len(keys) == 0, report: report})
 }
 
 func (a *app) saveCmd() *cobra.Command {
@@ -580,7 +580,7 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		return err
 	}
 	next := terminal.Frame{Context: target, At: time.Now().Unix(), Reason: cur.Reason, Expires: cur.Expires}
-	return a.switchTo("save", next, switchOpts{push: isNew, header: lines, quiet: true})
+	return a.switchTo(next, switchOpts{push: isNew, header: lines, quiet: true})
 }
 
 func (a *app) backCmd() *cobra.Command {
@@ -608,7 +608,7 @@ func (a *app) backCmd() *cobra.Command {
 			if expired {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
-			if err := a.switchTo("back", prev, switchOpts{header: []string{header}}); err != nil {
+			if err := a.switchTo(prev, switchOpts{header: []string{header}}); err != nil {
 				if !expired {
 					return err
 				}
@@ -683,8 +683,8 @@ func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string) (key
 	if err != nil {
 		return "", ""
 	}
-	_, used, ok := a.wantKube(p)
-	if !ok {
+	context, used, ok := p.plannedKube()
+	if !ok || context == "" {
 		return "", ""
 	}
 	child := maps.Clone(saved) // what the new context resolves to, before this is written

@@ -85,7 +85,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 			return nil, inContext(f.Context, err)
 		}
 	}
-	if context, _, managed := a.plannedKube(p); managed && context == "" {
+	if context, _, managed := p.plannedKube(); managed && context == "" {
 		owned := (plugins.Kubernetes{}).Kubeconfig(p.input)
 		for _, v := range p.effect.Vars {
 			unsafe := false
@@ -249,7 +249,7 @@ func (a *app) parseAssignments(args []string) (config.Settings, []string, error)
 }
 
 // plannedKube includes an owned empty config: it deliberately blocks shared-file fallback.
-func (a *app) plannedKube(p *plan) (context, namespace string, ok bool) {
+func (p *plan) plannedKube() (context, namespace string, ok bool) {
 	file := (plugins.Kubernetes{}).Kubeconfig(p.input)
 	for _, f := range p.effect.Files {
 		if f.Path == file {
@@ -262,10 +262,4 @@ func (a *app) plannedKube(p *plan) (context, namespace string, ok bool) {
 		}
 	}
 	return "", "", false
-}
-
-// wantKube excludes an owned empty config when saving a namespace.
-func (a *app) wantKube(p *plan) (context, namespace string, ok bool) {
-	context, namespace, ok = a.plannedKube(p)
-	return context, namespace, ok && context != ""
 }

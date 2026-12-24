@@ -23,6 +23,12 @@ func (a *app) paint(code, s string) string {
 
 func (a *app) dim(s string) string { return a.paint("2", s) }
 
+func (a *app) printLines(lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(a.stderr, line)
+	}
+}
+
 // printChanges prints one line per variable and file that changed, each with the setting behind it.
 // Variables one setting sets to the same value (AWS_REGION and AWS_DEFAULT_REGION) share a line.
 //
@@ -364,4 +370,11 @@ type hereReport struct {
 	lanes      []ui.HereLane
 	again      []string // what a switch to the context the terminal has already set right
 	repair     bool     // it is such a switch, so the files it rewrites are told too
+}
+
+func hereReportFor(title string, t ui.HereTerminal) *hereReport {
+	if t.Problem != "" {
+		return nil
+	}
+	return &hereReport{title: title, production: t.Production, lanes: t.Lanes}
 }

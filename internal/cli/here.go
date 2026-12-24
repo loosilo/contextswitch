@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -35,22 +33,16 @@ func (a *app) here(reason string) error {
 		if err != nil {
 			return err
 		}
+		if res.Reason == "" {
+			res.Reason = reason
+		}
 		switch res.Action {
 		case "use":
-			if res.Reason == "" {
-				res.Reason = reason
-			}
 			return a.useAs(res.Context, nil, res.Reason, d.report("Switched to "+res.Context, res.Context))
 		case "take":
-			if res.Reason == "" {
-				res.Reason = reason
-			}
 			c := ui.HereContext{Name: res.Context}
 			return a.takeAs(res.Lane, res.Context, res.Reason, d.reportLane("Took "+res.Lane+" from "+res.Context, res.Lane, c))
 		case "lane":
-			if res.Reason == "" {
-				res.Reason = reason
-			}
 			c := ui.HereContext{Name: res.Value, Kind: "value"}
 			return a.laneAs(res.Lane, res.Value, "", res.Reason, d.reportLane("Switched "+res.Lane+" alone", res.Lane, c))
 		case "save":
@@ -94,11 +86,7 @@ func (d *hereData) report(title, context string) *hereReport {
 
 // reportFrame is report for a context with this terminal's own changes on it, as use key=value has.
 func (d *hereData) reportFrame(title string, f terminal.Frame) *hereReport {
-	t := d.bringFrame(f)
-	if t.Problem != "" {
-		return nil
-	}
-	return &hereReport{title: title, production: t.Production, lanes: t.Lanes}
+	return hereReportFor(title, d.bringFrame(f))
 }
 
 // droppedCredentials names the credential variables a switch unset, which no lane shows.
@@ -460,7 +448,7 @@ func (a *app) laneKube(p *plan) (context, namespace string, ok bool) {
 			return a.kubectlAfter(p)
 		}
 	}
-	return a.plannedKube(p)
+	return p.plannedKube()
 }
 
 // kubeconfigAfter is the kubeconfig files the terminal has after a switch to p that writes none: the
@@ -594,11 +582,7 @@ func (d *hereData) LaneChoices(lane string) []ui.HereContext {
 
 // reportLane is what is printed when Here ends in a lane switch: the lanes as the screen showed them.
 func (d *hereData) reportLane(title, lane string, c ui.HereContext) *hereReport {
-	t := d.BringLane(lane, c)
-	if t.Problem != "" {
-		return nil
-	}
-	return &hereReport{title: title, production: t.Production, lanes: t.Lanes}
+	return hereReportFor(title, d.BringLane(lane, c))
 }
 
 // CheckName says why a name cannot be the new context a mix is saved as: it has a space, which a
@@ -646,38 +630,16 @@ func (d *hereData) Contexts() (recent, all []ui.HereContext) {
 		}
 		byName[n] = c
 	}
-	for _, n := range d.used() {
+	for _, n := range a.recentContexts() {
 		if c, ok := byName[n]; ok && n != a.state.Context && len(recent) < 5 {
 			recent = append(recent, c)
 		}
 	}
-	for _, c := range recent {
-		all = append(all, c)
-	}
+	all = append(all, recent...)
 	for _, n := range slices.Sorted(maps.Keys(byName)) {
 		if !slices.ContainsFunc(recent, func(c ui.HereContext) bool { return c.Name == n }) {
 			all = append(all, byName[n])
 		}
 	}
 	return recent, all
-}
-
-// used is the contexts switched to, the last first, each once.
-func (d *hereData) used() []string {
-	file, err := os.Open(d.a.historyPath())
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-	var names []string
-	sc := bufio.NewScanner(file)
-	sc.Buffer(nil, 1<<20)
-	for sc.Scan() {
-		var e historyEntry
-		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Command == "use" && e.Context != "" {
-			names = append(slices.DeleteFunc(names, func(n string) bool { return n == e.Context }), e.Context)
-		}
-	}
-	slices.Reverse(names)
-	return names
 }

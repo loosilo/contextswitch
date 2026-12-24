@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -38,6 +40,37 @@ func (a *app) logHistory(command string, f terminal.Frame) {
 	}
 }
 
+// historyEntries skips malformed records. Readers choose the scanner's line limit.
+func historyEntries(sc *bufio.Scanner) iter.Seq[historyEntry] {
+	return func(yield func(historyEntry) bool) {
+		for sc.Scan() {
+			var entry historyEntry
+			if json.Unmarshal(sc.Bytes(), &entry) == nil && !yield(entry) {
+				return
+			}
+		}
+	}
+}
+
+// recentContexts lists contexts switched to, most recent first, each once.
+func (a *app) recentContexts() []string {
+	file, err := os.Open(a.historyPath())
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	var names []string
+	sc := bufio.NewScanner(file)
+	sc.Buffer(nil, 1<<20)
+	for e := range historyEntries(sc) {
+		if e.Command == "use" && e.Context != "" {
+			names = append(slices.DeleteFunc(names, func(n string) bool { return n == e.Context }), e.Context)
+		}
+	}
+	slices.Reverse(names)
+	return names
+}
+
 func (a *app) historyCmd() *cobra.Command {
 	var asJSON bool
 	var n int
@@ -56,14 +89,7 @@ func (a *app) historyCmd() *cobra.Command {
 				return err
 			}
 			defer file.Close()
-			var all []historyEntry
-			sc := bufio.NewScanner(file)
-			for sc.Scan() {
-				var e historyEntry
-				if json.Unmarshal(sc.Bytes(), &e) == nil {
-					all = append(all, e)
-				}
-			}
+			all := slices.Collect(historyEntries(bufio.NewScanner(file)))
 			if len(all) > n {
 				all = all[len(all)-n:]
 			}

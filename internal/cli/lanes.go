@@ -428,7 +428,7 @@ func (a *app) changeLane(command string, cur, next terminal.Frame, head []string
 	if cur.Context != "" {
 		foot = cur.Context + "'s other lanes and " + a.short(a.cfg.Path) + " are unchanged. Undo: coswitch back"
 	}
-	if err := a.switchTo(command, next, switchOpts{push: !sameFrame(cur, next), header: head, footer: []string{a.fit(foot)}, report: report}); err != nil {
+	if err := a.switchTo(next, switchOpts{push: !sameFrame(cur, next), header: head, footer: []string{a.fit(foot)}, report: report}); err != nil {
 		return err
 	}
 	a.logHistory(command, next)

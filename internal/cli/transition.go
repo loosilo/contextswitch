@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -23,8 +24,17 @@ type switchOpts struct {
 	repair bool        // for it: tell the files a repeat switch rewrites
 }
 
+func writeShellChanges(code *os.File, changes []terminal.Change, move *folderMove) error {
+	shell := terminal.Code(changes)
+	if move != nil {
+		shell += "cd " + terminal.Quote(move.to) + "\n"
+	}
+	_, err := code.WriteString(shell)
+	return err
+}
+
 // switchTo moves this terminal to frame f and prints what changed.
-func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
+func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 	code := shellCode()
 	if code == nil {
 		return a.needShell()
@@ -95,22 +105,13 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 		}
 		a.printReport(o.report, notes)
 	} else {
-		for _, h := range o.header {
-			fmt.Fprintln(a.stderr, h)
-		}
+		a.printLines(o.header)
 		if !o.quiet || len(files) > 0 || hasVisible(changes) || p.cd != nil {
 			a.printChanges(p, changes, files)
 		}
 	}
-	for _, f := range o.footer {
-		fmt.Fprintln(a.stderr, f)
-	}
-	shell := terminal.Code(changes)
-	if p.cd != nil {
-		shell += "cd " + terminal.Quote(p.cd.to) + "\n"
-	}
-	_, err = code.WriteString(shell)
-	return err
+	a.printLines(o.footer)
+	return writeShellChanges(code, changes, p.cd)
 }
 
 // off needs nothing but the terminal's own state: it works with a broken or missing config.
@@ -122,16 +123,13 @@ func (a *app) off(header []string) error {
 	a.state.Frame = terminal.Frame{}
 	a.state.Back = nil
 	changes := a.state.Apply(nil, nil, a.lookup)
-	for _, h := range header {
-		fmt.Fprintln(a.stderr, h)
-	}
+	a.printLines(header)
 	files := a.fileChanges(terminalID(), nil)
 	if err := a.applyFiles(files); err != nil {
 		return err
 	}
 	a.printChanges(&plan{}, changes, files)
-	_, err := code.WriteString(terminal.Code(changes))
-	return err
+	return writeShellChanges(code, changes, nil)
 }
 
 func hasVisible(changes []terminal.Change) bool {

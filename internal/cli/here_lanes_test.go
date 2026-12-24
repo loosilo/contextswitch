@@ -98,7 +98,7 @@ func TestAContextThatAsksWhyMakesItsOwnProfileAndClusterProductionWhateverTheyAr
 func TestAProductionClusterTypedByHandGuardsTheMixSoSaveCannotCarryItWithoutConfirm(t *testing.T) {
 	w := newHereWorld(t)
 	cur := terminal.Frame{Context: "checkout-staging"}
-	byHand := setLane(cur, "kubectl", config.Settings{"kubernetes.context": "payments-prod"}, w.a.savedSettings("checkout-staging"), "")
+	byHand := cur.WithLane("kubectl", config.Settings{"kubernetes.context": "payments-prod"}, w.a.savedSettings("checkout-staging"), "")
 	parts := w.a.guardingLanes(byHand)
 	if len(parts) != 1 || parts[0] != "kubectl is payments-prod, which looks like production" {
 		t.Fatalf("guardingLanes = %q", parts)
@@ -106,7 +106,7 @@ func TestAProductionClusterTypedByHandGuardsTheMixSoSaveCannotCarryItWithoutConf
 	if note := w.a.guardNote(byHand, "mix", true); note == "" {
 		t.Error("saving the mix would not set confirm")
 	}
-	own := setLane(cur, "kubectl", config.Settings{"kubernetes.context": "ledger-dev"}, w.a.savedSettings("checkout-staging"), "")
+	own := cur.WithLane("kubectl", config.Settings{"kubernetes.context": "ledger-dev"}, w.a.savedSettings("checkout-staging"), "")
 	if parts := w.a.guardingLanes(own); len(parts) != 0 {
 		t.Errorf("an ordinary cluster typed by hand guards: %q", parts)
 	}
@@ -123,7 +123,7 @@ func TestOnlyALaneThatDiffersFromTheHeadingsContextSaysWhereItComesFrom(t *testi
 	if w.a.hereTerminal().Mix {
 		t.Error("a terminal as its context has it has a mix to save")
 	}
-	w.switchTo(setLane(w.a.state.Frame, "kubectl", w.a.savedSettings("ledger"), w.a.savedSettings("checkout-staging"), "ledger"))
+	w.switchTo(w.a.state.Frame.WithLane("kubectl", w.a.savedSettings("ledger"), w.a.savedSettings("checkout-staging"), "ledger"))
 	got := w.a.hereTerminal()
 	if !got.Mix {
 		t.Error("a mix has nothing to save")
@@ -133,7 +133,7 @@ func TestOnlyALaneThatDiffersFromTheHeadingsContextSaysWhereItComesFrom(t *testi
 			t.Errorf("%s says %q, want %q", label, l.Source, want)
 		}
 	}
-	w.switchTo(setLane(w.a.state.Frame, "aws", config.Settings{"aws.profile": "payments-prod/ReadOnly"}, w.a.savedSettings("checkout-staging"), ""))
+	w.switchTo(w.a.state.Frame.WithLane("aws", config.Settings{"aws.profile": "payments-prod/ReadOnly"}, w.a.savedSettings("checkout-staging"), ""))
 	if l := lane(t, w.a.hereTerminal().Lanes, "AWS"); l.Source != "by hand" {
 		t.Errorf("AWS says %q, want by hand", l.Source)
 	}

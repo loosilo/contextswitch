@@ -274,7 +274,7 @@ func (a *app) set(set map[string]string, order []string) error {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, shown))
 			continue
 		}
-		delete(next.Lanes, laneOf(k)) // changed here by hand, whatever the lane was before
+		delete(next.Lanes, terminal.LaneOfSetting(k)) // changed here by hand, whatever the lane was before
 		if v == saved[k] {
 			delete(next.Set, k) // back to the context's own value: not a change any more
 		} else {
@@ -378,7 +378,7 @@ terminal is not in it.`,
 				keys, lanes = nil, nil
 				for _, k := range args {
 					if isLane(k) {
-						if kind, _ := laneSource(cur, k); kind == "context" {
+						if kind, _ := cur.LaneSource(k); kind == "context" {
 							return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", k)
 						}
 						lanes = append(lanes, k)
@@ -423,12 +423,12 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 	next := cur
 	var header []string
 	for _, lane := range lanes {
-		kind, from := laneSource(cur, lane)
+		kind, from := cur.LaneSource(lane)
 		was := a.laneValue(lane, a.rawSettings(cur))
 		if kind == "other" {
 			was += ", taken from " + from
 		}
-		next = dropLane(next, lane)
+		next = next.WithoutLane(lane)
 		header = append(header, backLine(lane, a.laneValue(lane, saved), cur.Context, was))
 	}
 	next.Set = maps.Clone(next.Set)
@@ -448,7 +448,7 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 	if report != nil { // the lanes it lists say what is as saved
 		footer = nil
 	}
-	return a.switchTo(next, switchOpts{push: !sameFrame(cur, next), enter: all, header: header, footer: footer, quiet: len(lanes)+len(keys) == 0, report: report})
+	return a.switchTo(next, switchOpts{push: !cur.SameSelection(next), enter: all, header: header, footer: footer, quiet: len(lanes)+len(keys) == 0, report: report})
 }
 
 func (a *app) saveCmd() *cobra.Command {
@@ -676,7 +676,7 @@ func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
 // context resolves through, so that a parent's kubectl_namespace cannot override it. It is "" when what the
 // context resolves to already gives that namespace, or when kubectl is not in the mix.
 func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string) (key, value string) {
-	if kind, _ := laneSource(cur, "kubectl"); kind == "context" {
+	if kind, _ := cur.LaneSource("kubectl"); kind == "context" {
 		return "", ""
 	}
 	p, err := a.planHere(cur)

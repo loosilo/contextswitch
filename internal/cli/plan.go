@@ -54,7 +54,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	if err := a.load(); err != nil {
 		return nil, err
 	}
-	p := &plan{frame: f, saved: config.Settings{}, raw: config.Settings{}, resolve: a.reg.Resolve}
+	p := &plan{frame: f, saved: config.Settings{}, resolve: a.reg.Resolve}
 	if f.Context != "" {
 		ctx, s, err := a.cfg.Resolve(f.Context)
 		if err != nil {
@@ -62,12 +62,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		}
 		p.context, p.saved = ctx, s
 	}
-	for k, v := range p.saved {
-		p.raw[k] = v
-	}
-	for k, v := range f.Set {
-		p.raw[k] = v
-	}
+	p.raw = f.SettingsWithOverrides(p.saved)
 	s, err := config.Expand(p.raw, f.Context, a.reg.Resolve, base)
 	if err != nil {
 		return nil, inContext(f.Context, err)
@@ -181,7 +176,7 @@ func (a *app) signIn(logins []plugins.Login) error {
 func (a *app) owner(f terminal.Frame, key string) string {
 	context := f.Context
 	if _, here := f.Set[key]; here {
-		kind, from := laneSource(f, laneOf(key))
+		kind, from := f.LaneSource(terminal.LaneOfSetting(key))
 		if kind != "other" {
 			return ""
 		}

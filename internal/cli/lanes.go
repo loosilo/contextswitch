@@ -26,73 +26,6 @@ import (
 // aws and kubectl are the lanes a terminal can switch alone.
 var switchableLanes = []string{"aws", "kubectl"}
 
-// laneOf says which lane a setting belongs to, "" for versions, git and the rest.
-func laneOf(key string) string {
-	switch plugin, _, _ := strings.Cut(key, "."); plugin {
-	case "aws":
-		return "aws"
-	case "kubernetes":
-		return "kubectl"
-	case "env", "secrets":
-		return "variables"
-	}
-	return ""
-}
-
-// dropLane is f with the lane back at its context's values. Frames in the back stack share maps with
-// the one being replaced, so it copies them.
-func dropLane(f terminal.Frame, lane string) terminal.Frame {
-	set := map[string]string{}
-	for k, v := range f.Set {
-		if laneOf(k) != lane {
-			set[k] = v
-		}
-	}
-	f.Set = set
-	f.Lanes = maps.Clone(f.Lanes)
-	delete(f.Lanes, lane)
-	return f
-}
-
-// setLane is f with the lane's settings taken from want, recorded as changes where they differ from
-// the context's own saved settings. source is the context want came from, "" when it was typed.
-func setLane(f terminal.Frame, lane string, want, saved config.Settings, source string) terminal.Frame {
-	f = dropLane(f, lane)
-	keys := map[string]bool{}
-	for k := range want {
-		keys[k] = true
-	}
-	for k := range saved {
-		keys[k] = true
-	}
-	for k := range keys {
-		if laneOf(k) == lane && want[k] != saved[k] {
-			f.Set[k] = want[k]
-		}
-	}
-	if source != "" && source != f.Context {
-		if f.Lanes == nil {
-			f.Lanes = map[string]string{}
-		}
-		f.Lanes[lane] = source
-	}
-	return f
-}
-
-// laneSource says where a lane's value comes from: "context", "other" (a context it was taken from,
-// named) or "hand".
-func laneSource(f terminal.Frame, lane string) (kind, from string) {
-	if from = f.Lanes[lane]; from != "" {
-		return "other", from
-	}
-	for k := range f.Set {
-		if laneOf(k) == lane {
-			return "hand", ""
-		}
-	}
-	return "context", f.Context
-}
-
 // laneValue is what a lane points at, from the settings that apply: the profile, or the cluster and
 // its namespace.
 func (a *app) laneValue(lane string, raw config.Settings) string {
@@ -119,10 +52,7 @@ func (a *app) laneMove(lane string, before, after config.Settings) string {
 
 // rawSettings are the settings a frame asks for, before ${...} is filled in.
 func (a *app) rawSettings(f terminal.Frame) config.Settings {
-	raw := config.Settings{}
-	maps.Copy(raw, a.savedSettings(f.Context))
-	maps.Copy(raw, f.Set)
-	return raw
+	return f.SettingsWithOverrides(a.savedSettings(f.Context))
 }
 
 // laneSources says which lane comes from where: "aws from acme-prod; kubectl by hand; variables and
@@ -130,7 +60,7 @@ func (a *app) rawSettings(f terminal.Frame) config.Settings {
 func laneSources(f terminal.Frame) string {
 	var parts, own []string
 	for _, lane := range []string{"aws", "kubectl", "variables", "folder"} {
-		switch kind, from := laneSource(f, lane); kind {
+		switch kind, from := f.LaneSource(lane); kind {
 		case "other":
 			parts = append(parts, lane+" from "+from)
 		case "hand":
@@ -162,7 +92,7 @@ type laneRow struct {
 func laneRows(f terminal.Frame) []laneRow {
 	var out []laneRow
 	for _, lane := range []string{"aws", "kubectl", "variables", "folder"} {
-		kind, from := laneSource(f, lane)
+		kind, from := f.LaneSource(lane)
 		out = append(out, laneRow{lane, kind, from})
 	}
 	return out
@@ -178,7 +108,7 @@ func (a *app) guardingLanes(f terminal.Frame) []string {
 			if ctx, _, err := a.cfg.Resolve(from); err == nil && ctx.Confirm {
 				parts = append(parts, lane+" comes from "+from+", which asks why")
 			}
-		} else if kind, _ := laneSource(f, lane); kind == "hand" {
+		} else if kind, _ := f.LaneSource(lane); kind == "hand" {
 			if value := a.laneProfile(lane, a.rawSettings(f)); a.productionValue(lane, value) {
 				parts = append(parts, lane+" is "+value+", which looks like production")
 			}
@@ -232,12 +162,6 @@ func (a *app) guardNote(f terminal.Frame, target string, isNew bool) string {
 		}
 	}
 	return strings.Join(a.guardingLanes(f), " and ")
-}
-
-// sameFrame says whether two frames ask for the same thing, so that switching between them is not
-// a step to undo.
-func sameFrame(a, b terminal.Frame) bool {
-	return a.Context == b.Context && maps.Equal(a.Set, b.Set) && maps.Equal(a.Lanes, b.Lanes)
 }
 
 func isLane(name string) bool { return slices.Contains(switchableLanes, name) }
@@ -307,7 +231,7 @@ func laneFrame(cur terminal.Frame, saved config.Settings, lane, value, namespace
 			want["kubernetes.namespace"] = namespace
 		}
 	}
-	return setLane(cur, lane, want, saved, "")
+	return cur.WithLane(lane, want, saved, "")
 }
 
 // laneAs switches one lane to a profile or kube context typed by hand. A production one asks why
@@ -386,7 +310,7 @@ func (a *app) hasLane(context, lane string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(slices.Collect(maps.Keys(theirs)), func(k string) bool { return laneOf(k) == lane }) {
+	if !slices.ContainsFunc(slices.Collect(maps.Keys(theirs)), func(k string) bool { return terminal.LaneOfSetting(k) == lane }) {
 		return fmt.Errorf("%s sets nothing for %s, so there is nothing to take; `coswitch show %s` lists what it sets", context, lane, shellWord(context))
 	}
 	return nil
@@ -413,7 +337,7 @@ func (a *app) takeAs(lane, from, reason string, report *hereReport) error {
 			}
 		}
 	}
-	next := setLane(cur, lane, theirs, a.savedSettings(cur.Context), from)
+	next := cur.WithLane(lane, theirs, a.savedSettings(cur.Context), from)
 	if why != "" { // a lane from an ordinary context keeps the reason given for production
 		next.Reason = why
 	}
@@ -428,7 +352,7 @@ func (a *app) changeLane(command string, cur, next terminal.Frame, head []string
 	if cur.Context != "" {
 		foot = cur.Context + "'s other lanes and " + a.short(a.cfg.Path) + " are unchanged. Undo: coswitch back"
 	}
-	if err := a.switchTo(next, switchOpts{push: !sameFrame(cur, next), header: head, footer: []string{a.fit(foot)}, report: report}); err != nil {
+	if err := a.switchTo(next, switchOpts{push: !cur.SameSelection(next), header: head, footer: []string{a.fit(foot)}, report: report}); err != nil {
 		return err
 	}
 	a.logHistory(command, next)

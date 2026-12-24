@@ -72,7 +72,7 @@ func (a *app) rows(p *plan) []settingRow {
 			r.Written = p.raw[k] // as written, ${...} shows no value
 		}
 		if _, ok := p.frame.Set[k]; ok {
-			r.Changed, r.Saved, r.From = true, p.shown(k, p.saved[k]), p.frame.Lanes[laneOf(k)]
+			r.Changed, r.Saved, r.From = true, p.shown(k, p.saved[k]), p.frame.Lanes[terminal.LaneOfSetting(k)]
 		}
 		out = append(out, r)
 	}

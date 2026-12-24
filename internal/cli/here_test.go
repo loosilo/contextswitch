@@ -223,7 +223,7 @@ func TestHereTellsAFolderThatIsInsideTheContextsFolderIsStillThere(t *testing.T)
 func TestHereOffersToPutBackAMixOfLanes(t *testing.T) {
 	w := newHereWorld(t)
 	w.switchTo(terminal.Frame{Context: "checkout-staging"})
-	next := setLane(w.a.state.Frame, "kubectl", w.a.savedSettings("ledger"), w.a.savedSettings("checkout-staging"), "ledger")
+	next := w.a.state.Frame.WithLane("kubectl", w.a.savedSettings("ledger"), w.a.savedSettings("checkout-staging"), "ledger")
 	w.switchTo(next)
 	got := w.a.hereTerminal()
 	if !got.Putback {

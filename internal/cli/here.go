@@ -321,7 +321,7 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 func laneSourceNotes(f terminal.Frame) map[string]string {
 	notes := map[string]string{}
 	for _, lane := range switchableLanes {
-		switch kind, from := laneSource(f, lane); kind {
+		switch kind, from := f.LaneSource(lane); kind {
 		case "other":
 			notes[lane] = "from " + from
 		case "hand":
@@ -522,7 +522,7 @@ func (d *hereData) BringLane(lane string, c ui.HereContext) ui.HereTerminal {
 			t.Problem = err.Error()
 			return t
 		}
-		next = setLane(cur, lane, theirs, a.savedSettings(cur.Context), c.Name)
+		next = cur.WithLane(lane, theirs, a.savedSettings(cur.Context), c.Name)
 	}
 	p, err := a.planHere(next)
 	if err != nil {

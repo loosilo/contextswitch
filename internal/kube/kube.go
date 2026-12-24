@@ -113,15 +113,6 @@ func Terminal(c Context, namespace string, user map[string]any) []byte {
 	return append([]byte("# This terminal's kubeconfig, written by coswitch. kubectl changes to the context or\n# namespace land here and stay in this terminal.\n"), b...)
 }
 
-// Current reads the context and namespace a terminal's kubeconfig names, if it exists.
-func Current(path string) (context, namespace string, ok bool) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", false
-	}
-	return CurrentOf(b)
-}
-
 // CurrentOf reads the context and namespace a kubeconfig names.
 func CurrentOf(b []byte) (context, namespace string, ok bool) {
 	var c config

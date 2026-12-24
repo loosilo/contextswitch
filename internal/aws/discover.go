@@ -122,7 +122,7 @@ func (c *Config) PlanProfiles(s *Session, accounts []Account, planned []*Profile
 	}
 	seen := map[string]bool{}
 	for _, a := range accounts {
-		if a.Unread { // keep what this account had: nothing of it is known to be result.Gone
+		if a.Unread { // keep what this account had: nothing of it is known to be gone
 			for _, name := range c.Order {
 				if p := c.Profiles[name]; p.AccountID == a.ID && p.Session == s.Name {
 					seen[p.AccountID+"/"+p.Role] = true

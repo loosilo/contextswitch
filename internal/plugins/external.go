@@ -121,7 +121,7 @@ func FindExternal(dir string) []Plugin {
 	return out
 }
 
-// describe asks a plugin for its keys. A plugin that gives no description exposes the value key.
+// describe asks a plugin for its keys. A plugin whose describe command fails takes one key, value.
 func describe(path string) []Key {
 	b, err := exec.Command(path, "describe").Output()
 	if err != nil {

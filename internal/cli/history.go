@@ -33,6 +33,7 @@ func (a *app) logHistory(command string, f terminal.Frame) {
 		set[k] = shownSetting(k, v)
 	}
 	b, _ := json.Marshal(historyEntry{time.Now(), command, f.Context, set, f.Reason, terminalID()})
+	// History is best effort: a switch that has happened is not failed for want of its record.
 	_ = os.MkdirAll(a.world.StateDir, 0o700)
 	if file, err := os.OpenFile(a.historyPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 		file.Write(append(b, '\n'))

@@ -73,8 +73,8 @@ func (f Frame) LaneSource(lane string) (kind, from string) {
 }
 
 // SameSelection reports whether the frames ask for the same context, overrides and lane sources.
-func (a Frame) SameSelection(b Frame) bool {
-	return a.Context == b.Context && maps.Equal(a.Set, b.Set) && maps.Equal(a.Lanes, b.Lanes)
+func (f Frame) SameSelection(other Frame) bool {
+	return f.Context == other.Context && maps.Equal(f.Set, other.Set) && maps.Equal(f.Lanes, other.Lanes)
 }
 
 // SettingsWithOverrides copies the saved settings and applies this frame's overrides.

@@ -7,11 +7,9 @@ import (
 )
 
 func TestTerminalFileRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "t.yaml")
-	os.WriteFile(path, Terminal(Context{Name: "dev", Cluster: "c", User: "u"}, "payments", nil), 0o600)
-	ctx, ns, ok := Current(path)
+	ctx, ns, ok := CurrentOf(Terminal(Context{Name: "dev", Cluster: "c", User: "u"}, "payments", nil))
 	if !ok || ctx != "dev" || ns != "payments" {
-		t.Errorf("Current = %q %q %v", ctx, ns, ok)
+		t.Errorf("CurrentOf = %q %q %v", ctx, ns, ok)
 	}
 }
 

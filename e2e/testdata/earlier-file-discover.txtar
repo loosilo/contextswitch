@@ -1,6 +1,6 @@
 # discover in this build, run on a config an earlier build's discover wrote and a person then edited,
 # finds nothing to change in it: the file stays byte for byte, a context deleted by hand stays deleted,
-# and a second run writes nothing at all. The earlier file is the one an earlier build wrote against this
+# and a second run writes nothing at all. An earlier version wrote that file against this
 # Floci, with Floci's account IDs filled in. Its clusters file is left out: discover rewrites that
 # file on each run anyway.
 [!floci] skip 'needs Floci: e2e/floci/start.sh'

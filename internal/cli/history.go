@@ -81,6 +81,9 @@ func (a *app) historyCmd() *cobra.Command {
 		Example: "  coswitch history -n 5    # the last five",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if n < 0 {
+				return fmt.Errorf("--number takes 0 or more, not %d\nrun `coswitch history --number 20` for the last twenty", n)
+			}
 			file, err := os.Open(a.historyPath())
 			if errors.Is(err, os.ErrNotExist) {
 				fmt.Fprintln(a.stderr, "No switches yet.")

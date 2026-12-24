@@ -337,6 +337,11 @@ func (a *app) readSessions(d *discovery) error {
 				return exitError(4)
 			}
 			token = aws.ReadToken(a.home, s.Name)
+			if token == nil || token.AccessToken == "" {
+				fmt.Fprintf(a.stderr, "coswitch: `aws sso login` succeeded but left no token for AWS SSO %s in %s; nothing was changed\nsign in with `aws sso login --sso-session %s`, then run `coswitch discover`\n",
+					s.Name, a.short(filepath.Join(a.home, ".aws", "sso", "cache")), shellWord(s.Name))
+				return exitError(4)
+			}
 		}
 		accs, problems, err := aws.Accounts(aws.CLI, s, token.AccessToken)
 		if err != nil {

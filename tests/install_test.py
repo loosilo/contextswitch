@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,8 +22,8 @@ class InstallTest(unittest.TestCase):
         cls.world = tempfile.TemporaryDirectory()
         cls.release = Path(cls.world.name)
         cls.asset = "coswitch_" + platform.system() + "_" + platform.machine()
-        subprocess.run(["go", "build", "-o", str(cls.release / cls.asset),
-                        "./cmd/coswitch"], cwd=ROOT, check=True)
+        subprocess.run(["e2e/gobuild.sh", str(cls.release / cls.asset), "./cmd/coswitch"],
+                       cwd=ROOT, check=True)
         (cls.release / "install.sh").write_bytes((ROOT / "install.sh").read_bytes())
         cls.binary = (cls.release / cls.asset).read_bytes()
         handler = functools.partial(http.server.SimpleHTTPRequestHandler,
@@ -41,6 +42,12 @@ class InstallTest(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()
         self.addCleanup(self.home.cleanup)
+        # Nothing a test starts sees your HOME, or a variable that names your files.
+        env = mock.patch.dict(os.environ, {"HOME": self.home.name})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "ZDOTDIR", "CURL_HOME", "COSWITCH_CONFIG"]:
+            os.environ.pop(name, None)
         # A PATH of its own, so a gh installed on the machine running the tests never
         # decides the result. Tests that need a gh put a stub in it.
         self.tools = Path(self.home.name) / "tools"

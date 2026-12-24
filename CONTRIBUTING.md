@@ -29,8 +29,16 @@ e2e/floci/start.sh stop
 The end-to-end tests run coswitch in real zsh and bash, with the real `aws` CLI and `kubectl`, against
 [Floci](https://github.com/floci-io/floci), a local AWS emulator. `start.sh` gives it an organization with
 IAM Identity Center and two EKS clusters, which are real k3s servers in Docker. They need Docker, the AWS
-CLI v2 and kubectl (set `$KUBECTL` if it is not on your `PATH`). Without Floci running, the ones that need
-AWS are skipped. Each test is a short script in `e2e/testdata/`; its README says how to write one.
+CLI v2 and kubectl (set `$KUBECTL` if it is not on your `PATH`). `start.sh` does not read your Docker
+settings: if your daemon is not at `/var/run/docker.sock`, set `$DOCKER_HOST`. Without Floci running, the
+ones that need AWS are skipped. Each test is a short script in `e2e/testdata/`; its README says how to write one.
+
+The tests read nothing under your HOME, your Go caches included, so their builds of coswitch start from
+nothing and download the modules each time. To reuse your caches:
+
+```sh
+export GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)"
+```
 
 To run all of them and trust a pass, set `COSWITCH_REQUIRE_FLOCI=1`: the run then fails, instead of skipping,
 when Floci, `aws` or `kubectl` is missing. Pass `-count=1`, because `sandbox.sh` builds coswitch itself and Go's

@@ -6,8 +6,9 @@ XDG_DATA_HOME=$(mktemp -d)
 XDG_RUNTIME_DIR=$(mktemp -d)
 output=$(mktemp)
 trap 'rm -rf "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR" "$output"' EXIT
-printf 'test-keyring-password' | gnome-keyring-daemon --unlock --components=secrets
-gnome-keyring-daemon --start --components=secrets
+# The daemon also looks for old keyrings under HOME, so it gets an empty one. go below keeps yours.
+printf 'test-keyring-password' | HOME=$XDG_DATA_HOME gnome-keyring-daemon --unlock --components=secrets
+HOME=$XDG_DATA_HOME gnome-keyring-daemon --start --components=secrets
 gdbus call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets \
   --method org.freedesktop.DBus.Peer.Ping
 # Ask the bus who actually owns Secret Service, rather than trusting an installed binary.

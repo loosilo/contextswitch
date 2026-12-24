@@ -72,12 +72,15 @@ func (s sandbox) Run() int {
 	}
 	world, _ = os.MkdirTemp("", "coswitch-e2e-")
 	defer os.RemoveAll(world)
-	if out, _, err := bounded(exec.Command("./sandbox.sh", world), 60*time.Second); err != nil {
+	if out, _, err := bounded(exec.Command("./sandbox.sh", world), 5*time.Minute); err != nil {
 		fmt.Printf("sandbox: %v\n%s", err, out)
 		return 1
 	}
 	if kc := filepath.Join(world, "coswitch.keychain-db"); exists(kc) {
-		defer bounded(exec.Command("security", "delete-keychain", kc), 5*time.Second)
+		// delete-keychain rewrites the search list under HOME: the sandbox's, not yours.
+		del := exec.Command("security", "delete-keychain", kc)
+		del.Env = append(os.Environ(), "HOME="+filepath.Join(world, "home"))
+		defer bounded(del, 5*time.Second)
 	}
 	// The scripts that need kubectl skip without it, and aws.txtar dies halfway with "command not
 	// found". A run that must be complete says so up front instead.

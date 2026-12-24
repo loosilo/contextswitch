@@ -4,6 +4,17 @@ set -eu
 name=coswitch-floci
 principal=11111111-2222-3333-4444-555555555555 # the user Floci's local sign-in signs in as
 
+# docker and aws read and write under HOME, so they get an empty one.
+empty=$(mktemp -d "${TMPDIR:-/tmp}/coswitch-home.XXXXXX")
+trap 'rm -rf "$empty"' 0
+export HOME="$empty" DOCKER_CONFIG="$empty/.docker"
+unset DOCKER_CONTEXT AWS_PROFILE AWS_SESSION_TOKEN
+if ! docker version >/dev/null; then
+	echo "no Docker daemon at ${DOCKER_HOST:-/var/run/docker.sock}. If yours is elsewhere, name it and retry:
+  export DOCKER_HOST=\$(docker context inspect --format '{{.Endpoints.docker.Host}}')" >&2
+	exit 1
+fi
+
 stop() {
 	ids=$(docker ps -aq --filter "name=^$name\$" --filter "name=^floci-aws-")
 	[ -z "$ids" ] || docker rm -f $ids >/dev/null
@@ -17,7 +28,7 @@ docker run -d --name "$name" -p 4566:4566 -v /var/run/docker.sock:/var/run/docke
 	-e FLOCI_SERVICES_UI_ENABLED=false -e FLOCI_SERVICES_SSOOIDC_LOCAL_PRINCIPAL_ID=$principal \
 	floci/floci:2.5.0 >/dev/null
 deadline=$(($(date +%s) + 30))
-until curl --connect-timeout 1 --max-time 2 -sf localhost:4566/_floci/health >/dev/null; do
+until curl -q --connect-timeout 1 --max-time 2 -sf localhost:4566/_floci/health >/dev/null; do
 	if [ "$(date +%s)" -ge "$deadline" ]; then
 		echo "Floci is not healthy at localhost:4566 after 30s; check docker logs $name" >&2
 		exit 1

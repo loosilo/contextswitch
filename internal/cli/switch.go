@@ -635,27 +635,6 @@ func (a *app) offCmd() *cobra.Command {
 	}
 }
 
-// off needs nothing but the terminal's own state: it works with a broken or missing config.
-func (a *app) off(header []string) error {
-	code := shellCode()
-	if code == nil {
-		return a.needShell()
-	}
-	a.state.Frame = terminal.Frame{}
-	a.state.Back = nil
-	changes := a.state.Apply(nil, nil, a.lookup)
-	for _, h := range header {
-		fmt.Fprintln(a.stderr, h)
-	}
-	files := a.fileChanges(terminalID(), nil)
-	if err := a.applyFiles(files); err != nil {
-		return err
-	}
-	a.printChanges(&plan{}, changes, files)
-	_, err := code.WriteString(terminal.Code(changes))
-	return err
-}
-
 func (a *app) pickValue(key string) (string, error) {
 	full, err := a.reg.Resolve(key)
 	if err != nil {

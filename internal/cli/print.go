@@ -11,6 +11,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
 )
 
 func (a *app) paint(code, s string) string {
@@ -286,4 +287,81 @@ func describe(f terminal.Frame) string {
 		return "no context, with changes"
 	}
 	return "nothing (coswitch off)"
+}
+
+// fit breaks a line at its spaces to the terminal's width, so a long context name does not make the
+// terminal wrap it in the middle of a word. Where output is not read in a terminal it is left whole.
+func (a *app) fit(s string) string {
+	if a.width <= 0 {
+		return s
+	}
+	return wrapWords(s, a.width)
+}
+
+// printReport prints the lanes, one line each in the screen's own words, and where the old value does
+// not fit on the line, under it. Nothing is wider than the terminal.
+func (a *app) printReport(r *hereReport, notes []string) {
+	width := 80
+	if a.width > 0 {
+		width = min(a.width, 80)
+	}
+	title := a.paint("1", r.title)
+	if r.production {
+		title += a.paint("31", "  production")
+	}
+	fmt.Fprintln(a.stderr, ansi.Truncate(title, width, "…"))
+	labelW := 11 // from ordinary names: one long variable name overhangs its own line, not every line
+	for _, l := range r.lanes {
+		if len(l.Label) <= 16 { // the settings' own names; a longer variable overhangs
+			labelW = max(labelW, len(l.Label)+2)
+		}
+	}
+	for _, l := range r.lanes {
+		value := l.Value
+		if value == "" {
+			value = a.dim(l.DisplayValue())
+		}
+		if l.Role != "" {
+			value += "  " + a.dim(l.Role)
+		}
+		line := "  " + l.Label + strings.Repeat(" ", max(2, labelW-len(l.Label)))
+		line += ansi.Truncate(value, max(1, width-visible(line)), "…")
+		var below string
+		if l.Was != "" {
+			was := a.dim("was " + l.Was)
+			if visible(line)+2+visible(was) <= width {
+				line += "  " + was
+			} else {
+				below = ansi.Truncate(strings.Repeat(" ", 2+labelW)+was, width, "…")
+			}
+		}
+		// How long the AWS sign-in lasts, as the screen shows it beside the lane.
+		var left string
+		if l.Label == "AWS" && strings.HasSuffix(l.Note, " left") {
+			left = a.dim(l.Note)
+			if below == "" && visible(line)+2+visible(left) <= width {
+				line, left = line+"  "+left, ""
+			}
+		}
+		fmt.Fprintln(a.stderr, line)
+		if below != "" {
+			fmt.Fprintln(a.stderr, below)
+		}
+		if left != "" {
+			fmt.Fprintln(a.stderr, strings.Repeat(" ", 2+labelW)+left)
+		}
+	}
+	for _, note := range notes {
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, width-2), "\n", "\n  "))
+	}
+}
+
+// hereReport is what is printed when Here ends in a switch: the lanes as the screen showed them, each with
+// what it was when it changed.
+type hereReport struct {
+	title      string
+	production bool
+	lanes      []ui.HereLane
+	again      []string // what a switch to the context the terminal has already set right
+	repair     bool     // it is such a switch, so the files it rewrites are told too
 }

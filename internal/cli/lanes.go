@@ -446,15 +446,6 @@ func wrapWords(s string, width int) string {
 	return strings.Join(wrapSpaces(s, width), "\n")
 }
 
-// fit breaks a line at its spaces to the terminal's width, so a long context name does not make the
-// terminal wrap it in the middle of a word. Where output is not read in a terminal it is left whole.
-func (a *app) fit(s string) string {
-	if a.width <= 0 {
-		return s
-	}
-	return wrapWords(s, a.width)
-}
-
 // clusterNamespace is the namespace kubectl uses on a kube context that is given none: the context's own
 // in the kubeconfig, and "default" only when it has none either.
 func (a *app) clusterNamespace(context string) string {

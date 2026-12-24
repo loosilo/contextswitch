@@ -164,9 +164,8 @@ type File struct {
 	Path     string
 	Data     []byte
 	From     string
-	Summary  func(data []byte) string // optional: describes one version for structured previews
-	Describe func(old []byte) string  // what is in Data, and how that differs from old
-	Same     func(old []byte) bool    // optional: whether old already does what Data does
+	Describe func(old []byte) string // what is in Data, and how that differs from old
+	Same     func(old []byte) bool   // optional: whether old already does what Data does
 }
 
 // Login is a sign-in needed before the switch, like an expired AWS SSO token.

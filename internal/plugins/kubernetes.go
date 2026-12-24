@@ -55,7 +55,7 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 			path := k.Kubeconfig(in)
 			data := []byte("# No cluster in this terminal; written by coswitch.\napiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\ncurrent-context: \"\"\n")
 			describe := func([]byte) string { return "kubectl has no context" }
-			out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig", Describe: describe, Summary: describe, Same: func(old []byte) bool { return kube.SameTerminal(old, data) }})
+			out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig", Describe: describe, Same: func(old []byte) bool { return kube.SameTerminal(old, data) }})
 			// No shared files here: kubectl merges through an empty current-context otherwise.
 			out.Set("KUBECONFIG", path, "kubernetes.context")
 			// Block client-go's legacy server and in-cluster fallbacks too.
@@ -98,7 +98,6 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	data := kube.Terminal(c, ns, user)
 	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig",
 		Describe: func(old []byte) string { return kube.Describe(old, data) },
-		Summary:  func(data []byte) string { return kube.Describe(nil, data) },
 		Same:     func(old []byte) bool { return kube.SameTerminal(old, data) }})
 	out.Set("KUBECONFIG", strings.Join(append([]string{path}, shared...), string(filepath.ListSeparator)), "kubernetes.context")
 	return nil

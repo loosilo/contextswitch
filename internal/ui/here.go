@@ -576,7 +576,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 	return append([]string{line}, below...)
 }
 
-// DisplayValue names an empty kubectl lane the same way as its picker.
+// DisplayValue shows "none" for an empty kubectl lane and "not set" for other empty lanes.
 func (l HereLane) DisplayValue() string {
 	if l.Value != "" {
 		return l.Value
@@ -590,6 +590,7 @@ func (l HereLane) DisplayValue() string {
 	return "not set"
 }
 
+// hereValueEnd measures where the lane's displayed value and optional role end, in terminal cells.
 func hereValueEnd(l HereLane, labelW int) int {
 	end := labelW + ansi.StringWidth(l.DisplayValue())
 	if l.Role != "" {

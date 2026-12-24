@@ -53,10 +53,6 @@ that question.`,
 	return cmd
 }
 
-func (a *app) edit(path string, old *config.Config, line int) error {
-	return a.editOptions(path, old, line, false, false)
-}
-
 func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes bool) error {
 	orig, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {

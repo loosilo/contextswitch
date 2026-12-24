@@ -1,0 +1,28 @@
+# A plugin may fetch a credential or ask something: use runs it once, to make the switch, and not
+# again to say what the switch did or what the terminal had before.
+terminal zsh runs.sh
+stdout '^== bare, plug, bare: describe 3 apply 1$'
+stdout '^== plug twice: describe 2 apply 2$'
+stdout '^  role.value +admin$'
+stdout '^  role.value +not set +was admin$'
+
+-- runs.sh --
+chmod +x ~/.config/coswitch/plugins/role
+count() { echo "== $1: describe $(grep -c describe ~/runs) apply $(grep -c apply ~/runs)"; : > ~/runs; }
+: > ~/runs
+coswitch use bare
+coswitch use plug
+coswitch use bare
+count 'bare, plug, bare'
+coswitch use plug >/dev/null 2>&1
+coswitch use plug >/dev/null 2>&1
+count 'plug twice'
+-- home/.config/coswitch/plugins/role --
+#!/bin/sh
+echo "$1" >> "$HOME/runs"
+[ "$1" = describe ] && printf 'value\tthe role\n' && exit 0
+echo "ROLE=$COSWITCH_VALUE"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bare: {env: {A: b}}
+  plug: {role: {value: admin}}

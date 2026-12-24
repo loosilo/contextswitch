@@ -129,7 +129,7 @@ func (Docker) Apply(in *Input, out *Effect) error {
 func (Docker) Choices(in *Input, key string) ([]Choice, error) {
 	b, err := exec.Command("docker", "context", "ls", "--format", "{{.Name}}").Output()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("could not list the Docker contexts; `docker context ls` shows why")
 	}
 	return lines(b), nil
 }

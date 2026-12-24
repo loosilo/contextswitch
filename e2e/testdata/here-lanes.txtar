@@ -25,7 +25,7 @@ stdout '^== aws=dev kube=staging-cluster env=dev prompt=acme-dev\*$'
 
 # a production context is not preselected and asks why; so does a production cluster typed by hand,
 # and the terminal then shows the production mark
-terminal -tty zsh prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you switching?' 'checking a rollout'
+terminal -tty zsh prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' 'checking a rollout'
 stdout 'Took kubectl from acme-prod  production$'
 stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
 grep '"command":"take".*"reason":"checking a rollout"' home/.local/state/coswitch/history.jsonl
@@ -35,7 +35,7 @@ stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
 grep '"command":"lane".*"reason":"second look"' home/.local/state/coswitch/history.jsonl
 
 # Escape leaves the find and the confirm without changing the terminal
-terminal -tty zsh leave.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you switching?' '={esc}' '▸ acme-prod' '={esc}' 'find' '=q'
+terminal -tty zsh leave.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' '={esc}' '▸ acme-prod' '={esc}' 'find' '=q'
 stdout '^== left rc=2 aws=dev kube=dev-cluster prompt=acme-dev$'
 ! stdout 'Took|Switched'
 

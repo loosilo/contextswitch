@@ -1,6 +1,6 @@
 # A failed sign-in stops discovery with exit 4 before any file is changed.
 terminal zsh refused.sh
-stdout 'coswitch: couldn''t sign in to AWS SSO acme: exit status 1. Nothing was changed'
+stdout '^coswitch: couldn''t sign in to AWS SSO acme; nothing was changed\nsign in with `aws sso login --sso-session acme`, then run `coswitch discover`$'
 stdout '^exit 4, files unchanged$'
 
 -- refused.sh --

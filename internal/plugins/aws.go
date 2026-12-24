@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/loosilo/contextswitch/internal/aws"
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 // AWS chooses the profile and region the AWS CLI and SDKs use in this terminal, and signs in to
@@ -36,8 +37,12 @@ func (AWS) Apply(in *Input, out *Effect) error {
 			if hint == "" {
 				hint = "."
 			}
-			return fmt.Errorf("aws.profile: %s has no profile %q%s `coswitch discover` adds your SSO accounts",
-				tilde(cfg.Path, in.World.Home), name, hint)
+			typed := "`coswitch set aws.profile` lists the profiles to pick from"
+			if len(cfg.Order) == 0 {
+				typed = "`coswitch discover` adds a profile for each of your AWS SSO roles"
+			}
+			return fmt.Errorf("aws.profile: %s has no profile %q%s\n%s",
+				tilde(cfg.Path, in.World.Home), name, hint, in.repair("aws.profile", typed))
 		}
 		out.Set("AWS_PROFILE", name, "aws.profile")
 		for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} {
@@ -101,7 +106,7 @@ func login(p *aws.Profile, key string, t *aws.Token) Login {
 		cmd := exec.Command("aws", args...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("aws %s failed: %v", strings.Join(args, " "), err)
+			return fmt.Errorf("aws %s failed; sign in with `aws %s`, then try again", strings.Join(args[:2], " "), strings.Join(append(args[:len(args)-1:len(args)-1], terminal.Quote(args[len(args)-1])), " "))
 		}
 		return nil
 	}}

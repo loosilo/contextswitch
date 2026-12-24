@@ -4,7 +4,9 @@
 [!kubectl] skip 'needs kubectl (set $KUBECTL)'
 cp home/.kube/config kube.before
 terminal zsh switch.sh
-stdout '^Switched this terminal to dev: day to day.$'
+stdout '^Switched to dev$'
+stdout '^  kubectl          rancher-desktop$'
+stdout '^  namespace        orders$'
 stdout '^  \+ KUBECONFIG=~/.local/state/coswitch/kube/\$\$.yaml:~/.kube/config +kubernetes.context$'
 stdout '^  \+ APP_NAMESPACE=orders +env.APP_NAMESPACE = \$\{kubernetes.namespace\}$'
 stdout '^  ~ PATH \+~/.pyenv/versions/3.11.9/bin +versions.python 3.11.9 \(pyenv\)$'
@@ -24,14 +26,17 @@ cmp stdout zsh.out
 cmp home/.kube/config kube.before
 
 # show <context> prints the changes use would make, without making them. Leaving a cluster says
-# what the panel says: kubectl has no context, with only this terminal's empty file.
+# what Here says: kubectl has no context, with only this terminal's empty file.
 terminal zsh preview.sh
-cmp preview.txt use.txt
-grep '^  \+ A=b ' use.txt
-grep '^  - APP_NAMESPACE \(was orders\) ' use.txt
-grep '^  ~ KUBECONFIG=~/.local/state/coswitch/kube/[0-9]+.yaml \(was ' use.txt
-grep 'kubectl has no context' use.txt
-! grep 'back to ~/.kube/config' use.txt
+grep '^  \+ A=b ' preview.txt
+grep '^  - APP_NAMESPACE \(was orders\) ' preview.txt
+grep '^  ~ KUBECONFIG=~/.local/state/coswitch/kube/[0-9]+.yaml \(was ' preview.txt
+grep 'kubectl has no context' preview.txt
+! grep 'back to ~/.kube/config' preview.txt
+# use does what show said it would
+grep '^Switched to plain$' use.txt
+grep '^  kubectl +none +was rancher-desktop$' use.txt
+grep '^after A=b APP=unset kube=none$' use.txt
 grep '"about": "kubectl has no context"' preview.json
 grep '"removed": false' preview.json
 ! grep '"removed": true' preview.json
@@ -48,6 +53,7 @@ stdout '^== unset unset$'
 
 -- switch.sh --
 env | sort > before.env
+coswitch show dev
 coswitch use dev
 echo "== $AWS_PROFILE $APP_NAMESPACE $(kubectl config current-context) $(python)"
 coswitch set namespace=payments
@@ -61,7 +67,9 @@ diff before.env after.env && echo "== same"
 coswitch use dev 2>/dev/null
 coswitch show plain --json > preview.json
 coswitch show plain 2>&1 | sed '1,/would change:$/d' > preview.txt
-coswitch use plain 2>&1 | sed 1d > use.txt
+coswitch use plain > use.txt 2>&1
+kube=$(kubectl config current-context 2>/dev/null) || kube=none
+echo "after A=$A APP=${APP_NAMESPACE-unset} kube=$kube" >> use.txt
 -- save.sh --
 coswitch use dev 2>/dev/null
 coswitch set namespace=payments 2>/dev/null

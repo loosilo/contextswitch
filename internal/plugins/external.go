@@ -2,7 +2,9 @@ package plugins
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +47,19 @@ func (e *External) Apply(in *Input, out *Effect) error {
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("plugin %s (%s) failed: %s", e.name, e.path, strings.TrimSpace(stderr.String()+" "+err.Error()))
+		why := strings.TrimSpace(stderr.String())
+		var exited *exec.ExitError
+		var path *fs.PathError
+		switch {
+		case why != "":
+		case errors.As(err, &exited) && exited.ExitCode() >= 0:
+			why = "it said nothing"
+		case errors.As(err, &path): // it could not start
+			why = path.Err.Error()
+		default:
+			why = err.Error()
+		}
+		return fmt.Errorf("plugin %s (%s) failed: %s", e.name, e.path, why)
 	}
 	from := e.name
 	if len(settings) == 1 {

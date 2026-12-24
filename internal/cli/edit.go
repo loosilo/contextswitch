@@ -22,11 +22,13 @@ func (a *app) editCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "edit [context]",
 		Short: "Open the config file in your editor; a broken edit is never saved",
-		Long: `Open the config file in $VISUAL or $EDITOR, at the context if you name one. You edit a copy:
-it replaces the file only when it reads correctly, and coswitch then prints what changed.
-With no config yet, it starts from one that explains every key.
-With --dry-run, edit a temporary copy and preview changes without saving the config.
-In a terminal, ask before replacing the config; --yes skips that question.`,
+		Long: `Open the config file in $VISUAL or $EDITOR, at the context if you name one. You
+edit a copy: it replaces the file only when it reads correctly, and coswitch
+then prints what changed. With no config yet, it starts from one that explains
+every key. With --dry-run, edit a temporary copy and preview changes without
+saving the config. In a terminal, ask before replacing the config; --yes skips
+that question.`,
+		Example:           "  coswitch edit",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -143,7 +145,7 @@ func openEditor(path string, line int) error {
 	cmd := exec.Command("sh", append([]string{"-c", editor + ` "$@"`, "editor"}, args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("the editor (%s) failed: %v", editor, err)
+		return fmt.Errorf("the editor %q failed; choose another, as in `EDITOR=nano coswitch edit`", editor)
 	}
 	return nil
 }

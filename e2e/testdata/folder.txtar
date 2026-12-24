@@ -3,17 +3,17 @@
 # before anything changes. show says what use would do, without going there, and reset with no
 # argument brings the terminal back to the folder. A terminal in a subfolder is in the folder already.
 terminal zsh folder.sh
-stdout '^  ~ cd ~/code/ledger \(was .+\) +folder of ledger$'
+stdout '^  folder +~/code/ledger\n? +was /.+$'
 stdout '^== '$WORK'/home/code/ledger$'
 stdout '^== '$WORK'/home/code/ledger again$'
-stdout '^  ~ cd ~/code/ledger \(was ~\) +folder of ledger-staging$'
-stdout '^coswitch: ledger-lost: folder ~/code/gone is not a directory; this terminal is unchanged$'
+stdout '^  folder +~/code/ledger +was ~$'
+stdout '^coswitch: ledger-lost: folder ~/code/gone is not a directory; this terminal is unchanged\ncreate it, or change it with `coswitch edit ledger-lost`$'
 stdout '^== exit 1 ledger-staging$'
 stdout '^  folder: ~/code/ledger$'
 stdout '^  ~ cd ~/code/ledger \(was ~\) +folder of ledger$'
 stdout '^== stayed ~$'
 stdout '^== reset '$WORK'/home/code/ledger$'
-! stdout 'ledger/api\)'
+! stdout 'ledger/api\)|was .*ledger/api'
 stdout -count=3 '^== sub '$WORK'/home/code/ledger/api$'
 
 -- folder.sh --

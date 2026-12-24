@@ -6,8 +6,11 @@ package plugins
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 // A Plugin owns the settings under its name: the kubernetes plugin owns kubernetes.context and
@@ -45,7 +48,7 @@ type SetChange struct {
 // AnyName is the key of plugins that take any variable name (env, secrets).
 const AnyName = "NAME"
 
-// Key describes one setting for `coswitch set`, the panel, --help and the default config.
+// Key describes one setting for `coswitch set`, Here, --help and the default config.
 type Key struct {
 	Name    string
 	Help    string // what it does
@@ -60,6 +63,8 @@ type Choice struct {
 
 // Input is what a plugin reads.
 type Input struct {
+	// Owner names the context that saves a setting, "" for one typed for this terminal.
+	Owner          func(key string) string
 	ContextName    string                      // empty without a named context
 	SecretContexts map[string]string           // saved context that owns each secrets setting
 	Settings       map[string]string           // every setting of this terminal, ${...} already filled in
@@ -82,6 +87,29 @@ type SecretStore interface {
 	Get(item string) (string, error)
 	Where() string
 }
+
+// repair is what to do about a setting that cannot be applied: change it where it is saved, or, for a
+// value typed for this terminal, typed.
+func (in *Input) repair(key, typed string) string {
+	if context := in.savedIn(key); context != "" {
+		return "`coswitch edit " + context + "` changes the saved value"
+	}
+	return typed
+}
+
+// savedIn is the context that saves a setting, as a shell takes it, "" for a value typed here.
+func (in *Input) savedIn(key string) string {
+	if in.Owner == nil {
+		return ""
+	}
+	context := in.Owner(key)
+	if context != "" && !plainName.MatchString(context) {
+		context = terminal.Quote(context)
+	}
+	return context
+}
+
+var plainName = regexp.MustCompile(`^[A-Za-z0-9_.@/-]+$`)
 
 // TerminalFile is where a plugin keeps a file for this terminal alone: StateDir/dir/<terminal>.ext.
 // coswitch removes it when no setting asks for it any more, and once the terminal's shell exits.

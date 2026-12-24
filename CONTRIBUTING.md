@@ -8,12 +8,12 @@ A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md)
 | Path | What it is |
 | --- | --- |
 | `internal/plugins/` | One file per part of a context (`aws.go`, `kubernetes.go`, `versions.go`, ...), all behind the `Plugin` interface in `plugin.go`. `external.go` runs your own plugins |
-| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `show.go`, `run.go`, `edit.go`, `secret.go`, `discover.go` (with `discover_plan.go`, what it would write and its printing, and `undo.go`, its backups and `--undo`), `panel.go`. `plan.go` turns a context into changes, `print.go` prints them |
+| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `lanes.go` (lane, take), `show.go` (show, list), `run.go`, `edit.go`, `secret.go`, `init.go`, `doctor.go`, `discover.go` (with `discover_contexts.go`, the names it gives, `discover_plan.go`, what it would write and its printing, and `undo.go`, its backups and `--undo`). `here.go` feeds Here, the screen. `plan.go` turns a context into changes, `print.go` prints them |
 | `internal/config/` | Reads and edits `config.yaml`, and fills in `${...}` |
 | `internal/terminal/` | A terminal's state (kept in its own `COSWITCH_STATE` variable) and the shell function |
 | `internal/aws/`, `internal/kube/` | The AWS CLI's files and SSO discovery; kubeconfig files |
 | `internal/secret/` | The macOS Keychain and Secret Service |
-| `internal/ui/` | The picker and the panel |
+| `internal/ui/` | Here (`here.go`, `here_lane.go`), its form for a context (`edit.go`) and the list you pick from (`pick.go`) |
 
 A plugin never changes anything itself. `Apply` says which variables, `PATH` entries and files a terminal
 needs; the caller writes them, so `coswitch show` can print the same changes without making them.
@@ -55,8 +55,8 @@ e2e/sandbox.sh /tmp/cs && . /tmp/cs/env.sh && zsh -i
 ```
 
 It has a `HOME` of its own and a throwaway keychain, so nothing of yours is read or changed.
-`e2e/demo/interactive.exp` drives the picker and the panel with `expect`, and `e2e/render` turns the
-recording into the screens a terminal showed.
+`e2e/demo/` holds the scripts that record it, and `e2e/render` turns a recording into the screens a
+terminal showed.
 
 ## Pull requests
 

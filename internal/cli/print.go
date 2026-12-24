@@ -172,6 +172,9 @@ func (a *app) source(p *plan, from string) string {
 	if from == "" {
 		return "as before coswitch"
 	}
+	if from == "kubernetes.context" && p.context != nil && !hasSection(p.raw, "kubernetes") {
+		return "this context has no kubectl lane" // nothing in it is called kubernetes.context
+	}
 	s := from
 	if raw := p.raw[from]; len(config.Refs(raw)) > 0 {
 		s += " = " + raw
@@ -180,6 +183,15 @@ func (a *app) source(p *plan, from string) string {
 		s += ", " + note
 	}
 	return s
+}
+
+func hasSection(s config.Settings, plugin string) bool {
+	for key := range s {
+		if strings.HasPrefix(key, plugin+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // pathSource names the settings that put directories first on PATH.

@@ -8,7 +8,7 @@ import (
 )
 
 // One rule decides what coswitch never shows: in change lines, setting lists, headers, previews,
-// JSON, the panel and history. A variable is sensitive when its value came from the keychain or its
+// JSON, Here and history. A variable is sensitive when its value came from the keychain or its
 // name looks like a secret's (AWS_SECRET_ACCESS_KEY, API_TOKEN, DB_PASSWORD). A setting is sensitive
 // when its key does (env.API_TOKEN, vault.token); the values under secrets: are only item names.
 

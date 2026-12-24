@@ -24,7 +24,8 @@ func (a *app) doctorCmd() *cobra.Command {
 SSO token expiry and kubectl. Print the report and repair commands to stdout.
 Nothing is changed or signed in. Exit status is 0 when all checks pass,
 1 when anything is missing.`,
-		Args: cobra.NoArgs,
+		Example: "  coswitch doctor",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			failed := false
 			for _, check := range a.doctorChecks(cmd.Context()) {

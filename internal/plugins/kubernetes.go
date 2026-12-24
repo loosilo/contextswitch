@@ -42,7 +42,7 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("kubernetes.kubectl is %q; it can be true or false", in.Get("kubernetes", "kubectl"))
+		return fmt.Errorf("kubernetes.kubectl is %q; it can be true or false\n%s", in.Get("kubernetes", "kubectl"), in.repair("kubernetes.kubectl", "as in `coswitch set kubectl=true`"))
 	}
 	if kns := in.Get("kubernetes", "kubectl_namespace"); kns != "" {
 		ns = kns
@@ -69,14 +69,14 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	files := kube.Read(shared)
 	if name == "" {
 		if files.Current == "" {
-			return fmt.Errorf("kubernetes.namespace needs a cluster: set kubernetes.context too (none is current in %s)", tildeAll(shared, in.World.Home))
+			return fmt.Errorf("kubernetes.namespace needs a cluster, and no kube context is current in %s\n%s", tildeAll(shared, in.World.Home), in.repair("kubernetes.namespace", "`coswitch set kubernetes.context` lists the kube contexts to pick from"))
 		}
 		name = files.Current
 		out.Note("kubernetes.context", "not set; the current context of "+tilde(files.Contexts[name].File, in.World.Home))
 	}
 	c, ok := files.Contexts[name]
 	if !ok {
-		return fmt.Errorf("kubernetes.context: no context %q in %s%s", name, tildeAll(shared, in.World.Home), suggest(name, files.Order))
+		return fmt.Errorf("kubernetes.context: no kube context %q in %s%s\n%s", name, tildeAll(shared, in.World.Home), suggest(name, files.Order), in.repair("kubernetes.context", "`coswitch set kubernetes.context` lists the kube contexts to pick from"))
 	}
 	if ns == "" {
 		ns = c.Namespace
@@ -190,7 +190,7 @@ func (k Kubernetes) Choices(in *Input, key string) ([]Choice, error) {
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+strings.Join(files.Paths, string(filepath.ListSeparator)))
 	b, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("could not list the namespaces of %s: %s", name, firstLine(err))
+		return nil, fmt.Errorf("could not list the namespaces of %s: %s\nname one instead, as in `coswitch set namespace=default`", name, firstLine(err))
 	}
 	return lines(b), nil
 }

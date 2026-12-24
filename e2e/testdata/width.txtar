@@ -17,13 +17,26 @@ stdout 'kubectl uses namespace payments \(was orders\)'
 stdout -count=1 'To stop this question'
 stdout '^  KUBECONFIG=~/.local/state/coswitch/kube/1234567.yaml:~/.kube/config '
 
+# `use` prints the screen's lane list, and nothing wraps at 60 columns.
+env TERMINAL_COLUMNS=60
+terminal -tty zsh lanes.sh
+! stdout '^.{61}'
+stdout '^Switched to region$'
+stdout '^  AWS +local +was not set$'
+stdout '^  kubectl +rancher-desktop'
+stdout '^  namespace +orders'
+stdout '^Changed in this terminal only: env.A_RATHER_LONG_NAME='
+
 # Also exercise the actual 96-column screen.
 env TERMINAL_COLUMNS=96
 terminal -tty zsh width.sh 'Y/n] ' y 'Y/n] ' y
 ! stdout '^.{97}'
 stdout '^    kubectl uses context rancher-desktop, namespace orders$'
 
+-- lanes.sh --
+coswitch use region A_RATHER_LONG_NAME=and-a-value-long-enough-to-need-a-second-line
 -- width.sh --
+coswitch show region
 coswitch use region
 coswitch set namespace=payments
 coswitch set namespace=orders

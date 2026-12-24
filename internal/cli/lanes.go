@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/aws"
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/kube"
@@ -98,11 +98,11 @@ func laneSource(f terminal.Frame, lane string) (kind, from string) {
 func (a *app) laneValue(lane string, raw config.Settings) string {
 	switch lane {
 	case "aws":
-		return orNone(raw["aws.profile"])
+		return a.word("aws.profile", raw["aws.profile"], "")
 	case "kubectl":
 		ctx, ns := raw["kubernetes.context"], raw["kubernetes.namespace"]
 		if ctx == "" {
-			return orNone(ctx)
+			return "none"
 		}
 		if ns == "" {
 			ns = a.clusterNamespace(ctx)
@@ -248,9 +248,9 @@ func (a *app) checkLane(name string) error {
 	}
 	switch name {
 	case "variables", "folder":
-		return fmt.Errorf("%s comes only with a whole context in this version: `coswitch use NAME` brings every lane", name)
+		return fmt.Errorf("the %s lane comes only with a whole context in this version\n`coswitch list` shows the contexts, and `coswitch use` with one of them brings every lane", name)
 	}
-	return fmt.Errorf("%q is not a lane: aws or kubectl", name)
+	return fmt.Errorf("%q is not a lane you can switch alone; the lanes are aws and kubectl\n`coswitch lane --help` says more", name)
 }
 
 func (a *app) laneCmd() *cobra.Command {
@@ -258,22 +258,22 @@ func (a *app) laneCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "lane aws|kubectl VALUE [NAMESPACE]",
 		Short: "Switch one lane of this terminal alone",
-		Long: `Switch one lane of this terminal alone: aws (a profile of ~/.aws/config) or kubectl (a kube
-context, and a namespace). The other lanes, the config file and other terminals stay as they
-are; ` + "`coswitch reset aws`" + ` puts the lane back and ` + "`coswitch back`" + ` undoes the switch.
+		Long: `Switch one lane of this terminal alone: aws (a profile of ~/.aws/config) or
+kubectl (a kube context, and a namespace). The other lanes, the config file and
+other terminals stay as they are; ` + "`coswitch reset aws`" + ` puts the lane back and
+` + "`coswitch back`" + ` undoes the switch.
 
-kubectl without a namespace uses the cluster's own. A profile or cluster that is production, because
-a context with confirm: true uses it or its name says so, asks why first; the reason is kept in history.`,
-		Example: `  coswitch lane aws acme-staging/ReadOnly
-  coswitch lane kubectl acme-dev/api payments
-  coswitch lane kubectl prod-eks --reason "check a rollout"`,
-		Args: cobra.RangeArgs(2, 3),
+kubectl without a namespace uses the cluster's own. A profile or cluster that is
+production, because a context with confirm: true uses it or its name says so,
+asks why first; the reason is kept in history.`,
+		Example: "  coswitch lane aws acme-staging/ReadOnly",
+		Args:    a.laneArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.checkLane(args[0]); err != nil {
 				return err
 			}
 			if args[0] == "aws" && len(args) == 3 {
-				return fmt.Errorf("aws takes a profile only: coswitch lane aws PROFILE")
+				return fmt.Errorf("aws takes a profile only: coswitch lane aws %s", shellWord(args[1]))
 			}
 			if err := a.load(); err != nil {
 				return err
@@ -288,7 +288,7 @@ a context with confirm: true uses it or its name says so, asks why first; the re
 			return a.laneAs(args[0], args[1], namespace, reason, nil)
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why you switch, for a production profile or cluster (kept in history)")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, for production (kept in history)")
 	return cmd
 }
 
@@ -316,7 +316,7 @@ func (a *app) laneAs(lane, value, namespace, reason string, report *hereReport) 
 	cur := a.state.Frame
 	next := laneFrame(cur, a.savedSettings(cur.Context), lane, value, namespace)
 	if a.productionValue(lane, value) && a.laneProfile(lane, a.rawSettings(cur)) != value {
-		why, err := a.askWhy(lane+" "+value, "production", reason)
+		why, err := a.askWhy(lane+" "+value, "switching", "production", reason)
 		if err != nil {
 			return err
 		}
@@ -327,16 +327,33 @@ func (a *app) laneAs(lane, value, namespace, reason string, report *hereReport) 
 	return a.changeLane("lane", cur, next, head, report)
 }
 
+// laneArgs says which of a lane and its value is missing.
+func (a *app) laneArgs(_ *cobra.Command, args []string) error {
+	switch {
+	case len(args) == 0:
+		return fmt.Errorf("lane needs a lane, aws or kubectl, and a value for it\n`coswitch lane --help` says more")
+	case len(args) == 1 && args[0] == "aws":
+		return fmt.Errorf("lane aws needs a profile: coswitch lane aws PROFILE\n`coswitch set aws.profile` lists the profiles to pick from")
+	case len(args) == 1 && args[0] == "kubectl":
+		return fmt.Errorf("lane kubectl needs a kube context: coswitch lane kubectl CONTEXT [NAMESPACE]\n`coswitch set kubernetes.context` lists the kube contexts to pick from")
+	case len(args) == 1:
+		return a.checkLane(args[0])
+	case len(args) > 3:
+		return fmt.Errorf("lane takes a lane, a value and at most a namespace\n`coswitch lane --help` says more")
+	}
+	return nil
+}
+
 func (a *app) takeCmd() *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
 		Use:   "take aws|kubectl CONTEXT",
 		Short: "Take one lane from another context, leaving the others as they are",
-		Long: `Take one lane (aws or kubectl) from another context, for this terminal only: the mix of this
-terminal's context with one lane of another. coswitch save NAME keeps the mix as a new context.
-A context with confirm: true asks why first, and the reason is kept in history.`,
-		Example: `  coswitch take kubectl acme-staging
-  coswitch take aws acme-prod --reason "check last month's bill"`,
+		Long: `Take one lane (aws or kubectl) from another context, for this terminal only: the
+mix of this terminal's context with one lane of another. coswitch save NAME
+keeps the mix as a new context. Taking a lane from a context with confirm: true
+asks why before the lane is taken, and keeps the reason in history.`,
+		Example:           "  coswitch take kubectl acme-staging",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -359,7 +376,7 @@ A context with confirm: true asks why first, and the reason is kept in history.`
 			return a.takeAs(args[0], from, reason, nil)
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why you take it, for a context with confirm: true (kept in history)")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, for a context with confirm: true (kept in history)")
 	return cmd
 }
 
@@ -370,7 +387,7 @@ func (a *app) hasLane(context, lane string) error {
 		return err
 	}
 	if !slices.ContainsFunc(slices.Collect(maps.Keys(theirs)), func(k string) bool { return laneOf(k) == lane }) {
-		return fmt.Errorf("%s sets nothing for %s, so there is nothing to take (`coswitch show %s` lists what it sets)", context, lane, terminal.Quote(context))
+		return fmt.Errorf("%s sets nothing for %s, so there is nothing to take; `coswitch show %s` lists what it sets", context, lane, shellWord(context))
 	}
 	return nil
 }
@@ -385,8 +402,15 @@ func (a *app) takeAs(lane, from, reason string, report *hereReport) error {
 	cur := a.state.Frame
 	var why string
 	if from != cur.Context {
-		if why, err = a.askReason(from, reason); err != nil {
+		ctx, _, err := a.cfg.Resolve(from)
+		if err != nil {
 			return err
+		}
+		why = reason
+		if ctx.Confirm {
+			if why, err = a.askWhy(from, "taking its "+lane+" lane", "confirm: true", reason); err != nil {
+				return err
+			}
 		}
 	}
 	next := setLane(cur, lane, theirs, a.savedSettings(cur.Context), from)
@@ -411,13 +435,24 @@ func (a *app) changeLane(command string, cur, next terminal.Frame, head []string
 	return nil
 }
 
+// wrapWords wraps at spaces, so that a name is not cut at its hyphen. A text with a word longer than
+// the line has to be cut somewhere, and then fills each line.
+func wrapWords(s string, width int) string {
+	for _, word := range strings.Fields(s) {
+		if ansi.StringWidth(word) > width {
+			return ansi.Wrap(s, width, "")
+		}
+	}
+	return strings.Join(wrapSpaces(s, width), "\n")
+}
+
 // fit breaks a line at its spaces to the terminal's width, so a long context name does not make the
 // terminal wrap it in the middle of a word. Where output is not read in a terminal it is left whole.
 func (a *app) fit(s string) string {
 	if a.width <= 0 {
 		return s
 	}
-	return ansi.Wrap(s, a.width, "")
+	return wrapWords(s, a.width)
 }
 
 // clusterNamespace is the namespace kubectl uses on a kube context that is given none: the context's own

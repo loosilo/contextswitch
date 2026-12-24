@@ -70,7 +70,7 @@ func TestKubernetesSignsInWithTheTerminalsRole(t *testing.T) {
 func TestKubernetesUnknownContext(t *testing.T) {
 	var e Effect
 	err := (Kubernetes{}).Apply(input(world(t), map[string]string{"kubernetes.context": "prod"}), &e)
-	if err == nil || !strings.Contains(err.Error(), `kubernetes.context: no context "prod"`) {
+	if err == nil || !strings.Contains(err.Error(), `kubernetes.context: no kube context "prod"`) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -164,5 +164,18 @@ func TestKubectlFalseAloneLeavesKubectlAlone(t *testing.T) {
 	}
 	if len(effect.Files)+len(effect.Vars) != 0 {
 		t.Fatalf("kubectl false changed terminal: %+v", effect)
+	}
+}
+
+// A plugin that cannot start says why, as the system gives it.
+func TestAPluginThatCannotStartSaysWhy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken")
+	if err := os.WriteFile(path, []byte("#!/no/such/interpreter\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := &External{name: "broken", path: path}
+	err := e.Apply(&Input{Settings: map[string]string{"broken.value": "x"}}, &Effect{})
+	if err == nil || !strings.Contains(err.Error(), "no such file or directory") {
+		t.Fatalf("%v", err)
 	}
 }

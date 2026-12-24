@@ -32,7 +32,7 @@ contexts:
     aws:
       profile: acme-dev
 -- run-typo.out --
-coswitch: context sso has no echoo on its PATH
+coswitch: context sso has no echoo on its PATH; `coswitch show sso` lists what it puts there
 typo exit 1
 aws was not called
 no history

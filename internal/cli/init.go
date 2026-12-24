@@ -23,7 +23,7 @@ var errShellUnset = errors.New("$SHELL is not set, so coswitch cannot tell which
 // shellHint adds the repair to errShellUnset where nothing else prints one (doctor prints its own).
 func shellHint(err error) error {
 	if errors.Is(err, errShellUnset) {
-		return fmt.Errorf("%w; run export SHELL=/bin/zsh (or bash) and try again", err)
+		return fmt.Errorf("%w\nrun this, or the same with /bin/bash, then try again:\n  export SHELL=/bin/zsh", err)
 	}
 	return err
 }
@@ -73,17 +73,20 @@ func (a *app) initCmd() *cobra.Command {
 	var uninstall bool
 	cmd := &cobra.Command{
 		Use: "init [zsh|bash]", Short: "Set up this shell, or print its shell function",
-		Long: `With no argument, detect zsh or bash from the loaded function or SHELL, ask, and add
-one marked line to ~/.zshrc (ZDOTDIR when set) or ~/.bashrc if absent. Existing
-unmarked eval lines are recognized and kept. The binary on PATH must be this
-binary; otherwise no rc line is written. Open a new terminal
-afterwards. --uninstall removes only the marked line; the loaded function stays
-until this terminal closes. init zsh|bash prints the function without editing files.
-On first interactive setup, choose the default contexts folder or type an absolute
-path (~/, $HOME/ and ${HOME}/ are accepted).
-Existing config files are kept; COSWITCH_CONFIG takes precedence.
-Nothing runs on cd. Exit status is 0 on success, 1 on failure.`,
-		Example: "  coswitch init\n  coswitch init --uninstall\n  coswitch init zsh",
+		Long: `With no argument, detect zsh or bash from the loaded function or SHELL, ask, and
+add one marked line to ~/.zshrc (ZDOTDIR when set) or ~/.bashrc, unless a line
+is already there. A line you wrote yourself counts and is kept. The coswitch on
+PATH must be the one you are running, or nothing is written. Open a new terminal
+afterwards.
+
+The first time, it also asks which folder holds your contexts: press Enter for
+the default, or type an absolute path (~/, $HOME/ and ${HOME}/ work). Existing
+config files are kept, and COSWITCH_CONFIG takes precedence.
+
+--uninstall removes only the marked line; the function stays loaded until the
+terminal closes. init zsh or init bash prints the function and writes nothing.
+Nothing runs on cd.`,
+		Example: "  coswitch init",
 		Args:    cobra.MaximumNArgs(1), ValidArgs: []string{"zsh", "bash"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -136,7 +139,7 @@ Nothing runs on cd. Exit status is 0 on success, 1 on failure.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "Remove the marked line from this shell's rc file")
+	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "remove the marked line from this shell's rc file")
 	return cmd
 }
 

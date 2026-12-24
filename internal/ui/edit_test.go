@@ -370,3 +370,26 @@ func (noRepairFixture) Validate(string, string, map[string]string) error {
 	return fmt.Errorf("refused folder")
 }
 func (noRepairFixture) Suggestion(string, string, map[string]string) string { return "" }
+
+func TestEditKubectlNoneIsSaidNotBlank(t *testing.T) {
+	row := func(m *editor) string {
+		for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+			if strings.Contains(line, "kubectl") {
+				return line
+			}
+		}
+		return ""
+	}
+	if got := row(newEditor(EditDraft{Name: "local"}, nil)); strings.Contains(got, "none") {
+		t.Fatalf("untouched row: %q", got)
+	}
+	// Cleared in the file: the context inherits a kube context and sets it to nothing.
+	if got := row(newEditor(EditDraft{Name: "child", Values: map[string]string{"kubernetes.context": ""}}, nil)); !strings.Contains(got, "none") {
+		t.Fatalf("cleared row: %q", got)
+	}
+	m := newEditor(EditDraft{Name: "local"}, nil)
+	editKeys(m, "down", "enter", "enter") // the only choice is "none"
+	if got := row(m); !strings.Contains(got, "none") {
+		t.Fatalf("chosen none: %q", got)
+	}
+}

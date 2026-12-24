@@ -78,7 +78,7 @@ func (a *app) load() error {
 	}
 	cfg, err := config.Load(config.DefaultPath(a.home))
 	if err != nil {
-		return errors.New(a.shortValue(err.Error()))
+		return errors.New(a.shortValue(err.Error()) + "\nrun `coswitch edit` to fix it")
 	}
 	if err := a.check(cfg); err != nil {
 		return err
@@ -152,23 +152,19 @@ func (a *app) commands() *cobra.Command {
 	root := &cobra.Command{
 		Use:     "coswitch",
 		Version: releaseVersion(version, info),
-		Short:   "Switch what one terminal points at: AWS profile, Kubernetes context and namespace, language versions, variables and secrets",
-		Long: `coswitch switches what one terminal points at (AWS profile, Kubernetes context and namespace,
-language versions, git identity, Docker context, variables and secrets) from named contexts in
-~/.config/coswitch/config.yaml. It changes this terminal only, never on cd, and prints every
-variable and file it changes.
+		Short:   "Switch what one terminal points at: AWS profile, kube context and namespace, language versions, variables and secrets",
+		Long: `coswitch switches what one terminal points at (AWS profile, kube context and
+namespace, language versions, git identity, Docker context, variables and
+secrets) from named contexts in ~/.config/coswitch/config.yaml. It changes this
+terminal only, never on cd, and says what it changed.
 
-Run coswitch alone to open Here: what this terminal points at, checked as it is now, and the
-contexts to switch to. In Here, a and k switch the AWS or kubectl lane alone, s saves what you
-changed as a new context, and ? lists the keys.
+Run coswitch alone to open Here: what this terminal points at, checked as it is
+now, and the contexts to switch to. In Here, a and k switch the AWS or kubectl
+lane alone, s saves what you changed as a new context, and ? lists the keys.
 
 Exit codes: 0 success, 1 failure, 2 cancelled, 4 sign-in needed.
-Once its child starts, run returns that command's exit code.`,
-		Example: `  coswitch use acme-dev              # switch this terminal to a context
-  coswitch set namespace=payments    # change one setting, in this terminal only
-  coswitch show acme-prod            # what switching would change, without switching
-  coswitch back                      # undo the last switch or change
-  coswitch off                       # put every variable back as it was`,
+Once its command starts, run returns that command's exit code.`,
+		Example:       "  coswitch    # open Here, the screen of what this terminal points at",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -193,7 +189,85 @@ Once its child starts, run returns that command's exit code.`,
 	add("switch", a.useCmd(), a.laneCmd(), a.takeCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
 	add("see", a.showCmd(), a.listCmd(), a.historyCmd(), a.doctorCmd())
 	add("config", a.editCmd(), a.discoverCmd(), a.secretCmd(), a.initCmd(), a.completionCmd(root))
+	root.SetHelpCommand(helpCmd(root))
+	root.SetHelpCommandGroupID("see")
+	plainUsageErrors(root)
 	return root
+}
+
+// helpCmd is cobra's help command with its own words.
+func helpCmd(root *cobra.Command) *cobra.Command {
+	return &cobra.Command{
+		Use:     "help [command]",
+		Short:   "Show help for a command",
+		Long:    "Show the help of a command, the same as `coswitch COMMAND --help`.",
+		Example: "  coswitch help use",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target, rest, err := root.Find(args)
+			if err != nil || target == nil || len(rest) > 0 {
+				// Not an error, as help never was: say what is not there, then show what is.
+				if target == nil {
+					target, rest = root, args
+				}
+				cmd.PrintErrln("coswitch: " + unknownUnder(target, rest, strings.Join(args, " ")).Error())
+			}
+			target.InitDefaultHelpFlag()
+			return target.Help()
+		},
+	}
+}
+
+func unknownCommand(root *cobra.Command, typed string) error {
+	return unknownUnder(root, []string{typed}, typed)
+}
+
+// unknownUnder says that typed is no command, naming the one near rest among parent's own.
+func unknownUnder(parent *cobra.Command, rest []string, typed string) error {
+	var names []string
+	for _, c := range parent.Commands() {
+		if c.IsAvailableCommand() {
+			names = append(names, c.Name())
+		}
+	}
+	if len(rest) > 0 {
+		if near := plugins.Closest(rest[0], names); near != "" {
+			return fmt.Errorf("unknown command %q; did you mean `%s %s`?\n`coswitch --help` lists the commands", typed, parent.CommandPath(), near)
+		}
+	}
+	return fmt.Errorf("unknown command %q\n`coswitch --help` lists the commands", typed)
+}
+
+// plainUsageErrors makes a wrong flag or a wrong number of arguments say what the command takes,
+// and where to read more.
+func plainUsageErrors(root *cobra.Command) {
+	root.Args = func(_ *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			return unknownCommand(root, args[0])
+		}
+		return nil
+	}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return fmt.Errorf("%v\n`%s --help` lists the flags", err, cmd.CommandPath())
+	})
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		for _, c := range cmd.Commands() {
+			walk(c)
+			check := c.Args
+			if check == nil {
+				continue
+			}
+			c.Args = func(cmd *cobra.Command, args []string) error {
+				err := check(cmd, args)
+				if err == nil || cmd.Name() == "lane" { // lane names what is missing itself
+					return err
+				}
+				usage := strings.TrimSuffix(cmd.UseLine(), " [flags]")
+				return fmt.Errorf("wrong number of arguments; it is `%s`\n`%s --help` says more", usage, cmd.CommandPath())
+			}
+		}
+	}
+	walk(root)
 }
 
 func isTerminal() bool {
@@ -204,9 +278,11 @@ func (a *app) completionCmd(root *cobra.Command) *cobra.Command {
 	return &cobra.Command{
 		Use:   "completion zsh|bash",
 		Short: "Print shell completions",
-		Long: `Print shell completions. For zsh, add to ~/.zshrc after compinit:
+		Long: `Print the completions of zsh or bash. For zsh, add this line to ~/.zshrc after
+compinit:
 
   source <(coswitch completion zsh)`,
+		Example:   "  coswitch completion zsh",
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: []string{"zsh", "bash"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -216,7 +292,7 @@ func (a *app) completionCmd(root *cobra.Command) *cobra.Command {
 			if args[0] == "bash" {
 				return root.GenBashCompletionV2(a.stdout, true)
 			}
-			return fmt.Errorf("completions are for zsh and bash, not %q", args[0])
+			return fmt.Errorf("completions are for zsh and bash, not %q; run `coswitch completion zsh`", args[0])
 		},
 	}
 }

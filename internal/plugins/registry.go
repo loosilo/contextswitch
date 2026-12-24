@@ -97,6 +97,22 @@ func (r *Registry) Each(have map[string]string, fn func(p Plugin, k Key, full st
 	}
 }
 
+// EachSet is Each over the settings in have, without asking a plugin of the person's what its keys
+// are: that would run it.
+func (r *Registry) EachSet(have map[string]string, fn func(p Plugin, k Key, full string)) {
+	for _, p := range r.List {
+		if _, theirs := p.(*External); !theirs {
+			(&Registry{List: []Plugin{p}}).Each(have, fn)
+			continue
+		}
+		for _, full := range slices.Sorted(maps.Keys(have)) {
+			if name, ok := strings.CutPrefix(full, p.Name()+"."); ok {
+				fn(p, Key{Name: name}, full)
+			}
+		}
+	}
+}
+
 func hasKey(p Plugin, key string) bool {
 	for _, k := range p.Keys() {
 		if k.Name == key || (k.Name == AnyName && IsVariable(key)) {

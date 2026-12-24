@@ -354,6 +354,9 @@ func (m *editor) View() tea.View {
 		}
 		if v == "" {
 			v = dim("━━━━━━━━━━━━")
+			if i == 1 && m.kubeNone() {
+				v = dim("none")
+			}
 		}
 		rows = append(rows, "  "+m.cyan("┃")+"  "+mark+dim(pad(labels[i], 11))+clip(v, max(1, inner-13)))
 	}
@@ -397,7 +400,7 @@ func (m *editor) View() tea.View {
 		rows = append(rows, "    Keep this value secret?", "    The value will be stored in the keychain.")
 		help = "y secret   n plain text   esc back"
 	case "pick":
-		title := map[string]string{"aws.profile": "Which AWS role?", "kubernetes.context": "Which kubectl context?", "kubernetes.namespace": "Which namespace?", "folder": "Which folder?"}[m.pickKey]
+		title := map[string]string{"aws.profile": "Which AWS role?", "kubernetes.context": "Which kube context?", "kubernetes.namespace": "Which namespace?", "folder": "Which folder?"}[m.pickKey]
 		rows = append(rows, "    "+title, "    › "+clip(m.pick.filter, w-8)+"▏")
 		rows = append(rows, problems...)
 		start := max(0, m.pick.cursor-4)
@@ -449,6 +452,13 @@ func (m *editor) View() tea.View {
 	v := tea.NewView(strings.Join(rows, "\n"))
 	v.AltScreen = true
 	return v
+}
+
+// kubeNone says the kubectl row holds nothing on purpose: "none" was chosen, or the context cleared
+// what it inherits. A row nobody has touched stays an empty bar.
+func (m *editor) kubeNone() bool {
+	value, set := m.draft.Values["kubernetes.context"]
+	return set && value == "" || m.draft.ClearedLanes["kubernetes"]
 }
 
 func editProduction(value string) bool {

@@ -94,6 +94,8 @@ type hereReport struct {
 	title      string
 	production bool
 	lanes      []ui.HereLane
+	again      []string // what a switch to the context the terminal has already set right
+	repair     bool     // it is such a switch, so the files it rewrites are told too
 }
 
 // report is what switching to a context, or putting this terminal back to it, will print; nil when
@@ -102,11 +104,27 @@ func (d *hereData) report(title, context string) *hereReport {
 	if context == "" {
 		return nil
 	}
-	t := d.Bring(context)
+	return d.reportFrame(title, terminal.Frame{Context: context})
+}
+
+// reportFrame is report for a context with this terminal's own changes on it, as use key=value has.
+func (d *hereData) reportFrame(title string, f terminal.Frame) *hereReport {
+	t := d.bringFrame(f)
 	if t.Problem != "" {
 		return nil
 	}
 	return &hereReport{title: title, production: t.Production, lanes: t.Lanes}
+}
+
+// droppedCredentials names the credential variables a switch unset, which no lane shows.
+func droppedCredentials(changes []terminal.Change) []string {
+	var out []string
+	for _, c := range changes {
+		if !c.Internal && c.New == nil && c.From == "aws.profile" {
+			out = append(out, c.Name)
+		}
+	}
+	return out
 }
 
 // printReport prints the lanes, one line each in the screen's own words, and where the old value does
@@ -123,7 +141,7 @@ func (a *app) printReport(r *hereReport, notes []string) {
 	fmt.Fprintln(a.stderr, ansi.Truncate(title, width, "…"))
 	labelW := 11 // from ordinary names: one long variable name overhangs its own line, not every line
 	for _, l := range r.lanes {
-		if len(l.Label) <= 12 {
+		if len(l.Label) <= 16 { // the settings' own names; a longer variable overhangs
 			labelW = max(labelW, len(l.Label)+2)
 		}
 	}
@@ -146,13 +164,24 @@ func (a *app) printReport(r *hereReport, notes []string) {
 				below = ansi.Truncate(strings.Repeat(" ", 2+labelW)+was, width, "…")
 			}
 		}
+		// How long the AWS sign-in lasts, as the screen shows it beside the lane.
+		var left string
+		if l.Label == "AWS" && strings.HasSuffix(l.Note, " left") {
+			left = a.dim(l.Note)
+			if below == "" && visible(line)+2+visible(left) <= width {
+				line, left = line+"  "+left, ""
+			}
+		}
 		fmt.Fprintln(a.stderr, line)
 		if below != "" {
 			fmt.Fprintln(a.stderr, below)
 		}
+		if left != "" {
+			fmt.Fprintln(a.stderr, strings.Repeat(" ", 2+labelW)+left)
+		}
 	}
 	for _, note := range notes {
-		fmt.Fprintln(a.stderr, ansi.Truncate("  note: "+note, width, "…"))
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, width-2), "\n", "\n  "))
 	}
 }
 
@@ -248,7 +277,7 @@ func (d *editData) Validate(key, value string, values map[string]string) error {
 			return err
 		}
 		if !slices.ContainsFunc(items, func(it ui.Item) bool { return it.Value == value }) {
-			return fmt.Errorf("no kubectl context %q; choose a listed context", value)
+			return fmt.Errorf("no kube context %q; choose a listed one", value)
 		}
 	}
 	return nil
@@ -324,7 +353,7 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		return fmt.Errorf("context %s already exists", draft.Name)
 	}
 	if d.original != "" && cfg.Contexts[draft.Name] == nil {
-		return fmt.Errorf("context %s was removed; cancel and reopen Here", draft.Name)
+		return fmt.Errorf("context %s was removed; press esc, then run coswitch again", draft.Name)
 	}
 	if draft.Name == "" {
 		return fmt.Errorf("give the context a name")
@@ -487,13 +516,14 @@ func (d *editData) Save(draft ui.EditDraft) error {
 
 // hereData is what Here shows, worked out from this terminal and the config.
 type hereData struct {
-	a   *app
-	now *ui.HereTerminal
+	quiet bool // for the list `use` prints: run no plugin of the person's and read no secret
+	a     *app
+	now   *ui.HereTerminal
 }
 
 func (d *hereData) Terminal() ui.HereTerminal {
 	if d.now == nil {
-		t := d.a.hereTerminal()
+		t := d.a.hereTerminal(d.quiet)
 		d.now = &t
 	}
 	return *d.now
@@ -501,13 +531,13 @@ func (d *hereData) Terminal() ui.HereTerminal {
 
 // hereTerminal is this terminal's lanes, each read from the terminal itself and compared with what
 // its context says.
-func (a *app) hereTerminal() ui.HereTerminal {
+func (a *app) hereTerminal(quiet ...bool) ui.HereTerminal {
 	f := a.state.Frame
 	if f.Empty() {
 		return ui.HereTerminal{Lanes: a.bareLanes()}
 	}
 	t := ui.HereTerminal{Name: f.Context, Production: f.Guarded}
-	p, err := a.planHere(f)
+	p, err := a.plan(f, a.state.BaseLookup(a.lookup), terminalID(), quiet...)
 	if err != nil {
 		t.Problem = err.Error()
 		return t
@@ -622,7 +652,7 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 		}
 		out = append(out, l)
 	}
-	if want, ns, ok := a.plannedKube(p); ok {
+	if want, ns, ok := a.laneKube(p); ok {
 		k, n := ui.HereLane{Label: "kubectl", Value: want}, ui.HereLane{Label: "namespace", Value: ns}
 		if live {
 			haveCtx, haveNs, _ := a.kubeNow()
@@ -644,7 +674,7 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 		}
 	}
 	var rest []ui.HereLane
-	a.reg.Each(p.settings, func(pl plugins.Plugin, _ plugins.Key, key string) {
+	a.reg.EachSet(p.settings, func(pl plugins.Plugin, _ plugins.Key, key string) {
 		if _, ok := p.settings[key]; !ok || strings.HasPrefix(key, "aws.profile") || strings.HasPrefix(key, "kubernetes.") {
 			return
 		}
@@ -658,6 +688,9 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 				have, _ := a.lookup(l.Label)
 				l.Note = "should be " + l.Value
 				l.Value = a.shortValue(have)
+				if p.hidden(key) || sensitiveVar(l.Label, false) {
+					l.Note, l.Value = "should be "+mask, mask
+				}
 			}
 		}
 		rest = append(rest, checked(l))
@@ -737,16 +770,27 @@ func (a *app) plannedKube(p *plan) (context, namespace string, ok bool) {
 // Bring is what switching to a context would bring, and for each lane that it would change, what
 // this terminal has now.
 func (d *hereData) Bring(name string) ui.HereTerminal {
+	return d.bringFrame(terminal.Frame{Context: name})
+}
+
+func (d *hereData) bringFrame(f terminal.Frame) ui.HereTerminal {
 	a := d.a
-	t := ui.HereTerminal{Name: name}
-	p, err := a.planHere(terminal.Frame{Context: name})
+	t := ui.HereTerminal{Name: f.Context}
+	p, err := a.planHere(f)
 	if err != nil {
 		t.Problem = err.Error()
 		return t
 	}
+	d.bringPlan(&t, p)
+	return t
+}
+
+// bringPlan fills t with what plan p would make of this terminal.
+func (d *hereData) bringPlan(t *ui.HereTerminal, p *plan) {
+	a := d.a
 	t.Production = p.context != nil && p.context.Confirm
 	t.Lanes = a.hereLanes(p, false)
-	d.markChanges(&t, p)
+	d.markChanges(t, p)
 	// A switch goes into the context's folder when the terminal is not in it already.
 	for i, l := range t.Lanes {
 		if l.Label == "folder" {
@@ -760,7 +804,7 @@ func (d *hereData) Bring(name string) ui.HereTerminal {
 	// changed it, which is not always nothing: it is listed with that value, so nothing a switch
 	// removes or restores is a surprise.
 	vars := map[string][]string{} // lane label -> the variables its settings set now
-	if cur, err := a.planHere(a.state.Frame); err == nil {
+	if cur, err := d.planNow(); err == nil {
 		for _, v := range cur.vars() {
 			vars[laneLabel(v.From)] = append(vars[laneLabel(v.From)], v.Name)
 		}
@@ -771,9 +815,12 @@ func (d *hereData) Bring(name string) ui.HereTerminal {
 			continue
 		}
 		gone := ui.HereLane{Label: l.Label, Was: joinShown(l.Value, l.Role)}
-		ctx, ns, managed := a.plannedKube(p)
+		ctx, ns, managed := a.laneKube(p)
 		if !managed {
-			ctx, ns, managed = a.baseKube()
+			ctx, ns, managed = a.kubectlAfter(p)
+		}
+		if (l.Label == "kubectl" || l.Label == "namespace") && a.kubeconfigRelative(p) {
+			continue // what kubectl reads depends on the folder it runs in
 		}
 		if managed {
 			switch l.Label {
@@ -786,10 +833,14 @@ func (d *hereData) Bring(name string) ui.HereTerminal {
 				}
 			}
 		}
-		for _, name := range vars[l.Label] {
+		names := vars[l.Label]
+		if len(names) == 0 && l.Label != "AWS" && l.Label != "kubectl" && l.Label != "namespace" {
+			names = []string{l.Label} // a variable or secret is named as its lane is
+		}
+		for _, name := range names {
 			if v, ok := before(name); ok && l.Label != "kubectl" {
 				gone.Value = a.shortValue(v)
-				if sensitiveVar(name, false) {
+				if sensitiveVar(name, false) || l.Value == mask {
 					gone.Value = mask
 				}
 				if l.Label == "AWS" {
@@ -798,9 +849,65 @@ func (d *hereData) Bring(name string) ui.HereTerminal {
 			}
 			break
 		}
+		if gone.Was == joinShown(gone.DisplayValue(), gone.Role) {
+			gone.Was = "" // it is still what it was: "default  was default" says nothing
+		}
 		t.Lanes = append(t.Lanes, gone)
 	}
-	return t
+}
+
+// planNow is the plan of what this terminal has.
+func (d *hereData) planNow() (*plan, error) {
+	if d.quiet {
+		return d.a.planQuiet(d.a.state.Frame)
+	}
+	return d.a.planHere(d.a.state.Frame)
+}
+
+// laneKube is the cluster and namespace plan p's lanes name: what coswitch writes for kubectl, or,
+// when the context names a kubeconfig of its own, what that file says.
+func (a *app) laneKube(p *plan) (context, namespace string, ok bool) {
+	owned := (plugins.Kubernetes{}).Kubeconfig(p.input)
+	for i := len(p.effect.Vars) - 1; i >= 0; i-- {
+		if v := p.effect.Vars[i]; v.Name == "KUBECONFIG" {
+			if v.Value != nil && strings.HasPrefix(*v.Value+string(filepath.ListSeparator), owned+string(filepath.ListSeparator)) {
+				break
+			}
+			return a.kubectlAfter(p)
+		}
+	}
+	return a.plannedKube(p)
+}
+
+// kubeconfigAfter is the kubeconfig files the terminal has after a switch to p that writes none: the
+// context's own KUBECONFIG, or the one from before coswitch.
+func (a *app) kubeconfigAfter(p *plan) []string {
+	kubeconfig, _ := a.state.BaseLookup(a.lookup)("KUBECONFIG")
+	for _, v := range p.effect.Vars {
+		if v.Name == "KUBECONFIG" {
+			if kubeconfig = ""; v.Value != nil {
+				kubeconfig = *v.Value
+			}
+		}
+	}
+	return kube.Shared(kubeconfig, a.home)
+}
+
+func (a *app) kubeconfigRelative(p *plan) bool {
+	return slices.ContainsFunc(a.kubeconfigAfter(p), func(path string) bool { return !filepath.IsAbs(path) })
+}
+
+// kubectlAfter reads kubeconfigAfter as kubectl would. A relative path depends on the folder kubectl is
+// run in, so nothing is claimed for one.
+func (a *app) kubectlAfter(p *plan) (context, namespace string, ok bool) {
+	if a.kubeconfigRelative(p) {
+		return "", "", false
+	}
+	context, namespace, ok = kube.Read(a.kubeconfigAfter(p)).Using()
+	if context != "" && namespace == "" {
+		namespace = "default"
+	}
+	return context, namespace, ok
 }
 
 // markChanges gives each lane of t, a terminal as plan p would have it, what this terminal has now
@@ -812,7 +919,7 @@ func (d *hereData) markChanges(t *ui.HereTerminal, p *plan) {
 		now[l.Label] = l
 	}
 	for i, l := range t.Lanes {
-		if old, ok := now[l.Label]; ok && (old.Value != l.Value || old.Role != l.Role) {
+		if old, ok := now[l.Label]; ok && (old.DisplayValue() != l.DisplayValue() || old.Role != l.Role) {
 			t.Lanes[i].Was = strings.TrimSpace(joinShown(old.Value, old.Role))
 			if old.Value == "" {
 				t.Lanes[i].Was = old.DisplayValue()
@@ -932,12 +1039,6 @@ func laneLabel(key string) string {
 		return "kubectl"
 	}
 	return strings.TrimPrefix(strings.TrimPrefix(key, "env."), "secrets.")
-}
-
-// baseKube is the context kubectl uses in a terminal that coswitch has not changed.
-func (a *app) baseKube() (context, namespace string, ok bool) {
-	kubeconfig, _ := a.state.BaseLookup(a.lookup)("KUBECONFIG")
-	return kube.Read(kube.Shared(kubeconfig, a.home)).Using()
 }
 
 // Contexts lists the contexts used last, then every context.

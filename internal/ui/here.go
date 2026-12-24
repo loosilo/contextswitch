@@ -567,8 +567,11 @@ func (l HereLane) DisplayValue() string {
 	if l.Value != "" {
 		return l.Value
 	}
-	if l.Label == "kubectl" {
+	switch l.Label {
+	case "kubectl":
 		return "none"
+	case "namespace": // the one kubectl uses when none is named, as `set` says it
+		return "default"
 	}
 	return "not set"
 }
@@ -587,7 +590,11 @@ func (m *here) lower(w, window int) []string {
 	case hereFind:
 		return m.findLines(window)
 	case hereWhy:
-		return []string{dim("Why are you switching?"), m.cyan(bold("› ")) + clip(m.why, w-8) + m.cyan("▏")}
+		question := "Why are you switching?"
+		if m.lane != "" && m.picked.Kind == "" { // a lane taken from a context: say so before it is taken
+			question = "Why are you taking " + m.lane + " from " + m.picked.Name + "?"
+		}
+		return []string{dim(clip(question, w-4)), m.cyan(bold("› ")) + clip(m.why, w-8) + m.cyan("▏")}
 	case hereHelp:
 		rows := []string{
 			m.cyan(bold("a")) + "  " + dim("switch AWS alone"),
@@ -608,7 +615,7 @@ func (m *here) lower(w, window int) []string {
 		return rows
 	}
 	if len(m.all) == 0 {
-		return []string{"A context is what this terminal points at:", "an AWS role, a kubectl context, variables,",
+		return []string{"A context is what this terminal points at:", "an AWS role, a kube context, variables,",
 			"a folder. Switch to one and the terminal", "gets all of it at once."}
 	}
 	var cells []string
@@ -681,7 +688,11 @@ func (m *here) keys() string {
 			pairs = [][2]string{{"enter", "switch"}, {"↑↓", "move"}, {"esc", "back"}}
 		}
 	case hereWhy:
-		pairs = [][2]string{{"enter", "switch"}, {"esc", "back"}}
+		verb := "switch"
+		if m.lane != "" && m.picked.Kind == "" {
+			verb = "take"
+		}
+		pairs = [][2]string{{"enter", verb}, {"esc", "back"}}
 	case hereName:
 		pairs = [][2]string{{"enter", "save"}, {"esc", "back"}}
 	case hereHelp:

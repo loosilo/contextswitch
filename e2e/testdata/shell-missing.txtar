@@ -17,7 +17,7 @@ stdout -count=1 '^~/\.bashrc: added '
 stdout -count=1 '^~/\.bashrc has coswitch''s line, but ~/\.bash_profile does not load it$'
 stdout -count=1 '^run `coswitch doctor` for the repair, then open a new terminal$'
 stdout -count=1 '^new login shell: exit 0$'
-stdout -count=1 '^Switched this terminal to acme-dev\.$'
+stdout -count=1 '^Switched to acme-dev$'
 
 -- missing.sh --
 # The harness loads the function; remove it to be a terminal opened before init.

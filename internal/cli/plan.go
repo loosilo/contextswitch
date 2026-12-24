@@ -14,6 +14,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/safefile"
 	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
 )
 
 // plan is what a frame means: its settings and the effect the plugins say it has.
@@ -46,8 +47,14 @@ func (a *app) planHere(f terminal.Frame) (*plan, error) {
 	return a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
 }
 
+// planQuiet is planHere for saying what the terminal has: it runs no plugin of the person's and reads
+// no secret, either of which may ask for something.
+func (a *app) planQuiet(f terminal.Frame) (*plan, error) {
+	return a.plan(f, a.state.BaseLookup(a.lookup), terminalID(), true)
+}
+
 // plan works out a frame's effect, from the terminal as it was before coswitch.
-func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string) (*plan, error) {
+func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string, quiet ...bool) (*plan, error) {
 	if err := a.load(); err != nil {
 		return nil, err
 	}
@@ -71,7 +78,13 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	}
 	p.settings = s
 	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input.Owner = func(key string) string { return a.owner(f, key) }
 	for _, pl := range a.reg.List {
+		if len(quiet) > 0 && quiet[0] {
+			if _, theirs := pl.(*plugins.External); theirs || pl.Name() == "secrets" {
+				continue
+			}
+		}
 		if err := pl.Apply(p.input, &p.effect); err != nil {
 			return nil, inContext(f.Context, err)
 		}
@@ -87,7 +100,11 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 				unsafe = v.Value != nil && *v.Value != ""
 			}
 			if unsafe {
-				return nil, inContext(f.Context, fmt.Errorf("kubectl is none; remove %s before switching so it cannot select a cluster", v.From))
+				repair := "leave it out of what you type"
+				if owner := a.owner(f, v.From); owner != "" {
+					repair = "remove it with `coswitch edit " + shellWord(owner) + "`"
+				}
+				return nil, inContext(f.Context, fmt.Errorf("kubectl is none here, so %s must go: it could select a cluster\n%s", v.From, repair))
 			}
 		}
 	}
@@ -118,6 +135,10 @@ type switchOpts struct {
 	quiet  bool        // say nothing when no variable or file changed
 	enter  bool        // go into the context's folder, when it has one and the terminal is not in it
 	report *hereReport // what Here prints instead of the header and the variable lines
+	title  string      // make that report from the switch's own plan, under this title
+	listed []string    // for it: footer lines that go with the list only
+	again  []string    // for it: what a repeat switch set right
+	repair bool        // for it: tell the files a repeat switch rewrites
 }
 
 // switchTo moves this terminal to frame f and prints what changed.
@@ -132,8 +153,20 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	}
 	if o.enter {
 		if p.cd, err = a.folderMove(p); err != nil {
-			return fmt.Errorf("%v; this terminal is unchanged", err)
+			first, repair, _ := strings.Cut(err.Error(), "\n")
+			return fmt.Errorf("%s; this terminal is unchanged\n%s", first, repair)
 		}
+	}
+	// The list is made from this same plan, before anything changes: it then says what each lane was.
+	if o.report == nil && o.title != "" {
+		d := &hereData{a: a, quiet: true}
+		t := ui.HereTerminal{}
+		d.bringPlan(&t, p)
+		o.report = &hereReport{title: o.title, production: t.Production, lanes: t.Lanes}
+		o.footer = append(o.listed, o.footer...)
+	}
+	if o.report != nil {
+		o.report.repair, o.report.again = o.repair, o.again
 	}
 	if p.context != nil && p.context.Expires > 0 && f.Expires == 0 {
 		p.frame.Expires = time.Now().Add(p.context.Expires).Unix()
@@ -157,7 +190,28 @@ func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
 	changes := a.state.Apply(p.vars(), dirs(p.effect), a.lookup)
 
 	if o.report != nil {
-		a.printReport(o.report, p.effect.Conflicts)
+		// The list was made before any sign-in: say how long the sign-in the terminal has now lasts.
+		for i, l := range o.report.lanes {
+			if l.Label == "AWS" {
+				o.report.lanes[i].Note = a.signedIn(p.settings["aws.profile"])
+			}
+		}
+		notes := p.effect.Conflicts
+		notes = notes[:len(notes):len(notes)]
+		if gone := droppedCredentials(changes); len(gone) > 0 {
+			notes = append(notes, "unset "+strings.Join(gone, ", "))
+		}
+		if len(o.report.again) > 0 {
+			notes = append(notes, "set again: "+strings.Join(o.report.again, ", "))
+		}
+		if o.report.repair {
+			for _, c := range files {
+				if !c.removed && !c.created {
+					notes = append(notes, a.short(c.Path)+": "+c.About)
+				}
+			}
+		}
+		a.printReport(o.report, notes)
 	} else {
 		for _, h := range o.header {
 			fmt.Fprintln(a.stderr, h)
@@ -190,11 +244,11 @@ func (a *app) folderMove(p *plan) (*folderMove, error) {
 		dir = a.home
 	}
 	if !filepath.IsAbs(dir) {
-		return nil, fmt.Errorf("%s: folder %s must be an absolute path or start with ~/", p.context.Name, p.context.Folder)
+		return nil, fmt.Errorf("%s: folder %s must be an absolute path or start with ~/\n`coswitch edit %s` changes it", p.context.Name, p.context.Folder, shellWord(p.context.Name))
 	}
 	to, err := os.Stat(dir)
 	if err != nil || !to.IsDir() {
-		return nil, fmt.Errorf("%s: folder %s is not a directory", p.context.Name, p.context.Folder)
+		return nil, fmt.Errorf("%s: folder %s is not a directory\ncreate it, or change it with `coswitch edit %s`", p.context.Name, p.context.Folder, shellWord(p.context.Name))
 	}
 	was, err := os.Getwd()
 	if err != nil {
@@ -228,6 +282,31 @@ func (a *app) signIn(logins []plugins.Login) error {
 		}
 	}
 	return nil
+}
+
+// owner is the context whose file entry holds key's value for frame f, following extends; "" when the
+// value was typed for this terminal and is saved nowhere.
+func (a *app) owner(f terminal.Frame, key string) string {
+	context := f.Context
+	if _, here := f.Set[key]; here {
+		kind, from := laneSource(f, laneOf(key))
+		if kind != "other" {
+			return ""
+		}
+		context = from
+	}
+	for seen := map[string]bool{}; context != "" && !seen[context]; {
+		seen[context] = true
+		c := a.cfg.Contexts[context]
+		if c == nil {
+			break
+		}
+		if _, ok := c.Settings[key]; ok {
+			return context
+		}
+		context = c.Extends
+	}
+	return ""
 }
 
 func inContext(context string, err error) error {
@@ -356,11 +435,11 @@ func (a *app) parseAssignments(args []string) (config.Settings, []string, error)
 	for _, arg := range args {
 		k, v, ok := strings.Cut(arg, "=")
 		if !ok {
-			return nil, nil, fmt.Errorf("%q is not key=value; `coswitch set` lists the keys", arg)
+			return nil, nil, fmt.Errorf("%q is not key=value; `coswitch set` lists the settings", arg)
 		}
 		full, err := a.reg.Resolve(strings.TrimSpace(k))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("%w\n`coswitch set` lists the settings", err)
 		}
 		if _, dup := out[full]; !dup {
 			order = append(order, full)

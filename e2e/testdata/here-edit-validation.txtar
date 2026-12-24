@@ -1,7 +1,7 @@
 env TERMINAL_COLUMNS=60
 cp home/.config/coswitch/config.yaml before.yaml
 # Each invalid value is refused while its picker stays open; cancelling writes nothing.
-terminal -tty zsh reject.sh 'new' '=+' 'What do you call it?' 'typo' 'enter fill' '={enter}' 'Which AWS role?' 'ledgr-dev' 'choose a listed profile' '={esc}' 'enter fill' '={down}{enter}' 'Which kubectl context?' 'missing-cluster' 'listed context' '={esc}' 'enter fill' '={down}{down}{enter}' 'Which folder?' '=dat' 'use dat' '={down}{enter}' 'absolute path' '={esc}' 'enter fill' '={esc}' 'new' '=q'
+terminal -tty zsh reject.sh 'new' '=+' 'What do you call it?' 'typo' 'enter fill' '={enter}' 'Which AWS role?' 'ledgr-dev' 'choose a listed profile' '={esc}' 'enter fill' '={down}{enter}' 'Which kube context?' 'missing-cluster' 'no kube context "missing-cluster"' '={esc}' 'enter fill' '={down}{down}{enter}' 'Which folder?' '=dat' 'use dat' '={down}{enter}' 'absolute path' '={esc}' 'enter fill' '={esc}' 'new' '=q'
 stdout '^== rejected rc=2$'
 ! stdout 'Saved|Switched to'
 cmp before.yaml home/.config/coswitch/config.yaml

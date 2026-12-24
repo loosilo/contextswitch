@@ -22,12 +22,13 @@ func (a *app) showCmd() *cobra.Command {
 		Use:     "show [context] [key=value...]",
 		Aliases: []string{"status"},
 		Short:   "Show this terminal, or what switching to a context would change",
-		Long: `With no context, show what this terminal has: each setting with where it comes from, what
-changed here, and anything changed behind coswitch's back.
+		Long: `With no context, show what this terminal has: each setting with where it comes
+from, what changed here, and anything changed behind coswitch's back. -v adds
+every variable it sets.
 
-With a context, show its settings and every variable and file switching to it would change,
-without switching.`,
-		Example:           "  coswitch show\n  coswitch show -v           # and every variable, in full\n  coswitch show acme-prod\n  coswitch show acme-prod namespace=payments",
+With a context, show its settings and every variable and file switching to it
+would change, without switching.`,
+		Example:           "  coswitch show    # what this terminal points at",
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -48,7 +49,7 @@ without switching.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON on stdout (secrets masked)")
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show values in full, and the variables coswitch sets in this terminal")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show full values, and the variables coswitch sets here")
 	return cmd
 }
 
@@ -83,10 +84,12 @@ func (a *app) rows(p *plan) []settingRow {
 	return out
 }
 
-func (a *app) printRows(rows []settingRow) {
+func (a *app) printRows(p *plan) {
+	rows := a.rows(p)
+	kubeContext, savedContext := p.settings["kubernetes.context"], p.saved["kubernetes.context"]
 	var cols [][2]string
 	for _, r := range rows {
-		left := fmt.Sprintf("%-22s %s", r.Key, orEmpty(r.Value))
+		left := fmt.Sprintf("%-22s %s", r.Key, a.word(r.Key, r.Value, kubeContext))
 		var notes []string
 		if r.Written != "" {
 			notes = append(notes, "= "+r.Written)
@@ -96,9 +99,9 @@ func (a *app) printRows(rows []settingRow) {
 		}
 		switch {
 		case r.From != "":
-			notes = append(notes, "from "+r.From+", saved: "+orNone(r.Saved))
+			notes = append(notes, "from "+r.From+", saved: "+a.word(r.Key, r.Saved, savedContext))
 		case r.Changed:
-			notes = append(notes, "changed here, saved: "+orNone(r.Saved))
+			notes = append(notes, "changed here, saved: "+a.word(r.Key, r.Saved, savedContext))
 		}
 		cols = append(cols, [2]string{left, strings.Join(notes, ", ")})
 	}
@@ -148,7 +151,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		head += ", switches back in " + human(time.Until(time.Unix(f.Expires, 0)))
 	}
 	fmt.Fprintln(a.stderr, head)
-	a.printRows(a.rows(p))
+	a.printRows(p)
 	if l := laneSources(f); l != "" {
 		fmt.Fprintln(a.stderr, "  lanes: "+l)
 	}
@@ -218,7 +221,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 		head += " (extends " + p.context.Extends + ")"
 	}
 	fmt.Fprintln(a.stderr, head)
-	a.printRows(a.rows(p))
+	a.printRows(p)
 	if p.context.Folder != "" {
 		fmt.Fprintf(a.stderr, "  folder: %s\n", p.context.Folder)
 	}
@@ -278,9 +281,10 @@ func (a *app) listKeys() error {
 func (a *app) listCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "List the contexts",
-		Args:  cobra.NoArgs,
+		Use:     "list",
+		Short:   "List the contexts",
+		Example: "  coswitch list",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.checkContextsLink(); err != nil {
 				return err

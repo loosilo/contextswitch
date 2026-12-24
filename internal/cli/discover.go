@@ -31,65 +31,68 @@ func (a *app) discoverCmd() *cobra.Command {
 	var o discoverOpts
 	cmd := &cobra.Command{
 		Use:   "discover",
-		Short: "Find your AWS SSO accounts, roles and EKS clusters, and import every account and role pair",
-		Long: `Find the accounts and roles of your AWS SSO sessions and the EKS clusters of each account,
-and import every account and role pair. Nothing is written before you have seen
-the plan.
+		Short: "Make a context for every AWS SSO role, with its EKS clusters",
+		Long: `Find the accounts and roles of your AWS SSO sessions and the EKS clusters of
+each account, and make a context for every role in every account. Nothing is
+written before you have seen the plan.
 
-With more than one [sso-session] in ~/.aws/config, discover asks which to read and keeps the
-answer as discover.sessions in the config; --session reads others for one run. It signs in
-only to those, and only when the token has expired.
+With more than one [sso-session] in ~/.aws/config, discover asks which to read
+and keeps the answer as discover.sessions in the config; --session reads others
+for one run. It signs in only to those, and only when the token has expired.
 
-Every account and role pair offered by the chosen sessions becomes a context. The plan groups
-pairs by account and marks production (an account with "prod" or "production" as a part of its
-name, between - _ . or spaces: payments-prod is, payments-nonprod is not). A pair covered
-by your own profile reuses it ("via pay"). Production contexts get confirm: true, so switching
-asks why.
+Every role the chosen sessions offer on an account becomes a context. The plan
+groups them by account and marks production (an account with "prod" or
+"production" as a part of its name, between - _ . or spaces: payments-prod is,
+payments-nonprod is not). A role your own profile already signs in to reuses it
+("via pay"). Production contexts get confirm: true, so switching asks why.
 
-On later runs new pairs are added and existing context names stay. A pair recorded in
-discover.offered whose context you deleted stays absent; remove its record to import it again.
-A context whose role AWS no longer offers is removed only after you accept the reason in
-the plan, never moved to another role. A context that another context extends is kept.
-discover.offered records the roles each account offered and the plan names newly recorded
-accounts and roles.
+On later runs new roles are added and existing context names stay. A role
+recorded in discover.offered whose context you deleted stays absent; remove its
+record to import it again. A context whose role AWS no longer offers is removed
+only after you accept the reason in the plan, never moved to another role. A
+context that another context extends is kept. discover.offered records the roles
+each account offered and the plan names newly recorded accounts and roles.
 
---yes, --dry-run, --json and runs without a terminal do not ask. They import the same offered
-pairs, but keep contexts whose roles are gone with their profiles (marked ! in the plan).
+--yes, --dry-run, --json and runs without a terminal do not ask. They import the
+same roles, but keep contexts whose roles are gone, with their profiles (marked
+! in the plan).
 
-Context names are account names without the prefix all accounts share; --name '{{account}}'
-keeps full names. Contexts you have keep their names. A new one takes its account's name when
-the account has no context yet and it is the first role (read-only roles first, then by
-name); each other adds its role: ledger-staging-engineer.
-A name already taken gets the full account name, then the account ID. An account with several
-clusters gets a context for each, named with the cluster.
+Context names are account names without the prefix all accounts share; --name
+'{{account}}' keeps full names. Contexts you have keep their names. A new one
+takes its account's name when the account has no context yet and it is the first
+role (read-only roles first, then by name); each other adds its role:
+ledger-staging-engineer. A name already taken gets the full account name, then
+the account ID. An account with several clusters gets a context for each, named
+with the cluster.
 
 Then it prints the plan and asks once before writing:
 
-  ~/.config/coswitch/config.yaml      the contexts you keep, add or remove
-  ~/.aws/config                       a profile for each role those contexts and their clusters
-                                      use, in a block marked as coswitch's; profiles outside it
-                                      are reused, never changed
-  ~/.config/coswitch/eks.kubeconfig   the clusters those contexts use; ~/.kube/config is not
-                                      touched
+  ~/.config/coswitch/config.yaml     the contexts you keep, add or remove
+  ~/.aws/config                      a profile for each role those contexts and
+                                     their clusters use, in a block marked as
+                                     coswitch's; profiles outside it are reused,
+                                     never changed
+  ~/.config/coswitch/eks.kubeconfig  the clusters those contexts use;
+                                     ~/.kube/config is not touched
 
-In the sessions it reads, profiles and clusters an earlier discover wrote that no context uses
-any more are removed, and the plan lists them; those of other sessions stay as they are. Each
-file is copied to ~/.local/state/coswitch/backups first, and --undo puts back the copies of the
+In the sessions it reads, profiles and clusters an earlier discover wrote that
+no context uses any more are removed, and the plan lists them; those of other
+sessions stay as they are. Each file is copied to
+~/.local/state/coswitch/backups first, and --undo puts back the copies of the
 last discover.
 
-When a session's accounts cannot be listed, discover stops before the plan: nothing is written.
-Failed sign-in or refused listing exits 4; a successful empty listing exits 1.
+When a session's accounts cannot be listed, discover stops before the plan:
+nothing is written. Failed sign-in or refused listing exits 4; a successful
+empty listing exits 1.
 
-Each cluster signs in with the first of its account's roles that may list clusters: read-only
-ones (named like ReadOnly) first, then the rest, in name order. A role is passed over only when
-AWS denies it. An account's roles or clusters it cannot read (a network error) are kept as they
-were, and the exit status is 1. Answering no to the plan writes nothing and exits 0. Choosing
-no SSO session, or Ctrl-C while clusters are read, exits 2.`,
-		Example: `  coswitch discover                         # ask, print the plan, then write
-  coswitch discover --dry-run               # print the plan and write nothing
-  coswitch discover --session acme --yes    # in a script: read one session
-  coswitch discover --undo                  # put back the files from before the last discover`,
-		Args: cobra.NoArgs,
+Each cluster signs in with the first of its account's roles that may list
+clusters: read-only ones (named like ReadOnly) first, then the rest, in name
+order. A role is passed over only when AWS denies it. An account's roles or
+clusters it cannot read (a network error) are kept as they were, and the exit
+status is 1. Answering no to the plan writes nothing and exits 0. Choosing no
+SSO session, or Ctrl-C while clusters are read, exits 2.`,
+		Example: "  coswitch discover --dry-run    # print the plan and write nothing",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.load(); err != nil {
 				return err
@@ -104,12 +107,12 @@ no SSO session, or Ctrl-C while clusters are read, exits 2.`,
 		},
 	}
 	cmd.Flags().StringVar(&o.name, "name", "", "name pattern; {{account}} keeps full names")
-	cmd.Flags().StringSliceVar(&o.regions, "region", nil, "where to look for EKS clusters (default: discover.regions in the config, or each session's region)")
-	cmd.Flags().StringSliceVar(&o.sessions, "session", nil, "the [sso-session] to read, for this run (default: discover.sessions, or ask)")
+	cmd.Flags().StringSliceVar(&o.regions, "region", nil, "where to look for EKS clusters (default:\ndiscover.regions, or each session's own)")
+	cmd.Flags().StringSliceVar(&o.sessions, "session", nil, "the [sso-session] to read, for this run\n(default: discover.sessions, or ask)")
 	cmd.Flags().BoolVar(&o.dryRun, "dry-run", false, "print the plan and write nothing")
-	cmd.Flags().BoolVar(&o.yes, "yes", false, "import every offered pair without asking; keep contexts whose roles are gone")
-	cmd.Flags().BoolVar(&o.undo, "undo", false, "put back the files from before the last discover that wrote any")
-	cmd.Flags().BoolVar(&o.asJSON, "json", false, "print what was found as JSON on stdout, and ask nothing")
+	cmd.Flags().BoolVar(&o.yes, "yes", false, "import every role offered without asking;\nkeep contexts whose roles are gone")
+	cmd.Flags().BoolVar(&o.undo, "undo", false, "put back the files from before the last\ndiscover that wrote any")
+	cmd.Flags().BoolVar(&o.asJSON, "json", false, "print what was found as JSON, and ask nothing")
 	cmd.MarkFlagsMutuallyExclusive("undo", "dry-run")
 	return cmd
 }
@@ -155,14 +158,14 @@ func (a *app) discover(o discoverOpts) error {
 		return fmt.Errorf("name pattern must contain {{account}} and no other placeholders")
 	}
 	if _, err := exec.LookPath("aws"); err != nil {
-		return fmt.Errorf("discover needs the AWS CLI v2: https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html")
+		return fmt.Errorf("discover needs the AWS CLI v2; `coswitch doctor` prints the command that installs it")
 	}
 	cfg, err := aws.Load(a.home)
 	if err != nil {
 		return err
 	}
 	if len(cfg.Sessions) == 0 {
-		return fmt.Errorf("%s has no [sso-session]. Add one with `aws configure sso-session`, then run discover again", a.short(cfg.Path))
+		return fmt.Errorf("%s has no [sso-session]; add one with `aws configure sso-session`, then run `coswitch discover`", a.short(cfg.Path))
 	}
 	interactive := isTerminal() && !o.asJSON
 	d := &discovery{aws: cfg, eksPath: filepath.Join(a.world.ConfDir, "eks.kubeconfig"), added: map[string]bool{}, unread: map[string]bool{}, profiles: map[string]*aws.Profile{}}
@@ -244,7 +247,7 @@ func (a *app) sessionsToRead(cfg *aws.Config, flag []string, interactive bool) (
 		var names []string
 		for _, n := range flag {
 			if cfg.Sessions[n] == nil {
-				return nil, false, fmt.Errorf("%s has no [sso-session %s]; it has %s", a.short(cfg.Path), n, strings.Join(all, ", "))
+				return nil, false, fmt.Errorf("%s has no [sso-session %s]; it has %s\nto read the first: coswitch discover --session %s", a.short(cfg.Path), n, strings.Join(all, ", "), shellWord(all[0]))
 			}
 			if !slices.Contains(names, n) {
 				names = append(names, n)
@@ -323,7 +326,7 @@ func (a *app) readSessions(d *discovery) error {
 			login := exec.Command("aws", "sso", "login", "--sso-session", s.Name)
 			login.Stdin, login.Stdout, login.Stderr = os.Stdin, os.Stderr, os.Stderr
 			if err := login.Run(); err != nil {
-				fmt.Fprintf(a.stderr, "coswitch: couldn't sign in to AWS SSO %s: %v. Nothing was changed\n", s.Name, err)
+				fmt.Fprintf(a.stderr, "coswitch: couldn't sign in to AWS SSO %s; nothing was changed\nsign in with `aws sso login --sso-session %s`, then run `coswitch discover`\n", s.Name, shellWord(s.Name))
 				return exitError(4)
 			}
 			token = aws.ReadToken(a.home, s.Name)

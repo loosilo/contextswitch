@@ -18,7 +18,7 @@ stdout '^  staging-cluster, namespace payments → staging-cluster, namespace de
 stdout '^  lanes: aws by hand; kubectl by hand; variables and folder from acme-dev$'
 
 # put back, one lane and then all
-stdout '^aws is back to dev, as in acme-dev \(was staging\).$'
+stdout '^aws is back to dev, as saved in acme-dev \(was staging\).$'
 stdout '^== aws-back aws=dev kube=staging-cluster/ env=dev prompt=acme-dev\*$'
 stdout '^== reset aws=dev kube=dev-cluster/orders env=dev prompt=acme-dev$'
 
@@ -28,7 +28,7 @@ stdout '^  lanes: kubectl from acme-staging; aws, variables and folder from acme
 stdout '^== took aws=dev kube=staging-cluster/payments env=dev prompt=acme-dev\*$'
 
 # a lane from a production context asks why; without an answer nothing changes
-stdout '^coswitch: acme-prod asks why before switching \(confirm: true\); add --reason "..."$'
+stdout '^coswitch: acme-prod asks why before taking its aws lane \(confirm: true\); add --reason "..."$'
 stdout '^== refused exit=1$'
 stdout '^== state aws=dev kube=staging-cluster/payments env=dev prompt=acme-dev\*$'
 stdout '^Took aws from acme-prod, in this terminal only.\n  dev → prod$'
@@ -52,14 +52,14 @@ grep '"reason":"check a bill"' home/.local/state/coswitch/history.jsonl
 
 # what cannot be done says why, and leaves the terminal as it was
 terminal zsh errors.sh
-stdout '^coswitch: variables comes only with a whole context in this version: `coswitch use NAME` brings every lane$'
-stdout '^coswitch: "nothing" is not a lane: aws or kubectl$'
+stdout '^coswitch: the variables lane comes only with a whole context in this version\n`coswitch list` shows the contexts, and `coswitch use` with one of them brings every lane$'
+stdout '^coswitch: "nothing" is not a lane you can switch alone; the lanes are aws and kubectl\n`coswitch lane --help` says more$'
 stdout '^coswitch: no context "acme-dve" in ~/.config/coswitch/config.yaml. Did you mean acme-dev\?$'
-stdout '^coswitch: acme-dev: aws.profile: ~/.aws/config has no profile "nope"\. `coswitch discover` adds your SSO accounts$'
-stdout '^coswitch: acme-dev: kubernetes.context: no context "nope" in ~/.kube/config$'
-stdout '^coswitch: acme-bare sets nothing for aws, so there is nothing to take \(`coswitch show ''acme-bare''` lists what it sets\)$'
-stdout '^coswitch: aws takes a profile only: coswitch lane aws PROFILE$'
-stdout '^coswitch: aws is not changed in this terminal$'
+stdout '^coswitch: acme-dev: aws.profile: ~/.aws/config has no profile "nope".\n`coswitch set aws.profile` lists the profiles to pick from$'
+stdout '^coswitch: acme-dev: kubernetes.context: no kube context "nope" in ~/.kube/config\n`coswitch set kubernetes.context` lists the kube contexts to pick from$'
+stdout '^coswitch: acme-bare sets nothing for aws, so there is nothing to take; `coswitch show acme-bare` lists what it sets$'
+stdout '^coswitch: aws takes a profile only: coswitch lane aws profile$'
+stdout '^coswitch: aws is not changed in this terminal; `coswitch show` lists what is$'
 stdout -count=2 '^coswitch: this terminal has not loaded coswitch''s shell function$'
 stdout -count=9 '^== still aws=dev kube=dev-cluster/orders prompt=acme-dev$'
 cmp home/.config/coswitch/config.yaml errors.before

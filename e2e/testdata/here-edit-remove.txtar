@@ -1,6 +1,6 @@
 # Explicit none overrides inherited lanes and keeps hand-written comments.
 env TERMINAL_COLUMNS=60
-terminal -tty zsh clear.sh 'edit' '=e' 'enter fill' '={enter}' 'Which AWS role?' 'none' 'enter fill' '={enter}' 'Which kubectl context?' 'none' 'enter fill' '={down}{enter}' 'Which folder?' 'none' 'save & switch' '={enter}'
+terminal -tty zsh clear.sh 'edit' '=e' 'enter fill' '={enter}' 'Which AWS role?' 'none' 'enter fill' '={enter}' 'Which kube context?' 'none' 'enter fill' '={down}{enter}' 'Which folder?' 'none' 'save & switch' '={enter}'
 stdout '^== cleared rc=0 aws= folder=desk$'
 stdout '^== edited-none current-context-exit=1$'
 grep 'extends: base # parent' home/.config/coswitch/config.yaml

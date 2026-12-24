@@ -113,6 +113,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Install kubectl
+        run: |
+          cd "$RUNNER_TEMP"
+          url="https://dl.k8s.io/release/v1.37.2/bin/darwin/$(go env GOARCH)/kubectl"
+          curl -fsSLo kubectl "$url"
+          curl -fsSLo kubectl.sha256 "$url.sha256"
+          printf '%s  kubectl\n' "$(cat kubectl.sha256)" | shasum -a 256 -c -
+          chmod +x kubectl
+          echo "KUBECTL=$RUNNER_TEMP/kubectl" >> "$GITHUB_ENV"
       - run: python3 tests/install_test.py
       - run: go vet ./...
       - run: go test -v -timeout 8m ./...

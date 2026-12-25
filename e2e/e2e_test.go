@@ -72,7 +72,7 @@ func (s sandbox) Run() int {
 	}
 	world, _ = os.MkdirTemp("", "coswitch-e2e-")
 	defer os.RemoveAll(world)
-	if out, _, err := bounded(exec.Command("./sandbox.sh", world), 5*time.Minute); err != nil {
+	if out, err := makeWorld(world); err != nil {
 		fmt.Printf("sandbox: %v\n%s", err, out)
 		return 1
 	}
@@ -93,6 +93,19 @@ func (s sandbox) Run() int {
 		}
 	}
 	return s.m.Run()
+}
+
+// makeWorld runs sandbox.sh in dir and returns what it printed. A non-zero exit is an error even
+// though bounded reports it as an exit code rather than an error.
+func makeWorld(dir string) ([]byte, error) {
+	out, code, err := bounded(exec.Command("./sandbox.sh", dir), 5*time.Minute)
+	if err != nil {
+		return out, err
+	}
+	if code != 0 {
+		return out, fmt.Errorf("exit status %d", code)
+	}
+	return out, nil
 }
 
 func TestScripts(t *testing.T) {

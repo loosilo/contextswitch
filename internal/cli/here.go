@@ -347,6 +347,9 @@ func (d *hereData) CheckName(name string) string {
 	return ""
 }
 
+// hereKeys is how many contexts have a number key.
+const hereKeys = 5
+
 // Contexts lists the contexts used last, then every context.
 func (d *hereData) Contexts() (recent, all []ui.HereContext) {
 	a := d.a
@@ -366,7 +369,7 @@ func (d *hereData) Contexts() (recent, all []ui.HereContext) {
 		byName[n] = c
 	}
 	for _, n := range a.recentContexts() {
-		if c, ok := byName[n]; ok && n != a.state.Context && len(recent) < 5 {
+		if c, ok := byName[n]; ok && n != a.state.Context && len(recent) < hereKeys {
 			recent = append(recent, c)
 		}
 	}
@@ -375,6 +378,11 @@ func (d *hereData) Contexts() (recent, all []ui.HereContext) {
 		if !slices.ContainsFunc(recent, func(c ui.HereContext) bool { return c.Name == n }) {
 			all = append(all, byName[n])
 		}
+	}
+	// With few contexts they are all a key away, those never used here too.
+	others := slices.DeleteFunc(slices.Clone(all), func(c ui.HereContext) bool { return c.Name == a.state.Context })
+	if len(others) <= hereKeys {
+		recent = others
 	}
 	return recent, all
 }

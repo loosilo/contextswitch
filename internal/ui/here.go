@@ -133,7 +133,6 @@ const (
 )
 
 const (
-	hereRecents  = 5  // number keys
 	hereWindow   = 5  // rows of a list
 	hereLowerRow = 13 // where recents and lists start, so the lanes above can change without the screen jumping
 	hereIndent   = 5  // "  ┃  "

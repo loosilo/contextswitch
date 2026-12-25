@@ -30,10 +30,11 @@ func TestSSHLeavesOutOnlyTheKeysItsConfigNames(t *testing.T) {
 		t.Errorf("copied without its lines: %s", copies[len(copies)-1].Data)
 	}
 
-	write(dot+"/config", strings.Join([]string{"# mine", "IdentityFile ~/.ssh/everywhere", "Host git.work.example", "  HostName real.example",
+	write(dot+"/config", strings.Join([]string{"# mine", "Include \"on call/*\" # ours", "IdentityFile ~/.ssh/everywhere", "Host git.work.example", "  HostName real.example",
 		"  IdentityFile ~/.ssh/personal", "  Include work/*", "  Port 2200", "Match originalhost never.example", "  Include vpn.conf",
-		"Host behind", "  ProxyJump ada@bastion:2222", "Host far", "  ProxyJump one,two", "Host bastion", "  IdentityFile ~/.ssh/bastion", "Host plain", "  User me", ""}, "\n"))
+		"Host behind", "  ProxyJump ada@bastion:2222", "Host far", "  ProxyJump one,two # office", "Host bastion", "  IdentityFile ~/.ssh/bastion", "Host plain", "  User me", ""}, "\n"))
 	write(dot+"/work/one", "User worker\nIdentityFile=~/.ssh/other\n")
+	write(dot+"/on call/x", "Host pager\n  Port 2201\n  IdentityFile ~/.ssh/pager\n")
 	write(dot+"/vpn.conf", "Host git.corp\n  HostName 10.9.9.9\n  ProxyCommand nc %h %p\n  IdentityFile ~/.ssh/vpn\n")
 
 	cmd, copies := sshCommand(in, "/home/a b/key")
@@ -61,7 +62,7 @@ func TestSSHLeavesOutOnlyTheKeysItsConfigNames(t *testing.T) {
 	for _, c := range [][3]string{
 		{"git.work.example", "hostname", "real.example"}, {"git.work.example", "user", "worker"}, {"git.work.example", "port", "2200"},
 		{"git.corp", "hostname", "git.corp"}, {"git.corp", "proxycommand", ""}, // its lines hold only under a Match that is not met
-		{"plain", "user", "me"}, {"plain", "port", "22"},
+		{"pager", "port", "2201"}, {"plain", "user", "me"}, {"plain", "port", "22"},
 		{"behind", "proxycommand", "ssh -W '[%h]:%p' 'ssh://ada@bastion:2222'"}, {"far", "proxycommand", "ssh -J 'one' -W '[%h]:%p' 'two'"},
 	} {
 		if got := asked(c[0], c[1]); strings.ReplaceAll(got, "'", "") != strings.ReplaceAll(c[2], "'", "") {

@@ -56,14 +56,14 @@ func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
 			out = append(out, line)
 			continue
 		}
-		word, value := strings.ToLower(m[2]), strings.ReplaceAll(m[3], `"`, "")
+		word, args := strings.ToLower(m[2]), sshArgs(m[3])
 		switch {
 		case slices.Contains(namesKey, word):
 			c.keys, changed = true, true
-		case word == "proxyjump" && !strings.EqualFold(value, "none"):
-			out, changed = append(out, m[1]+"ProxyCommand "+throughJump(value)), true
-		case word == "include" && !strings.ContainsAny(value, "%$"):
-			for _, pattern := range strings.Fields(value) {
+		case word == "proxyjump" && len(args) > 0 && !strings.EqualFold(args[0], "none"):
+			out, changed = append(out, m[1]+"ProxyCommand "+throughJump(args[0])), true
+		case word == "include" && !strings.ContainsAny(m[3], "%$"):
+			for _, pattern := range args {
 				full := ExpandHome(pattern, c.in.World.Home)
 				if !filepath.IsAbs(full) {
 					dir := filepath.Join(c.in.World.Home, ".ssh")
@@ -85,6 +85,20 @@ func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
 		}
 	}
 	return strings.Join(out, "\n"), changed
+}
+
+var sshArg = regexp.MustCompile(`"([^"]*)"|(\S+)`)
+
+// sshArgs are the words of a line's value, each quoted or not, up to a comment.
+func sshArgs(value string) []string {
+	var out []string
+	for _, m := range sshArg.FindAllStringSubmatch(value, -1) {
+		if strings.HasPrefix(m[2], "#") {
+			break
+		}
+		out = append(out, m[1]+m[2])
+	}
+	return out
 }
 
 func include(path string) string { return `Include "` + path + `"` }

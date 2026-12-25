@@ -47,6 +47,7 @@ func (a *app) planHere(f terminal.Frame) (*plan, error) {
 // inSecretHere says whether a value is in a variable of this terminal that coswitch set and that is named
 // like a secret. When such a variable was changed since, nobody can tell, and the answer is yes.
 func (a *app) inSecretHere(value string) bool {
+	value = strings.TrimSpace(value)
 	drift := a.state.Drift(a.lookup)
 	for name := range a.state.Applied {
 		if !sensitiveVar(name, a.state.HoldsSecret(name)) || !a.state.Sets(name) {

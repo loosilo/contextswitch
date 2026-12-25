@@ -41,7 +41,10 @@ func LooksSecret(name string) bool {
 			return true
 		}
 	}
-	return slices.Contains(strings.Split(n, "_"), "PASS")
+	return slices.ContainsFunc(strings.Split(n, "_"), func(word string) bool {
+		return strings.HasPrefix(word, "PASS") && word != "PASSENGER" || strings.HasSuffix(word, "PASS") && word != "COMPASS" && word != "BYPASS" ||
+			strings.HasSuffix(word, "PWD") && word != "PWD" && word != "OLDPWD"
+	})
 }
 
 // Secrets sets variables from the system keychain. The config only names the item.

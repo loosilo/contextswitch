@@ -100,7 +100,12 @@ func (t *Tool) Missing(in *Input, key string) string {
 			ctx, stop := context.WithTimeout(context.Background(), time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, "sh", "-c", k.check)
-			cmd.Env = os.Environ()
+			for _, variable := range os.Environ() { // as the terminal is without the context it is leaving
+				name, _, _ := strings.Cut(variable, "=")
+				if was, ok := in.Base(name); ok {
+					cmd.Env = append(cmd.Env, name+"="+was)
+				}
+			}
 			for _, variable := range in.Section("env") { // the tool will look where the context sends it
 				cmd.Env = append(cmd.Env, variable.Key+"="+variable.Value)
 			}

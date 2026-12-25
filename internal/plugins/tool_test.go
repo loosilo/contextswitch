@@ -176,3 +176,19 @@ func TestAToolSaysWhatIsNotOnThisMachine(t *testing.T) {
 		}
 	}
 }
+
+func TestACheckDoesNotSeeTheContextBeingLeft(t *testing.T) {
+	t.Setenv("WHERE", "here") // set by the context the terminal is still in
+	tool, err := ParseTool("acme", []byte("sets: ACME\ncheck: test \"$WHERE\" = here\nmissing: not here\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := input(World{}, map[string]string{"acme.name": "x"})
+	if got := tool.Missing(in, "name"); got != "not here" {
+		t.Errorf("%q", got)
+	}
+	in.Settings["env.WHERE"] = "here"
+	if got := tool.Missing(in, "name"); got != "" {
+		t.Errorf("the context's own variable was not seen: %q", got)
+	}
+}

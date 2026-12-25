@@ -396,8 +396,9 @@ func holdsSecret(name, value string) bool {
 		return false
 	}
 	for _, word := range strings.Split(strings.ToUpper(name), "_") {
-		if slices.Contains(secretWords, word) {
-			return true
+		if slices.Contains(secretWords, word) || strings.Contains(word, "PASS") || strings.Contains(word, "PWD") || strings.Contains(word, "CRED") ||
+			strings.HasSuffix(word, "KEY") || strings.HasPrefix(word, "KEY") || strings.HasSuffix(word, "AUTH") {
+			return true // DBPASS and MASTERKEY as well: to ask about a MONKEY costs one key
 		}
 	}
 	if plugins.LooksSecret(name) || knownKey.MatchString(value) || !plainValue.MatchString(value) {
@@ -411,7 +412,7 @@ func holdsSecret(name, value string) bool {
 }
 
 var (
-	secretWords = []string{"PASS", "PWD", "PW", "KEY", "KEYS", "AUTH", "CRED", "CREDS", "PAT", "PIN", "OTP", "SALT", "SEED", "COOKIE", "SESSION", "DSN", "WEBHOOK", "PASSPHRASE", "CERT", "SIGNATURE", "JWT", "BEARER"}
+	secretWords = []string{"PW", "PAT", "PIN", "OTP", "SALT", "SEED", "COOKIE", "SESSION", "DSN", "WEBHOOK", "CERT", "SIGNATURE", "JWT", "BEARER"}
 	knownKey    = regexp.MustCompile(`^((sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf|whsec|pypi)[-_]|AKIA|ASIA|eyJ)`)
 	plainValue  = regexp.MustCompile(`^((https?|wss?):/{0,2}|(https?|wss?)://[\w.-]*(:\d{0,5})?(/[\w./-]*)?|[\w ./~,+-]*|[\w.-]+:\d{0,5}(/[\w./-]*)?)$`)
 	run         = regexp.MustCompile(`[A-Za-z0-9]+`)

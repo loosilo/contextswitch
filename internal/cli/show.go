@@ -364,7 +364,7 @@ func (a *app) listCmd() *cobra.Command {
 				return a.json(out)
 			}
 			if len(a.cfg.Order) == 0 {
-				fmt.Fprintf(a.stderr, "No contexts in %s yet. `coswitch discover` creates them from your AWS accounts; `coswitch edit` opens the file.\n", a.short(a.cfg.Path))
+				fmt.Fprintf(a.stderr, "No contexts in %s yet; %s\n", a.short(a.cfg.Path), a.firstContextHint())
 				return nil
 			}
 			var rows [][2]string

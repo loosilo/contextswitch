@@ -151,7 +151,7 @@ func (a *app) findContext(name string) (string, error) {
 		return found[0], nil
 	case 0:
 		if len(a.cfg.Order) == 0 {
-			return "", fmt.Errorf("there are no contexts yet; `coswitch discover` creates them from your AWS accounts, `coswitch edit` opens the file")
+			return "", fmt.Errorf("there are no contexts yet; %s", a.firstContextHint())
 		}
 		hint := "; `coswitch list` shows them"
 		if s := plugins.Closest(name, a.cfg.Order); s != "" {

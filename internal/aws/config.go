@@ -25,6 +25,8 @@ type Profile struct {
 	Account       string // account name, kept in a comment by discover
 	Managed       bool   // inside coswitch's block
 	SourceProfile string // source_profile for a role that uses another profile's credentials
+	// CredentialsOnly is a profile the config file does not have: it is in the shared credentials file.
+	CredentialsOnly bool
 }
 
 // ReadOnly is a role whose name says it only reads, such as ReadOnly or ReadOnlyAccess.
@@ -54,14 +56,61 @@ func ConfigPath(home string) string {
 	return filepath.Join(home, ".aws", "config")
 }
 
-// Load reads the config. A missing file is an empty config.
+// CredentialsPath is where the AWS CLI reads access keys.
+func CredentialsPath(home string) string {
+	if p := os.Getenv("AWS_SHARED_CREDENTIALS_FILE"); p != "" {
+		return p
+	}
+	return filepath.Join(home, ".aws", "credentials")
+}
+
+// Load reads the config, and the names of the profiles that only the shared credentials file has:
+// the AWS CLI takes those too. A missing file is an empty one.
 func Load(home string) (*Config, error) {
 	path := ConfigPath(home)
 	raw, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	return Parse(path, raw)
+	c, err := Parse(path, raw)
+	if err != nil {
+		return nil, err
+	}
+	// A credentials file that cannot be read adds no names; it must not stop the profiles of the config.
+	if keys, err := os.ReadFile(CredentialsPath(home)); err == nil {
+		c.addCredentials(keys)
+	}
+	return c, nil
+}
+
+// addCredentials adds the profiles named by a credentials file's sections, read as the AWS CLI
+// reads them: the whole text between the brackets is the name, "profile x" included, and a line
+// indented further than the key before it goes on with that key's value. Nothing under a section
+// is kept: it is the keys.
+func (c *Config) addCredentials(raw []byte) {
+	sc := bufio.NewScanner(bytes.NewReader(raw))
+	keyIndent := -1 // of the section's last key; -1 before its first
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || line[0] == '#' || line[0] == ';' {
+			continue
+		}
+		indent := len(sc.Text()) - len(strings.TrimLeft(sc.Text(), " \t"))
+		if keyIndent >= 0 && indent > keyIndent {
+			continue
+		}
+		header, ok := strings.CutPrefix(line, "[")
+		end := strings.LastIndex(header, "]")
+		if !ok || end <= 0 {
+			keyIndent = indent
+			continue
+		}
+		keyIndent = -1
+		if name := header[:end]; c.Profiles[name] == nil {
+			c.Profiles[name] = &Profile{Name: name, CredentialsOnly: true}
+			c.Order = append(c.Order, name)
+		}
+	}
 }
 
 // Parse reads an AWS config snapshot, such as a copy made before discover.
@@ -181,11 +230,11 @@ func ReadToken(home, key string) *Token {
 // Raw is the file as it was read.
 func (c *Config) Raw() []byte { return c.raw }
 
-// UnmanagedProfileCount counts the profiles outside coswitch's block: the person's own.
+// UnmanagedProfileCount counts the config file's profiles outside coswitch's block: the person's own.
 func (c *Config) UnmanagedProfileCount() int {
 	n := 0
 	for _, p := range c.Profiles {
-		if !p.Managed {
+		if !p.Managed && !p.CredentialsOnly {
 			n++
 		}
 	}

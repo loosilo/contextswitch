@@ -2,40 +2,70 @@ package plugins
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+// What ssh itself makes of the copy is what matters: each host is asked of both configs.
 func TestSSHLeavesOutOnlyTheKeysItsConfigNames(t *testing.T) {
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("no ssh")
+	}
 	home := t.TempDir()
-	write := func(name, text string) {
-		p := filepath.Join(home, ".ssh", name)
-		os.MkdirAll(filepath.Dir(p), 0o700)
-		os.WriteFile(p, []byte(text), 0o600)
-	}
-	in := input(World{Home: home, StateDir: filepath.Join(home, "state")}, nil)
-
-	write("config", "Host *\n  User git\n")
-	if cmd, copied := sshCommand(in, "/k"); copied != nil || strings.Contains(cmd, "-F") {
-		if _, err := os.Stat("/etc/ssh/ssh_config"); err == nil && copied != nil && !strings.Contains(string(copied.Data), "User git") {
-			t.Errorf("a config that names no key was copied: %s", cmd)
+	write := func(path, text string) string {
+		os.MkdirAll(filepath.Dir(path), 0o700)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
+		return path
+	}
+	in := input(World{Home: home, StateDir: filepath.Join(home, "st ate")}, nil)
+	dot := filepath.Join(home, ".ssh")
+
+	write(dot+"/config", "Host git.work.example\n  User git\n")
+	if _, copies := sshCommand(in, "/k"); len(copies) > 0 && !strings.Contains(string(copies[len(copies)-1].Data), "User git") {
+		t.Errorf("copied without its lines: %s", copies[len(copies)-1].Data)
 	}
 
-	write("work/one", "Host inner\n  Port 2222\n  IdentityFile=~/.ssh/other\n")
-	write("config", "# mine\nHost git.work.example\n  HostName real.example\n  IdentityFile ~/.ssh/personal\n  Include work/*\n  User git\n")
-	cmd, copied := sshCommand(in, "/home/a b/key")
-	if copied == nil || !strings.HasPrefix(cmd, "ssh -F ") || !strings.HasSuffix(cmd, "-i '/home/a b/key' -o IdentitiesOnly=yes") {
+	write(dot+"/config", strings.Join([]string{"# mine", "IdentityFile ~/.ssh/everywhere", "Host git.work.example", "  HostName real.example",
+		"  IdentityFile ~/.ssh/personal", "  Include work/*", "  Port 2200", "Match originalhost never.example", "  Include vpn.conf",
+		"Host behind", "  ProxyJump ada@bastion:2222", "Host far", "  ProxyJump one,two", "Host bastion", "  IdentityFile ~/.ssh/bastion", "Host plain", "  User me", ""}, "\n"))
+	write(dot+"/work/one", "User worker\nIdentityFile=~/.ssh/other\n")
+	write(dot+"/vpn.conf", "Host git.corp\n  HostName 10.9.9.9\n  ProxyCommand nc %h %p\n  IdentityFile ~/.ssh/vpn\n")
+
+	cmd, copies := sshCommand(in, "/home/a b/key")
+	if len(copies) == 0 || !strings.HasPrefix(cmd, "ssh -F ") || !strings.HasSuffix(cmd, "-i '/home/a b/key' -o IdentitiesOnly=yes") {
 		t.Fatalf("command %q", cmd)
 	}
-	got := string(copied.Data)
-	if strings.Contains(strings.ToLower(got), "identityfile") {
-		t.Errorf("a key was kept:\n%s", got)
+	for _, f := range copies {
+		write(f.Path, string(f.Data))
+		if strings.Contains(strings.ToLower(string(f.Data)), "identityfile") {
+			t.Errorf("a key was kept in %s:\n%s", f.Path, f.Data)
+		}
 	}
-	// what follows an Include is in the Host block the Include was in, not in the one it ended with
-	want := "Host git.work.example\n  HostName real.example\nHost inner\n  Port 2222\n\nHost git.work.example\n  User git\n"
-	if squeezed := strings.ReplaceAll(got, "\n\n", "\n"); !strings.Contains(squeezed, strings.ReplaceAll(want, "\n\n", "\n")) {
-		t.Errorf("the rest changed:\n%s", got)
+	asked := func(host, key string) string {
+		out, err := exec.Command(ssh, "-F", in.TerminalFile("ssh", "conf"), "-G", host).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", host, err, out)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if v, ok := strings.CutPrefix(line, key+" "); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	for _, c := range [][3]string{
+		{"git.work.example", "hostname", "real.example"}, {"git.work.example", "user", "worker"}, {"git.work.example", "port", "2200"},
+		{"git.corp", "hostname", "git.corp"}, {"git.corp", "proxycommand", ""}, // its lines hold only under a Match that is not met
+		{"plain", "user", "me"}, {"plain", "port", "22"},
+		{"behind", "proxycommand", "ssh -W '[%h]:%p' 'ssh://ada@bastion:2222'"}, {"far", "proxycommand", "ssh -J 'one' -W '[%h]:%p' 'two'"},
+	} {
+		if got := asked(c[0], c[1]); strings.ReplaceAll(got, "'", "") != strings.ReplaceAll(c[2], "'", "") {
+			t.Errorf("%s of %s is %q, want %q", c[1], c[0], got, c[2])
+		}
 	}
 }

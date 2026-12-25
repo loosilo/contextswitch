@@ -72,6 +72,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		return fmt.Errorf("%w; this terminal is unchanged", err)
 	}
 	files := a.fileChanges(terminalID(), p.effect.Files)
+	p.kubeIs = a.kubeAgain(p, files)
 	applied := a.applyFiles(files)
 	if !switched(applied) {
 		return fmt.Errorf("%v; this terminal is unchanged", applied)
@@ -127,14 +128,15 @@ func (a *app) off(header []string) error {
 	}
 	a.state.Frame = terminal.Frame{}
 	a.state.Back = nil
+	files := a.fileChanges(terminalID(), nil)
+	left := &plan{kubeIs: a.kubeAgain(&plan{}, files)}
 	changes := a.state.Apply(nil, nil, a.lookup)
 	a.printLines(header)
-	files := a.fileChanges(terminalID(), nil)
 	applied := a.applyFiles(files)
 	if !switched(applied) {
 		return applied
 	}
-	a.printChanges(&plan{}, changes, made(files, applied))
+	a.printChanges(left, changes, made(files, applied))
 	if err := writeShellChanges(code, changes, nil); err != nil {
 		return err
 	}

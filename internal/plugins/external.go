@@ -91,7 +91,7 @@ func (e *External) Apply(in *Input, out *Effect) error {
 		}
 		out.Set(k, v, from)
 		for _, setting := range settings {
-			if setting.Value != "" && LooksSecret(k) && strings.Contains(v, setting.Value) {
+			if given := strings.TrimSpace(setting.Value); given != "" && LooksSecret(k) && strings.Contains(v, given) {
 				secret[[2]string{setting.Key, setting.Value}] = true
 			}
 		}

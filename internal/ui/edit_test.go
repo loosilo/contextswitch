@@ -551,16 +551,40 @@ func TestEditFieldShowsAMaskOnlyOverAValue(t *testing.T) {
 	}
 }
 
-func TestAPlainValueCanBeReadWhileItIsTypedAndASecretCannot(t *testing.T) {
-	for typed, drawn := range map[string]bool{
-		"API_URL=http://localhost:4000": true, "APP_ENV=dev": true,
-		"API_TOKEN=abc": false, "DATABASE_URL=postgres://ada:pw@db/x": false,
+func TestWhatMayBeASecretIsNeitherDrawnNorSavedWithoutAsking(t *testing.T) {
+	for typed, secret := range map[string]bool{
+		"API_URL=http://localhost:4000": false, "APP_ENV=dev": false, "API_URL=https://staging.client-a.test/v2": false,
+		"REGION=eu-west-1": false, "DEBUG=1": false, "LOG_DIR=~/logs/client-a": false, "REDIS=localhost:6379/0": false, "NAME=Ada Lovelace": false,
+		"DB_PASS=hunter2hunter": true, "STRIPE_KEY=sk_live_abcdef": true, "STRIPE=sk_live_abcdef": true, "API_TOKEN=abc": true,
+		"DATABASE_URL=postgres://ada:pw@db/x": true, "DATABASE_URL=postgres://u:1234/x@h/db": true, "HOOK=https://ada:pw@host/": true,
+		"SLACK=https://hooks.example.com/services/T0A1B2C3D/x": true, "WHATEVER=hunter2hunter": true, "X=p@ss!": true,
 	} {
 		m := newEditor(EditDraft{Name: "local"}, nil)
 		m.width, m.height = 80, 24
 		m.mode, m.input = "variable", typed
-		if got := strings.Contains(m.View().Content, typed); got != drawn {
-			t.Errorf("%s drawn = %v, want %v", typed, got, drawn)
+		if drawn := strings.Contains(m.View().Content, typed); drawn == secret {
+			t.Errorf("%s drawn: %v", typed, drawn)
+		}
+		editKeys(m, "enter")
+		if asked := m.mode == "secret"; asked != secret {
+			t.Errorf("%s asked about: %v", typed, asked)
+		}
+	}
+}
+
+func TestAnyValueCanBeKeptSecret(t *testing.T) {
+	m := newEditor(EditDraft{Name: "local"}, nil)
+	m.mode, m.input = "variable", "PLAIN=dev"
+	m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if editKeys(m, "y"); m.draft.Secrets["PLAIN"] != "dev" {
+		t.Fatalf("draft %+v", m.draft)
+	}
+}
+
+func TestAnAddressIsDrawnAllTheWayThroughAsItIsTyped(t *testing.T) {
+	for i := range "https://staging.client-a.test:8443/v2" {
+		if part := "https://staging.client-a.test:8443/v2"[:i]; holdsSecret("API_URL", part) {
+			t.Errorf("%q is hidden", part)
 		}
 	}
 }

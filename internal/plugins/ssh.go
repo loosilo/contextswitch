@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,64 +17,101 @@ var namesKey = []string{"identityfile", "certificatefile", "pkcs11provider"}
 
 // sshCommand is ssh with one key and no other. When ~/.ssh/config, or the machine's, names keys, ssh reads
 // a copy without them, kept for this terminal; everything else there still holds.
-func sshCommand(in *Input, key string) (command string, copied *File) {
+func sshCommand(in *Input, key string) (command string, copies []File) {
 	command = "ssh -i " + terminal.Quote(key) + " -o IdentitiesOnly=yes"
-	c := sshConfig{home: in.World.Home}
-	c.read(filepath.Join(in.World.Home, ".ssh", "config"), "Host *", 0)
-	c.read("/etc/ssh/ssh_config", "Host *", 0)
+	c := sshCopy{in: in}
+	mine, _ := c.without(filepath.Join(in.World.Home, ".ssh", "config"), 0)
+	machine := "/etc/ssh/ssh_config"
+	machines, changed := c.without(machine, 0)
 	if !c.keys {
 		return command, nil
 	}
+	if changed {
+		machine = c.keep(machines)
+	}
 	path := in.TerminalFile("ssh", "conf")
-	return "ssh -F " + terminal.Quote(path) + strings.TrimPrefix(command, "ssh"), &File{Path: path,
-		Data: []byte("# ~/.ssh/config without the keys it names; written by coswitch.\n" + strings.Join(c.lines, "\n") + "\n"),
-		From: "git.ssh_key", Describe: func([]byte) string { return "your ssh config, without its other keys" }}
+	c.add(path, "# ~/.ssh/config without the keys it names; written by coswitch.\n"+mine+"\nMatch all\n  "+include(machine)+"\n")
+	return "ssh -F " + terminal.Quote(path) + strings.TrimPrefix(command, "ssh"), c.files
 }
 
-type sshConfig struct {
-	home  string
-	lines []string
+type sshCopy struct {
+	in    *Input
+	files []File
 	keys  bool // a line that names a key was left out
 }
 
-var sshLine = regexp.MustCompile(`^\s*([A-Za-z0-9]+)(?:\s*=\s*|\s+)(.*?)\s*$`)
+var sshLine = regexp.MustCompile(`^(\s*)([A-Za-z0-9]+)(?:\s*=\s*|\s+)(.*?)\s*$`)
 
-// read adds a file's lines, those of the files it includes in their place. within is the block it is read
-// in, which ssh goes back to after it.
-func (c *sshConfig) read(path, within string, depth int) {
+// without is a config without the keys it names, and whether that differs from the file. A file it includes
+// is included from the same place, so that it holds under the same Host or Match.
+func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
 	b, err := os.ReadFile(path)
 	if err != nil || depth > 16 { // as deep as ssh goes
-		return
+		return "", false
 	}
-	block := within
+	var out []string
 	for _, line := range strings.Split(string(b), "\n") {
 		m := sshLine.FindStringSubmatch(line)
 		if m == nil {
-			continue // empty, or a comment
-		}
-		switch word := strings.ToLower(m[1]); {
-		case slices.Contains(namesKey, word):
-			c.keys = true
+			out = append(out, line)
 			continue
-		case word == "host" || word == "match":
-			block = line
-		case word == "include" && !strings.ContainsAny(m[2], "%$"):
-			for _, pattern := range strings.Fields(strings.ReplaceAll(m[2], `"`, "")) {
-				pattern = ExpandHome(pattern, c.home)
-				if !filepath.IsAbs(pattern) {
-					pattern = filepath.Join(c.home, ".ssh", pattern)
+		}
+		word, value := strings.ToLower(m[2]), strings.ReplaceAll(m[3], `"`, "")
+		switch {
+		case slices.Contains(namesKey, word):
+			c.keys, changed = true, true
+		case word == "proxyjump" && !strings.EqualFold(value, "none"):
+			out, changed = append(out, m[1]+"ProxyCommand "+throughJump(value)), true
+		case word == "include" && !strings.ContainsAny(value, "%$"):
+			for _, pattern := range strings.Fields(value) {
+				full := ExpandHome(pattern, c.in.World.Home)
+				if !filepath.IsAbs(full) {
+					dir := filepath.Join(c.in.World.Home, ".ssh")
 					if strings.HasPrefix(path, "/etc/") {
-						pattern = filepath.Join(filepath.Dir(path), strings.TrimPrefix(pattern, filepath.Join(c.home, ".ssh")))
+						dir = "/etc/ssh"
 					}
+					full, changed = filepath.Join(dir, full), true
 				}
-				files, _ := filepath.Glob(pattern)
+				files, _ := filepath.Glob(full)
 				for _, f := range files {
-					c.read(f, block, depth+1)
+					if inner, differs := c.without(f, depth+1); differs {
+						f, changed = c.keep(inner), true
+					}
+					out = append(out, m[1]+include(f))
 				}
 			}
-			continue
+		default:
+			out = append(out, line)
 		}
-		c.lines = append(c.lines, line)
 	}
-	c.lines = append(c.lines, within)
+	return strings.Join(out, "\n"), changed
+}
+
+func include(path string) string { return `Include "` + path + `"` }
+
+// throughJump is what ssh does for ProxyJump, but with the person's own config: the machine on the way is
+// signed in to with the key they have for it.
+func throughJump(value string) string {
+	hops := strings.Split(value, ",")
+	last := strings.TrimSpace(hops[len(hops)-1])
+	if host := last[strings.LastIndex(last, "@")+1:]; !strings.HasPrefix(last, "ssh://") && strings.Contains(host, ":") {
+		last = "ssh://" + last // the only way to give ssh a host with its port
+	}
+	before := ""
+	if len(hops) > 1 {
+		before = "-J " + terminal.Quote(strings.Join(hops[:len(hops)-1], ",")) + " "
+	}
+	return "ssh " + before + "-W '[%h]:%p' " + terminal.Quote(last)
+}
+
+// keep writes a file that is included, and says where.
+func (c *sshCopy) keep(text string) string {
+	path := c.in.TerminalFile(fmt.Sprintf("ssh-%d", len(c.files)+1), "conf")
+	c.add(path, text)
+	return path
+}
+
+func (c *sshCopy) add(path, text string) {
+	c.files = append(c.files, File{Path: path, Data: []byte(text), From: "git.ssh_key",
+		Describe: func([]byte) string { return "your ssh config, without its other keys" }})
 }

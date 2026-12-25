@@ -269,6 +269,16 @@ func (a *app) kubectlAfter(p *plan) (context, namespace string, ok bool) {
 	return context, namespace, ok
 }
 
+// kubeAgain is the cluster kubectl goes back to from a terminal that had none on purpose, "" otherwise. It is
+// asked before the terminal's state changes.
+func (a *app) kubeAgain(p *plan, files []fileChange) string {
+	if !slices.ContainsFunc(files, func(f fileChange) bool { return f.blocked }) {
+		return ""
+	}
+	context, _, _ := a.kubectlAfter(p)
+	return context
+}
+
 // clusterNamespace is the namespace kubectl uses on a kube context that is given none: the context's own
 // in the kubeconfig, and "default" only when it has none either.
 func (a *app) clusterNamespace(context string) string {

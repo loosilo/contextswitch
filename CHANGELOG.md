@@ -50,7 +50,8 @@ A context is whatever a piece of work needs, and every tool is a plugin.
 - Run without the shell function, as in a script, `coswitch use` points to `coswitch run`.
 - Here shows your contexts, each a number key away, from the first time you open it.
 - On Here, `l` switches any lane alone, in place of `a` and `k`, and the form can add every lane there is.
-- The form asks whether to keep a value secret only when it looks like one, and shows any other as you type it.
+- The form shows what you type and asks nothing when a value is plainly no secret: a web address, a word, a path.
+  It hides and asks about the rest, and Tab keeps any value secret.
 - A value counts as production when every context that uses it has `confirm: true`, or its name says so.
 - `coswitch client-a`, with a context's name, says how to switch to it.
 - Settings are shown in the order the context's file has them.

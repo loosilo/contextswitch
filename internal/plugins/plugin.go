@@ -60,6 +60,9 @@ type Checker interface {
 
 // noteMissing tells what a plugin's settings point at that is not there.
 func noteMissing(c Checker, in *Input, out *Effect, plugin, key string) {
+	if in.Quiet {
+		return
+	}
 	if why := c.Missing(in, key); why != "" {
 		if !strings.Contains(why, plugin) {
 			why = plugin + ": " + why
@@ -128,6 +131,7 @@ type Input struct {
 	AWSProfileBackup func(path, profile string) string
 	ContextName      string                      // empty without a named context
 	SecretContexts   map[string]string           // saved context that owns each secrets setting
+	Quiet            bool                        // only to say what a terminal has or would have: start nothing
 	Settings         map[string]string           // every setting of this terminal, ${...} already filled in
 	Terminal         string                      // a name for this terminal's own files (see TerminalFile)
 	Base             func(string) (string, bool) // a variable as it was before coswitch changed it

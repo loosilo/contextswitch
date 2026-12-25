@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/secret"
@@ -40,7 +41,7 @@ func LooksSecret(name string) bool {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(strings.Split(n, "_"), "PASS")
 }
 
 // Secrets sets variables from the system keychain. The config only names the item.
@@ -113,10 +114,8 @@ func (Git) Apply(in *Input, out *Effect) error {
 		if !fileExists(key) {
 			return fmt.Errorf("git.ssh_key: there is no file %s\n%s", in.Shown("git.ssh_key"), in.repair("git.ssh_key", "`ls ~/.ssh` lists your keys"))
 		}
-		command, copied := sshCommand(in, key)
-		if copied != nil {
-			out.Files = append(out.Files, *copied)
-		}
+		command, copies := sshCommand(in, key)
+		out.Files = append(out.Files, copies...)
 		out.Set("GIT_SSH_COMMAND", command, "git.ssh_key")
 	}
 	if v := in.Get("git", "signing_key"); v != "" {
@@ -158,7 +157,10 @@ func (Docker) Missing(in *Input, _ string) string {
 	if name == "" || name == "default" {
 		return ""
 	}
-	dir, _ := in.Base("DOCKER_CONFIG")
+	dir := in.Settings["env.DOCKER_CONFIG"]
+	if dir == "" {
+		dir, _ = in.Base("DOCKER_CONFIG")
+	}
 	if dir == "" {
 		dir = filepath.Join(in.World.Home, ".docker")
 	}

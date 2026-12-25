@@ -36,9 +36,7 @@ func (Env) Apply(in *Input, out *Effect) error {
 // when shown, and keeps only a hash of it in the terminal's state.
 func LooksSecret(name string) bool {
 	bare := strings.TrimPrefix(name, "env.")
-	// The two programs git and ssh run to ask for a password are not one. Named exactly: anything else
-	// with ASKPASS in it may be.
-	if base := name[strings.LastIndex(name, ".")+1:]; base == "GIT_ASKPASS" || base == "SSH_ASKPASS" {
+	if namesFolderOrProgram(bare) {
 		return false
 	}
 	n := strings.ToUpper(bare)
@@ -63,7 +61,7 @@ func LooksSecret(name string) bool {
 	}
 	return slices.ContainsFunc(words, func(word string) bool {
 		return strings.HasPrefix(word, "PASS") && word != "PASSENGER" || strings.HasSuffix(word, "PASS") && word != "COMPASS" && word != "BYPASS" ||
-			strings.HasSuffix(word, "PWD") && word != "OLDPWD" && n != "PWD"
+			strings.HasSuffix(word, "PWD") && word != "OLDPWD"
 	})
 }
 
@@ -72,9 +70,16 @@ func namesKeyFile(name string) bool {
 	return strings.HasSuffix(name, "_CLIENT_KEY") || strings.HasSuffix(name, "_SSL_KEY") || name == "ETCDCTL_KEY" || name == "NATS_KEY"
 }
 
+// namesFolderOrProgram says whether a variable is one that reads like a password's and is none: the shell's
+// two folders, and the programs git and ssh run to ask for one. Named exactly: anything else with PWD or
+// ASKPASS in it may be.
+func namesFolderOrProgram(name string) bool {
+	return name == "PWD" || name == "OLDPWD" || name == "GIT_ASKPASS" || name == "SSH_ASKPASS"
+}
+
 // NamesNoSecret says whether a variable is known by name to hold a folder, a program or a file.
 func NamesNoSecret(name string) bool {
-	return name == "PWD" || name == "OLDPWD" || name == "GIT_ASKPASS" || name == "SSH_ASKPASS" || namesKeyFile(name)
+	return namesFolderOrProgram(name) || namesKeyFile(name)
 }
 
 // Secrets sets variables from the system keychain. The config only names the item.

@@ -1,0 +1,64 @@
+# A context with an SSH key reads a copy of the person's ssh config that leaves their other keys out: the
+# rest of it holds however it is written, what cannot be followed is told, and their file is not touched.
+# A program that asks for a password is shown; what it is told is not.
+chmod 600 home/key
+cp home/.ssh/config config.before
+terminal zsh first.sh
+stdout '^  note: cannot follow ~/.ssh/config line 3: its keys are still offered$'
+stdout -count=2 'note: cannot follow ~/.ssh/config line 3'
+stdout -count=2 '^hostname real.example$'
+stdout -count=2 '^user worker$'
+stdout -count=2 '^port 2200$'
+stdout -count=2 '^identityfile .*/key$'
+! stdout '^identityfile .*/personal'
+cmp home/.ssh/config config.before
+# A copy an earlier version wrote, with the Include lost, is written again.
+terminal bash again.sh
+stdout '^hostname real.example$'
+! stdout '^identityfile .*/personal'
+cmp home/.ssh/config config.before
+terminal zsh show.sh
+stdout 'GIT_ASKPASS=/usr/local/bin/ask-git '
+stdout 'SSH_ASKPASS=/usr/local/bin/ask-ssh '
+stdout 'GH_TOKEN=•••••• '
+stdout 'DB_PASSWORD=•••••• '
+stdout 'API_KEY=•••••• '
+! stdout 'made-up'
+
+-- first.sh --
+coswitch use work
+ssh_as_git() { eval "$GIT_SSH_COMMAND -G work"; }
+ssh_as_git
+coswitch use work
+ssh_as_git
+-- again.sh --
+coswitch use work
+copy=$(echo "$GIT_SSH_COMMAND" | sed -E "s/^ssh -F '?([^' ]*)'? .*/\1/")
+printf 'IdentitiesOnly yes\n' >"$copy"
+coswitch use work
+eval "$GIT_SSH_COMMAND -G work"
+-- show.sh --
+coswitch show work
+-- home/key --
+no key
+-- home/.ssh/config --
+# mine
+IdentityFile ~/.ssh/personal
+Include %d/no-such-folder/*
+Include 'on call/work' # 100% mine
+-- home/.ssh/on call/work --
+Host work
+  HostName real.example
+  User worker
+  Port 2200
+  IdentityFile ~/.ssh/personal
+-- home/.config/coswitch/config.yaml --
+contexts:
+  work:
+    git: {ssh_key: ~/key}
+    env:
+      GIT_ASKPASS: /usr/local/bin/ask-git
+      SSH_ASKPASS: /usr/local/bin/ask-ssh
+      GH_TOKEN: made-up-token
+      DB_PASSWORD: made-up-password
+      API_KEY: made-up-key

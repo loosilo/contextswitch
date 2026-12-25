@@ -54,9 +54,11 @@ Most lanes need one value, and one line: `docker: colima`. When a lane has more,
 ```
 
 With an `ssh_key`, git signs in with that key and no other, whatever keys your `~/.ssh/config` names. The rest
-of that file still holds, and the file itself isn't touched. A machine it jumps through is still signed in to with
-the key you have for it. `git config user.email` goes on showing what is in
-your files, because the switch is in the terminal. `git var GIT_AUTHOR_IDENT` shows who a commit will be from.
+of that file still holds, and the file itself isn't touched. A machine it jumps through is still signed in to
+with the key you have for it. Some `Include` lines only ssh can work out, such as one with `${...}` or `%` in
+its path, or `[^x]` in its pattern. Those are left as written, so keys named in the files they read are still
+offered, and the switch names the line. `git config user.email` goes on showing what is in your files, because
+the switch is in the terminal. `git var GIT_AUTHOR_IDENT` shows who a commit will be from.
 
 `coswitch set` with nothing after it lists every key there is.
 

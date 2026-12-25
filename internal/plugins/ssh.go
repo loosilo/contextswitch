@@ -26,10 +26,13 @@ func sshCommand(in *Input, key string) (command string, copies []File, notes []s
 	command = "ssh -i " + terminal.Quote(key) + " -o IdentitiesOnly=yes"
 	c := sshCopy{in: in}
 	mine, _ := c.without(filepath.Join(in.World.Home, ".ssh", "config"), 0)
-	machine := "/etc/ssh/ssh_config"
+	machine, reading := "/etc/ssh/ssh_config", "~/.ssh/config"
+	if !c.tooDeep {
+		reading = machine
+	}
 	machines, changed := c.without(machine, 0)
-	if c.refused != "" {
-		return command, nil, []string{"ssh refuses " + c.refused + ": too many recursive includes"}
+	if c.tooDeep {
+		return command, nil, []string{"ssh refuses " + reading + ": too many recursive includes"}
 	}
 	if !c.keys {
 		return command, nil, c.notes
@@ -47,8 +50,8 @@ type sshCopy struct {
 	files []File
 	keys  bool // a line that names a key was left out
 	notes []string
-	// refused is the config ssh would not read, for including too deep; nothing more is read then.
-	refused string
+	// tooDeep is that ssh would not read the config, for including too deep; nothing more is read then.
+	tooDeep bool
 }
 
 var sshLine = regexp.MustCompile(`^(\s*)"?([A-Za-z0-9]+)"?(?:\s*=\s*|\s+)(.*?)\s*$`)
@@ -56,15 +59,10 @@ var sshLine = regexp.MustCompile(`^(\s*)"?([A-Za-z0-9]+)"?(?:\s*=\s*|\s+)(.*?)\s
 // without is a config without the keys it names, and whether that differs from the file. A file it includes
 // is included from the same place, so that it holds under the same Host or Match.
 func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
-	if depth > 16 { // as deep as ssh goes
-		c.refused = "~/.ssh/config"
-		if strings.HasPrefix(path, "/etc/") {
-			c.refused = "/etc/ssh/ssh_config"
-		}
-	}
+	c.tooDeep = c.tooDeep || depth > 16 // as deep as ssh goes
 	// One file too deep and ssh gives up on all of it. Reading on would take 3^17 ways through a config
 	// that includes itself three times.
-	if c.refused != "" {
+	if c.tooDeep {
 		return "", false
 	}
 	b, err := os.ReadFile(path)

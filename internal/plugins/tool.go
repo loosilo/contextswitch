@@ -97,12 +97,16 @@ func (t *Tool) Missing(in *Input, key string) string {
 			return in.Shown(t.name+"."+key) + " is not there yet"
 		}
 		if k.check != "" {
-			ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, stop := context.WithTimeout(context.Background(), time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, "sh", "-c", k.check)
-			cmd.Env = append(os.Environ(), "VALUE="+v)
+			cmd.Env = os.Environ()
+			for _, variable := range in.Section("env") { // the tool will look where the context sends it
+				cmd.Env = append(cmd.Env, variable.Key+"="+variable.Value)
+			}
+			cmd.Env = append(cmd.Env, "VALUE="+v)
 			var failed *exec.ExitError
-			if err := cmd.Run(); errors.As(err, &failed) && failed.ExitCode() > 0 { // one that was cut short says nothing
+			if err := cmd.Run(); errors.As(err, &failed) && failed.ExitCode() > 0 && failed.ExitCode() < 126 { // one cut short, or that could not run, says nothing
 				return strings.ReplaceAll(cmp.Or(k.missing, "there is no $VALUE"), "$VALUE", in.Shown(t.name+"."+key))
 			}
 		}

@@ -31,16 +31,17 @@ var version = "dev"
 type app struct {
 	openSecrets func() (secret.Store, error)
 
-	home   string
-	cfg    *config.Config
-	reg    *plugins.Registry
-	state  *terminal.State
-	world  plugins.World
-	stderr io.Writer // what people read
-	stdout io.Writer // data: --json, lists for scripts
-	lookup func(string) (string, bool)
-	color  bool
-	width  int // columns of the terminal people read; 0 when it is not one
+	home    string
+	cfg     *config.Config
+	reg     *plugins.Registry
+	stopped map[string]error // contexts with settings of a plugin whose name coswitch has taken
+	state   *terminal.State
+	world   plugins.World
+	stderr  io.Writer // what people read
+	stdout  io.Writer // data: --json, lists for scripts
+	lookup  func(string) (string, bool)
+	color   bool
+	width   int // columns of the terminal people read; 0 when it is not one
 }
 
 func newApp() (*app, error) {
@@ -113,6 +114,7 @@ func (a *app) load() error {
 }
 
 func (a *app) check(cfg *config.Config) error {
+	a.stopped = map[string]error{}
 	for _, name := range cfg.Order {
 		ctx := cfg.Contexts[name]
 		for key := range ctx.Settings {
@@ -123,8 +125,11 @@ func (a *app) check(cfg *config.Config) error {
 				}
 				for _, p := range a.reg.Problems { // a plugin of theirs whose name coswitch has taken since
 					if name, _, _ := strings.Cut(filepath.Base(p.Path), "."); err != nil && p.Rename && a.reg.Plugin(name) == plugin {
-						err = fmt.Errorf("%w\nyour plugin %s is not read: %s, and its name in the contexts that use it", err, a.short(p.Path), strings.TrimPrefix(p.Err.Error(), "a context has "))
+						a.stopped[ctx.Name] = fmt.Errorf("%s:%d: %s: %w\nyour plugin %s is not read: %s, and its name in the contexts that use it", a.short(cfg.Path), ctx.Lines[key], ctx.Name, err, a.short(p.Path), strings.TrimPrefix(p.Err.Error(), "a context has "))
 					}
+				}
+				if a.stopped[ctx.Name] != nil { // the other contexts go on
+					break
 				}
 				if err == nil {
 					err = fmt.Errorf("write it as %s", full)

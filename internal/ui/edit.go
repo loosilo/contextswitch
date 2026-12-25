@@ -230,7 +230,10 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.saved = false
 				break
 			}
-			if k == "enter" {
+			if k == "tab" && m.saved {
+				break // nothing typed yet to keep secret
+			}
+			if k == "enter" || k == "tab" {
 				name, value, ok := strings.Cut(m.input, "=")
 				if !ok || !plugins.IsVariable(name) {
 					m.problem = "Use NAME=value, like APP_ENV=dev"
@@ -240,7 +243,7 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.stage(name, "", false)
 					break
 				}
-				if !holdsSecret(name, value) && m.draft.Values["secrets."+name] == "" {
+				if k != "tab" && !holdsSecret(name, value) && m.draft.Values["secrets."+name] == "" {
 					m.stage(name, value, false)
 					break
 				}
@@ -385,14 +388,34 @@ func (m *editor) stage(name, value string, secret bool) {
 	m.goTo(rowAdd, "")
 }
 
-// holdsSecret says whether what is typed for a variable must not be drawn: by its name, or a password in an
-// address. Any other is, so that it can be read over.
+// holdsSecret says whether what is typed for a variable may be a secret: it is then not drawn, and asked
+// about. Only what is plainly none is let through: by its name, and a value that reads as an address of the
+// web, words, a path or a number.
 func holdsSecret(name, value string) bool {
-	return value != "" && (plugins.LooksSecret(name) || withPassword.MatchString(value))
+	if value == "" {
+		return false
+	}
+	for _, word := range strings.Split(strings.ToUpper(name), "_") {
+		if slices.Contains(secretWords, word) {
+			return true
+		}
+	}
+	if plugins.LooksSecret(name) || knownKey.MatchString(value) || !plainValue.MatchString(value) {
+		return true
+	}
+	return slices.ContainsFunc(run.FindAllString(value, -1), func(s string) bool {
+		digits := strings.IndexFunc(s, unicode.IsDigit) >= 0
+		letters := strings.IndexFunc(s, unicode.IsLetter) >= 0
+		return len(s) >= 20 || len(s) >= 8 && digits && letters
+	})
 }
 
-// What follows a colon in an address is a port when it is digits, until an @ says otherwise.
-var withPassword = regexp.MustCompile(`://[^/@]*:[^/]*[^/0-9]`)
+var (
+	secretWords = []string{"PASS", "PWD", "PW", "KEY", "KEYS", "AUTH", "CRED", "CREDS", "PAT", "PIN", "OTP", "SALT", "SEED", "COOKIE", "SESSION", "DSN", "WEBHOOK", "PASSPHRASE", "CERT", "SIGNATURE", "JWT", "BEARER"}
+	knownKey    = regexp.MustCompile(`^((sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf|whsec|pypi)[-_]|AKIA|ASIA|eyJ)`)
+	plainValue  = regexp.MustCompile(`^((https?|wss?):/{0,2}|(https?|wss?)://[\w.-]*(:\d{0,5})?(/[\w./-]*)?|[\w ./~,+-]*|[\w.-]+:\d{0,5}(/[\w./-]*)?)$`)
+	run         = regexp.MustCompile(`[A-Za-z0-9]+`)
+)
 
 func (m *editor) typeKey(msg tea.KeyPressMsg) {
 	switch msg.String() {
@@ -535,7 +558,7 @@ func (m *editor) View() tea.View {
 		if m.saved {
 			rows = append(rows, "    enter keeps it; type to replace it, backspace to clear")
 		}
-		help = "enter next   esc back"
+		help = "enter next   tab keep it secret   esc back"
 	case "secret":
 		rows = append(rows, "    Keep this value secret?", "    The value will be stored in the keychain.")
 		help = "y secret   n plain text   esc back"

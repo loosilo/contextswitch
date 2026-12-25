@@ -299,10 +299,16 @@ func (r *Registry) Resolve(name string) (string, error) {
 	// whatever tool coswitch comes to bring: a file that says ${project} goes on meaning what it did.
 	brought := func(p Plugin) bool { t, ok := p.(*Tool); return ok && t.path == "" }
 	found := r.withKey(name, func(p Plugin) bool { return Source(p) == "" && !brought(p) })
+	if name == "ssh_key" { // git has it since 0.2.0: a plugin of the person's may have had it first
+		found = nil
+	}
 	for _, of := range []func(Plugin) bool{func(p Plugin) bool { return Source(p) != "" }, brought} {
 		if len(found) == 0 {
 			found = r.withKey(name, of)
 		}
+	}
+	if name == "ssh_key" && len(found) == 0 {
+		return "git.ssh_key", nil
 	}
 	switch len(found) {
 	case 1:

@@ -71,11 +71,9 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 				mark = a.paint("31", "-")
 			}
 			line, from = mark+" "+strings.Join(names[i], ", ")+" back to "+to, ""
-			if slices.ContainsFunc(files, func(f fileChange) bool { return f.blocked }) { // it had no cluster on purpose
-				if context, _, ok := a.kubectlAfter(p); ok && context != "" {
-					line += ": kubectl is on " + context + " again (was none)"
-				}
-			}
+		}
+		if c.Name == "KUBECONFIG" && p.kubeIs != "" {
+			line += ": kubectl is on " + p.kubeIs + " again (was none)"
 		}
 		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
 			var first []string

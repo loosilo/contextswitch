@@ -14,6 +14,9 @@ stdout '^== back rancher-desktop$'
 stdout '^== typed none$'
 stdout '^== saved none$'
 stdout '^== without a word rancher-desktop$'
+# and leaving it says where kubectl is again, however it is left
+stdout -count=2 '^  - KUBECONFIG .*: kubectl is on rancher-desktop again \(was none\)'
+stdout 'kubectl uses context rancher-desktop \(was none\)'
 grep '^    kubernetes: ""$|^      context: ""$' mix.yaml
 
 -- none.sh --
@@ -34,6 +37,11 @@ coswitch use mix >/dev/null 2>&1; now saved
 # the lane of a context that only names a namespace keeps the current cluster
 coswitch use parent >/dev/null 2>&1
 coswitch take kubectl spaced >/dev/null 2>&1; now 'without a word'
+for leave in back off 'set kubernetes.context=rancher-desktop'; do
+  coswitch use plain >/dev/null 2>&1
+  coswitch use writing >/dev/null 2>&1
+  coswitch ${=leave}
+done
 -- home/.config/coswitch/config.yaml --
 contexts:
   plain: {API_URL: x}

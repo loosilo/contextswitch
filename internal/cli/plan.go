@@ -24,6 +24,7 @@ type plan struct {
 	input    *plugins.Input
 	reg      *plugins.Registry
 	asIs     func(string) bool // of a quiet plan: whether a value a script was given is in a secret's variable here
+	kubeIs   string            // where kubectl is again, leaving a terminal that had no cluster
 	cd       *folderMove       // set by a switch that enters the context's folder
 }
 
@@ -75,6 +76,11 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		if err != nil {
 			return nil, fmt.Errorf("%v (`coswitch list` shows the contexts)", err)
 		}
+		for name := f.Context; name != ""; name = a.cfg.Contexts[name].Extends {
+			if a.stopped[name] != nil {
+				return nil, a.stopped[name]
+			}
+		}
 		p.context, p.saved = ctx, s
 	}
 	p.raw = f.SettingsWithOverrides(p.saved)
@@ -87,6 +93,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		p.asIs = a.inSecretHere
 	}
 	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input.Quiet = len(quiet) > 0 && quiet[0]
 	p.input.Secret, p.input.Now = p.sensitive, a.inputNow(base)
 	p.input.Owner = func(key string) string { return a.owner(f, key) }
 	p.input.AWSProfileBackup = a.awsProfileBackupSession

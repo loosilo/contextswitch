@@ -69,7 +69,7 @@ esac
 - Your plugin comes before one coswitch brings with the same name, such as `terraform`.
 - A word a context has a meaning for already, such as `node`, `k8s` or `folder`, can't be a plugin's name.
 - `coswitch plugin` and `coswitch doctor` say which file isn't read and why. Only the contexts that use it stop.
-- If a newer coswitch takes your plugin's name, the message names your file. Rename it, and the key in your contexts.
+- If a newer coswitch takes your plugin's name, the message names your file. Rename it, and the key in the contexts that use it; those stop until you do.
 - If the variable is named like a secret, such as `OPENAI_API_KEY`, coswitch shows `••••••` for the value. It is
   still stored as written, so [keep it in the keychain](secrets.md) instead.
 - A script can put a setting in a variable like that too, so `coswitch list --json` and the form mask all of a

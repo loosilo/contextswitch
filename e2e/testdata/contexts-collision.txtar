@@ -25,8 +25,8 @@ grep -q '"acme-dev"' found.json
 grep -q '"acme-staging"' found.json
 grep -A2 '^  dev:' ~/.config/coswitch/config.yaml | grep -q 'profile: local'
 grep -A2 '^  staging:' ~/.config/coswitch/config.yaml | grep -q 'profile: local'
-grep -A2 '^  dev-administratoraccess:' ~/.config/coswitch/config.yaml | grep -q 'profile: dev-admin'
-grep -A2 '^  acme-staging:' ~/.config/coswitch/config.yaml | grep -q 'profile: staging-admin'
+grep -A2 '^  dev-administratoraccess:' ~/.config/coswitch/config.yaml | grep -q 'aws: dev-admin'
+grep -A2 '^  acme-staging:' ~/.config/coswitch/config.yaml | grep -q 'aws: staging-admin'
 cp ~/.config/coswitch/config.yaml first.yaml
 coswitch discover --session acme --json > again.json || { cat again.json; exit 1; }
 grep -q '"contexts_added": null' again.json

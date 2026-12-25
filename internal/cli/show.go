@@ -261,6 +261,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	sim.Push(f)
 	changes := sim.Apply(p.vars(), p.dirs(), a.lookup)
 	files := a.fileChanges(terminalID(), p.effect.Files)
+	p.kubeIs = a.kubeAgain(p, files)
 	if asJSON {
 		var vs []map[string]any
 		for _, c := range changes {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
 )
@@ -385,5 +386,27 @@ func TestAVariableIsChangedWhereItIs(t *testing.T) {
 	}
 	if want := "contexts:\n  a:\n    env:\n      A: one\n    variables:\n      B: two\n"; string(b) != want {
 		t.Errorf("got:\n%s", b)
+	}
+}
+
+func TestAValueStillBeingTypedStartsNothing(t *testing.T) {
+	w := newHereWorld(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	tool, err := plugins.ParseTool("acme", []byte("sets: ACME\ncheck: echo \"$VALUE\" >> "+ran+"; false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.a.reg = plugins.NewRegistry([]plugins.Plugin{tool})
+	d := &hereData{a: w.a}
+	c, ok := d.Typed("acme", "pro")
+	if !ok {
+		t.Fatal("no value can be typed")
+	}
+	c.Typed = true
+	if got := lane(t, d.BringLane("acme", c).Lanes, "acme"); got.Value != "pro" {
+		t.Errorf("lane %+v", got)
+	}
+	if b, err := os.ReadFile(ran); err == nil {
+		t.Errorf("the check ran with %q", b)
 	}
 }

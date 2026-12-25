@@ -366,10 +366,8 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 		return l
 	}
 	if !a.changedOutside(p, key) {
-		if c, ok := a.reg.Get(plugin).(plugins.Checker); ok && !l.Off {
-			if why := c.Missing(p.input, name); why != "" {
-				l.Missing, l.Note = true, why
-			}
+		if why := p.effect.Missing[key]; why != "" && !l.Off {
+			l.Missing, l.Note = true, strings.TrimPrefix(why, plugin+": ")
 		}
 		return l
 	}

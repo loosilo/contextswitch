@@ -44,11 +44,14 @@ stdout 'linear.region +eu$'
 # a plugin of theirs whose name coswitch has taken since is named in what stops, with what to do
 terminal zsh taken.sh
 stdout 'your plugin ~/.config/coswitch/plugins/k8s.yaml is not read: .*rename the file, and its name in the contexts that use it$'
+stdout '^== others here$'
 
 -- taken.sh --
 printf 'about: x\nkeys:\n  cluster: {sets: CLUSTER}\n  zone: {sets: ZONE}\n' > ~/.config/coswitch/plugins/k8s.yaml
-printf 'contexts:\n  a:\n    k8s: {cluster: x, zone: y}\n' > ~/.config/coswitch/config.yaml
+printf 'contexts:\n  a:\n    k8s: {cluster: x, zone: y}\n  b: {B: here}\n  c: {extends: a}\n' > ~/.config/coswitch/config.yaml
 coswitch use a
+coswitch use c 2>&1 | head -1
+coswitch use b >/dev/null 2>&1; echo "== others $B"
 rm ~/.config/coswitch/plugins/k8s.yaml
 -- names.sh --
 coswitch use shop >/dev/null 2>&1; echo "== $BUCKET ${CLOUDSDK_CORE_PROJECT-unset}"

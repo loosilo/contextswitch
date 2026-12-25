@@ -6,20 +6,30 @@ Every release of coswitch, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+Secrets under more names are masked, and faults with `git.ssh_key` are mended.
+
+### Security
+
+- MySQL's `MYSQL_PWD` was printed as it is; it is now masked, as is any other name with `PWD` at the end of a
+  word, except `PWD` and `OLDPWD`.
+- These are masked too: names ending in `_AUTH`, `_PAT`, `_SAS` or `_AUTHKEY` (such as `TS_AUTHKEY`), names
+  in capitals ending in `_KEY` (but not key files such as `VAULT_CLIENT_KEY`), names with `CONNECTION_STRING`
+  in them, `DOCKER_AUTH_CONFIG`, `BW_SESSION` and `OP_SESSION`.
+
 ### Fixed
 
-- With an `ssh_key`, an `Include` in your ssh config written with quotes or a backslash is no longer lost,
-  and one with `%` or `$` in its comment no longer keeps your other keys on offer. A line that cannot be
-  followed is named when you switch.
-- A wildcard in an `Include` no longer takes hidden files, such as `.DS_Store`, into the copy git reads.
+- With an `ssh_key`, an `Include` in your ssh config written with single quotes, a quote inside the path or a
+  backslash is no longer lost, and one with `%` or `$` in its comment no longer keeps your other keys on
+  offer. A line that cannot be followed is named when you switch.
+- A wildcard in an `Include` no longer takes hidden files, such as `.DS_Store`, into the copy git reads,
+  unless the pattern itself starts with a dot, as with `ssh`.
+- With an `ssh_key`, an ssh config that includes itself more than once no longer hangs a switch: coswitch stops
+  where `ssh` does, after 16 files inside one another, and says so. The
+  [release notes](https://github.com/loosilo/contextswitch/releases/tag/v0.2.1) say how to clear the folders
+  0.2.0 could leave behind.
 - `GIT_ASKPASS` and `SSH_ASKPASS` are shown: they name a program, not a password.
-- MySQL's `MYSQL_PWD` was printed as it is; it is now masked, as is any name ending in `PWD` apart from
-  `PWD` and `OLDPWD` themselves.
-- So are other tools' secrets: names ending in `_KEY`, `_AUTH`, `_PAT` or `_SAS` (but not key files such as
-  `VAULT_CLIENT_KEY`), `TS_AUTHKEY`, `AZURE_STORAGE_CONNECTION_STRING`, `DOCKER_AUTH_CONFIG`, `BW_SESSION`
-  and `OP_SESSION`.
-- With an `ssh_key`, an ssh config that includes itself no longer hangs a switch: coswitch stops where `ssh`
-  does, after 16 files inside one another, and says so.
 
 ## [0.2.0] - 2026-12-25
 
@@ -99,5 +109,6 @@ The first release, for macOS (Intel, Apple silicon) and Linux (x86-64, ARM64), i
 - A context can also set a namespace, language versions, a virtualenv, a git identity, a Docker
   context, variables, keychain secrets and a folder, and ask why before you switch to it.
 
+[0.2.1]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.1
 [0.2.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.0
 [0.1.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.1.0

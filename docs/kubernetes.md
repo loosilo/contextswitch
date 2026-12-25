@@ -33,6 +33,8 @@ A context that says nothing about Kubernetes leaves kubectl as it was. To make s
     kubernetes: ""
 ```
 
+That holds whatever namespace the context sets or gets from its parent.
+
 `kubectl: false` under `kubernetes:` keeps the namespace for your variables and leaves kubectl alone.
 
 ## EKS

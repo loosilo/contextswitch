@@ -30,7 +30,7 @@ in the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that you hav
 <summary>What the installer checks</summary>
 
 It checks the download against the release's `checksums.txt`. With the [GitHub CLI](https://cli.github.com)
-2.49 or newer, signed in, it also checks that this repository built the file, and says so when it can't.
+2.62 or newer, signed in, it also checks that this repository built the file, and says so when it can't.
 `COSWITCH_INSTALL_DIR` puts the binary somewhere else.
 
 </details>
@@ -78,3 +78,4 @@ coswitch off     # to how the terminal was before coswitch
   [a tool of your own](your-own-tools.md).
 - On AWS with SSO? [One command](aws.md) makes a context for every account.
 - See [Everyday use](everyday.md) for the screen, the keys and your prompt.
+- Something fails, or you want to update or remove it? [Look it up](troubleshooting.md).

@@ -35,7 +35,10 @@ say `null`:
   client-a-offline:
     extends: client-a
     API_URL: null
+    git: null
 ```
+
+On a lane, `null` leaves out all the parent says about it. `git: {ssh_key: null}` leaves out one key.
 
 `coswitch diff client-a client-a-live` shows what differs between any two.
 

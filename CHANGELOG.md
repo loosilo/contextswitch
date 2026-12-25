@@ -4,7 +4,7 @@ Every release of coswitch, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-25
 
 The first release, for macOS (Intel, Apple silicon) and Linux (x86-64, ARM64), in zsh and bash. Tested
 with [Floci](https://github.com/floci-io/floci), a stand-in for AWS; this version has not been run
@@ -20,4 +20,4 @@ against real AWS.
 - A context can also set a namespace, language versions, a virtualenv, a git identity, a Docker
   context, variables, keychain secrets and a folder, and ask why before you switch to it.
 
-[0.1.0]: https://github.com/loosilo/contextswitch/releases
+[0.1.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.1.0

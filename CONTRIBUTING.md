@@ -21,7 +21,7 @@ needs; the caller writes them, so `coswitch show` can print the same changes wit
 ## Testing
 
 ```sh
-go test ./...                   # unit tests
+go test ./...                   # unit tests, and the end-to-end tests that need no AWS
 e2e/floci/start.sh              # then go test ./e2e/ runs the end-to-end tests
 e2e/floci/start.sh stop
 ```
@@ -68,8 +68,8 @@ terminal showed.
 
 ## Pull requests
 
-Open them against `next`. Pull requests there run the Linux checks; `next` is merged into `main`, with
-macOS checked too, before each release.
+Open them against `next`. Pull requests there run the Linux checks, except those that change only documents
+and pictures, which run no tests. `next` is merged into `main`, with macOS checked too, before each release.
 
 Say what was wrong or missing and what changed, in a few sentences. Run `go vet ./...`, `gofmt -l .` and
 the tests first.

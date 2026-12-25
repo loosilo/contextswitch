@@ -33,16 +33,18 @@ coswitch opens no network connection of its own; the tools and plugins it runs m
 coswitch writes:
 
 - its config, when you `edit`, `save`, use `secret set`, `secret import` or `secret rm`, create or edit
-  a context in Here, or accept `discover`'s plan. `edit` works on a copy, `.edit-<number>.yaml` beside
-  it, which stays there if the editor fails, the edit does not parse or you do not save it.
+  a context in Here, or run `discover` and it writes its plan (see below). `edit` works on a copy,
+  `.edit-<number>.yaml` beside it, which stays there if the editor fails, the edit does not parse or you
+  do not save it.
 - on `init`, one line at the end of `~/.zshrc` or `~/.bashrc` once you agree (the file keeps its
   permissions), a note in `~/.local/state/coswitch/` so that `init --uninstall` can put the file back, and,
   the first time, the config file in the folder you name, with a link to it from `~/.config/coswitch/`
-- one block of `~/.aws/config`, between `# BEGIN coswitch` and `# END coswitch`, and only on `discover`
-  once you accept its plan. Before writing, it copies each file it changes (this one, the config and
-  `eks.kubeconfig`) to a folder of `~/.local/state/coswitch/backups/`, which `discover --undo` puts back.
-  While it lists clusters, the AWS CLI reads a copy of `~/.aws/config` with the profiles it would add,
-  in `~/.local/state/coswitch/`, removed when it is done.
+- one block of `~/.aws/config`, between `# BEGIN coswitch` and `# END coswitch`, and only on `discover`.
+  `discover` writes its plan once you accept it, or without asking with `--yes`, `--json` or without a
+  terminal, and never with `--dry-run`. Before writing, it copies each file it changes (this one, the
+  config and `eks.kubeconfig`) to a folder of `~/.local/state/coswitch/backups/`, which `discover --undo`
+  puts back. While it lists clusters, the AWS CLI reads a copy of `~/.aws/config` with the profiles it
+  would add, in `~/.local/state/coswitch/`, removed when it is done.
 - `~/.config/coswitch/eks.kubeconfig`, on `discover`
 - the directory `~/.aws/cli/cache`, created empty on `discover` if missing, for the AWS CLI's
   credential cache

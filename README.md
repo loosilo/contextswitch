@@ -1,5 +1,7 @@
 # contextswitch
 
+[![CI](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml/badge.svg?branch=next&event=push)](https://github.com/loosilo/contextswitch/actions/workflows/ci.yml?query=branch%3Anext)
+
 **Switch this terminal's AWS profile and Kubernetes context together. Your other terminals stay where they are.**
 
 It's for people with a lot of AWS accounts and clusters. Usually you set the account with `AWS_PROFILE` and the cluster with `kubectl config use-context` or kubectx. Changing one doesn't change the other, and `use-context` writes `~/.kube/config`, so every terminal that reads it moves.
@@ -12,13 +14,19 @@ macOS and Linux, Intel and ARM, zsh and bash. MIT license.
 
 ## Install
 
-**There's no release yet**, so the command below won't work until v0.1.0 is out.
-
 ```sh
 curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh
 ```
 
-If the installer prints a `PATH` line, add it to your shell's rc file and open a new terminal. Then set up your shell:
+If the installer prints a `PATH` line, add it to `~/.zshrc` or `~/.bashrc` and open a new terminal.
+
+A new terminal on a Mac starts bash as a login shell, which doesn't read `~/.bashrc` by itself. If you use bash, put this line in the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that you have, or in a new `~/.bash_profile` if you have none. Skip it if that file already loads `~/.bashrc`:
+
+```sh
+[ -r ~/.bashrc ] && . ~/.bashrc
+```
+
+Then set up your shell:
 
 ```sh
 coswitch init
@@ -70,7 +78,7 @@ Switched to shop
 
 In this terminal, `kubectl` now reads a small kubeconfig that `coswitch` writes for it, so yours is never edited. Open a second terminal and nothing there has changed.
 
-AWS and kubectl don't have to come from the same name. Each thing a context sets is a "lane" (AWS, kubectl, variables, folder), and you can take one lane from somewhere else. Keep the cluster and take the AWS profile from `data`:
+AWS and kubectl don't have to come from the same name. Each is a "lane", and you can take either one from another context. Keep the cluster and take the AWS profile from `data`:
 
 ```sh
 coswitch take aws data
@@ -94,22 +102,22 @@ When you're done, close this terminal and delete `~/coswitch-demo`.
 
 ## Use your own accounts
 
-You need the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), an `[sso-session]` in `~/.aws/config` (`aws configure sso-session` makes one) and `kubectl` if you use clusters. In a new terminal:
+With AWS SSO, `discover` makes your contexts for you. It needs the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), an `[sso-session]` in `~/.aws/config` (`aws configure sso-session` makes one) and `kubectl` if you use clusters. In a new terminal:
 
 ```sh
 coswitch discover --dry-run
 ```
 
-`discover` signs in and makes a context for every role in every account, with the account's EKS clusters. With `--dry-run` it only prints the plan, so start there; run it without and you see the same plan again, then it asks once before writing anything:
+`discover` makes a context for every role in every account, with the account's EKS clusters. It looks for clusters in your SSO session's region, unless you say where with `--region`, or with `regions` under `discover:` in your contexts file. Start with `--dry-run`: it prints the plan without changing your contexts, AWS config or kubeconfigs, though it may sign you in to AWS first. Without it you see the plan and are asked once before anything is written. With `--yes` or `--json`, or without a terminal (in CI, say, or with input piped in), it writes without asking.
 
 ```sh
 coswitch discover
 coswitch list
 ```
 
-What it writes is your contexts, `~/.config/coswitch/eks.kubeconfig` and a block of `~/.aws/config` marked as its own, leaving your profiles as they are, and if you don't like the result, `coswitch discover --undo` puts the earlier files back.
+It writes your contexts, `~/.config/coswitch/eks.kubeconfig` and a block of `~/.aws/config` marked as its own, and leaves your own profiles as they are. `coswitch discover --undo` puts back the files from before the last run. It changes nothing if you've edited one of them since, or while this terminal or a context of yours still uses a profile it would remove, and it says why.
 
-No SSO? Write the contexts yourself with `coswitch edit`, using profiles and kube contexts you already have. The file is empty after `init`, so copy from the [example under Config](#config).
+No AWS SSO, or only `kubectl`? Run `coswitch` and press `+`: name the context, pick from the profiles in `~/.aws/config` and your kube contexts, and `save` switches to it. To write contexts by hand instead, use `coswitch edit`; the file is empty after `init`, so copy from the [example under Config](#config).
 
 An account with `prod` or `production` in its name, as a word of its own, gets `confirm: true`. Switching to it asks why and keeps your answer in `coswitch history`, but the question only comes at the switch, so whatever you type afterwards just runs.
 
@@ -266,7 +274,8 @@ PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
 - It doesn't stop a command against the wrong cluster or account: `confirm` guards the switch, and after that `kubectl --context` or `aws --profile` still go wherever you point them.
 - AWS and kubectl aren't forced to match, because mixing them on purpose is allowed.
 - AWS is the only cloud, and there's no fish, Windows or team sync.
-- `discover` and SSO sign-in are tested against [Floci](https://github.com/floci-io/floci), a local AWS emulator, but this version hasn't been run against a real AWS organization.
+- This version hasn't been run on real AWS, and AWS sign-in and `discover` haven't been run on Apple silicon or ARM Linux. On Intel they're tested against [Floci](https://github.com/floci-io/floci), a local AWS emulator.
+- `coswitch` sees only the profiles in `~/.aws/config`. For one that's only in `~/.aws/credentials`, add a `[profile name]` line to the config.
 - On Linux, secrets need `secret-tool` and a running Secret Service such as GNOME Keyring or KWallet.
 
 ## Reporting a problem

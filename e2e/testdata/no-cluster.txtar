@@ -1,0 +1,48 @@
+# `kubernetes: ""` asks for no cluster, and nothing makes it reach one: not a namespace inherited from a parent,
+# and not the way it comes, with its context, taken alone, typed, saved or by back. ~/.kube/config has a
+# current context all along, which is where kubectl would go.
+[!kubectl] skip 'needs kubectl (set $KUBECTL)'
+terminal zsh none.sh
+stdout '^== inherited none$'
+stdout '^== namespace typed none$'
+stdout '^== set to nothing none$'
+stdout '^== before rancher-desktop$'
+stdout '^Took kubectl from writing, in this terminal only.\n  not set → none$'
+stdout '^== taken none$'
+stdout '^  lanes: kubectl from writing; variables from plain$'
+stdout '^== back rancher-desktop$'
+stdout '^== typed none$'
+stdout '^== saved none$'
+stdout '^== without a word rancher-desktop$'
+grep '^    kubernetes: ""$|^      context: ""$' mix.yaml
+
+-- none.sh --
+now() { echo "== $1 $(kubectl config current-context 2>/dev/null || echo none)"; }
+coswitch use child >/dev/null 2>&1; now inherited
+coswitch use writing namespace=orders >/dev/null 2>&1; now 'namespace typed'
+coswitch use parent >/dev/null 2>&1
+coswitch set kubernetes.context= >/dev/null 2>&1; now 'set to nothing'
+coswitch use plain >/dev/null 2>&1; now before
+coswitch take kubectl writing; now taken
+coswitch show
+coswitch back >/dev/null 2>&1; now back
+coswitch lane kubectl '' >/dev/null 2>&1; now typed
+coswitch save mix --yes >/dev/null 2>&1
+sed -n '/^  mix:/,$p' ~/.config/coswitch/config.yaml > mix.yaml
+coswitch off >/dev/null 2>&1
+coswitch use mix >/dev/null 2>&1; now saved
+# the lane of a context that only names a namespace keeps the current cluster
+coswitch use parent >/dev/null 2>&1
+coswitch take kubectl spaced >/dev/null 2>&1; now 'without a word'
+-- home/.config/coswitch/config.yaml --
+contexts:
+  plain: {API_URL: x}
+  writing:
+    kubernetes: ""
+  parent:
+    kubernetes: {context: rancher-desktop, namespace: payments}
+  child:
+    extends: parent
+    kubernetes: ""
+  spaced:
+    kubernetes: {namespace: orders}

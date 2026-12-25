@@ -82,10 +82,13 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		a.functionCheck,
 		a.rcCheck,
 	}
-	for _, problem := range a.pluginProblems {
+	for _, problem := range a.reg.Problems {
 		checks = append(checks, func() (bool, string, string) {
-			path, _, _ := strings.Cut(problem.Error(), ".yaml: ")
-			return false, "plugin " + a.shortValue(problem.Error()), "${EDITOR:-vi} " + terminal.Quote(path+".yaml")
+			fix := "${EDITOR:-vi} " + terminal.Quote(problem.Path)
+			if problem.Rename {
+				fix = ""
+			}
+			return false, "plugin " + a.shortValue(problem.Error()), fix
 		})
 	}
 	cfg, err := aws.Load(a.home)

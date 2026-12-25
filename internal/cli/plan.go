@@ -21,7 +21,7 @@ type plan struct {
 	settings config.Settings // with ${...} filled in
 	effect   plugins.Effect
 	input    *plugins.Input
-	resolve  func(string) (string, error)
+	reg      *plugins.Registry
 	cd       *folderMove // set by a switch that enters the context's folder
 }
 
@@ -52,7 +52,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	if err := a.load(); err != nil {
 		return nil, err
 	}
-	p := &plan{frame: f, saved: config.Settings{}, resolve: a.reg.Resolve}
+	p := &plan{frame: f, saved: config.Settings{}, reg: a.reg}
 	if f.Context != "" {
 		ctx, s, err := a.cfg.Resolve(f.Context)
 		if err != nil {

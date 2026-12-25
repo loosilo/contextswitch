@@ -48,11 +48,15 @@ func (a *app) listPlugins() error {
 	for _, name := range a.laneNames() {
 		_, of := a.lanePlugins(name)
 		pl := a.reg.Get(of[0])
-		if said[name] {
+		if _, broken := pl.(*plugins.Broken); broken || said[name] {
 			continue
 		}
 		said[name] = true
 		about := pl.About()
+		if a.reg.Part(pl).Each {
+			about = a.reg.Key(a.leading(name)).Help
+			about = strings.ToUpper(about[:1]) + about[1:]
+		}
 		if name == terminal.Variables {
 			about = "Any environment variable, plain or kept in the system keychain"
 		}
@@ -68,11 +72,11 @@ func (a *app) listPlugins() error {
 	for _, r := range rows {
 		fmt.Fprintf(a.stdout, "%-*s  %s\n", width, r[0], r[1])
 	}
-	for _, err := range a.pluginProblems {
+	for _, err := range a.reg.Problems {
 		fmt.Fprintln(a.stderr, "not read: "+a.shortValue(err.Error()))
 	}
 	fmt.Fprintln(a.stderr, a.dim("\nAdd a tool of your own: coswitch plugin new NAME --sets VARIABLE"))
-	if len(a.pluginProblems) > 0 {
+	if len(a.reg.Problems) > 0 {
 		return exitError(1)
 	}
 	return nil
@@ -98,6 +102,9 @@ have to be worked out. Either sets variables only, so back and off undo it.`,
 			name := args[0]
 			if !pluginName.MatchString(name) {
 				return fmt.Errorf("%q cannot be a plugin's name; use lower-case letters, digits and -, as in heroku", name)
+			}
+			if err := plugins.CheckName(name); err != nil {
+				return fmt.Errorf("%w; choose another name", err)
 			}
 			if _, of := a.lanePlugins(name); len(of) > 0 {
 				return fmt.Errorf("there is a %s lane already; `coswitch plugin` lists them", name)

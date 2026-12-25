@@ -50,10 +50,10 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	if kns := in.Get("kubernetes", "kubectl_namespace"); kns != "" {
 		ns = kns
 	}
-	if name == "" && ns == "" {
+	if _, none := in.Settings["kubernetes.context"]; name == "" && (none || ns == "") {
 		// A context that names no cluster leaves kubectl alone. One that says there is none, with
-		// `context: ""`, blocks it.
-		if _, none := in.Settings["kubernetes.context"]; none {
+		// `context: ""`, blocks it, whatever namespace it has.
+		if none {
 			if _, written := in.Settings["env.KUBECONFIG"]; written {
 				return nil // an explicitly configured file takes precedence over the empty default
 			}

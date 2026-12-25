@@ -1,0 +1,106 @@
+# A lane switched by hand is the value typed and nothing else: what the context had beside it, another
+# client's project or SSH key, does not stay behind, and the switch says what went.
+terminal zsh alone.sh
+stdout '^  client-a → client-b\n  cleared: gcloud project client-a-prj$'
+stdout '^== gcloud client-b project=unset$'
+stdout '^  ada@a.example → bob@b.example\n  cleared: git name Ada, git SSH key ~/.ssh/client-a$'
+stdout '^== git none bob@b.example ssh=unset$'
+stdout '^== reset client-a project=client-a-prj Ada$'
+# the leading value alone has nothing to clear
+! stdout 'cleared: docker'
+
+# node, python and go are lanes of their own
+stdout '^Switched node alone, in this terminal only.\n  20 → 22$'
+stdout '^== node v22.3.0 Python 3.11.9$'
+stdout '^Took python from newer, in this terminal only.\n  3.11 → 3.12$'
+stdout '^== python v22.3.0 Python 3.12.4$'
+stdout '^  lanes: python from newer; node by hand; docker by hand; git and gcloud from a$'
+stdout '^python is back to 3.11, as saved in a \(was 3.12, taken from newer\).$'
+stdout '^== python back v22.3.0 Python 3.11.9$'
+stdout '^python +Newest installed Python '
+
+# and offered as you type
+terminal zsh complete.sh
+stdout '^lane: .*\bgit python node go venv\b.*\bkubectl\b'
+! stdout '^lane: .*variables'
+stdout '^values: 22.3.0 20.11.1 $'
+stdout '^take: variables git python node gcloud github '
+stdout '^reset: node versions.node $'
+stdout '^diff: newer live live-soon $'
+
+# ${context} in a variable taken from another context is that context's name; the rest follows this terminal
+terminal zsh taken.sh
+stdout '^== host https://newer.example mail=ada@a.example literal=\$\{context\}$'
+stdout '^== saved https://newer.example$'
+
+# a folder a context with confirm: true uses asks why, however the shell passes it
+terminal zsh folder.sh
+stdout -count=2 '^coswitch: github .* asks why before switching \(production\); add --reason "..."$'
+stdout '^== gh unset$'
+
+# two contexts that differ only in what switching asks and how long it lasts
+terminal zsh diff.sh
+stdout '^confirm +- +true$'
+stdout '^expires +- +1h$'
+
+-- alone.sh --
+coswitch use a >/dev/null 2>&1
+coswitch lane gcloud client-b
+echo "== gcloud $CLOUDSDK_ACTIVE_CONFIG_NAME project=${CLOUDSDK_CORE_PROJECT-unset}"
+coswitch lane git bob@b.example
+echo "== git ${GIT_AUTHOR_NAME-none} $GIT_AUTHOR_EMAIL ssh=${GIT_SSH_COMMAND-unset}"
+coswitch reset >/dev/null 2>&1
+echo "== reset $CLOUDSDK_ACTIVE_CONFIG_NAME project=$CLOUDSDK_CORE_PROJECT $GIT_AUTHOR_NAME"
+coswitch lane docker colima
+coswitch lane node 22
+echo "== node $(node) $(python)"
+coswitch take python newer
+echo "== python $(node) $(python)"
+coswitch show
+coswitch reset python
+echo "== python back $(node) $(python)"
+coswitch plugin
+-- complete.sh --
+list() { echo "$1: $(shift; coswitch __complete "$@" 2>/dev/null | sed -e '/^:/d' -e 's/	.*//' | tr '\n' ' ')"; }
+coswitch use a >/dev/null 2>&1
+coswitch lane node 22 >/dev/null 2>&1
+list lane lane ''
+list values lane node ''
+list take take ''
+list reset reset ''
+list diff diff a ''
+-- taken.sh --
+coswitch use a >/dev/null 2>&1
+coswitch take variables newer >/dev/null 2>&1
+echo "== host $HOST_URL mail=$MAIL literal=$LITERAL"
+coswitch save mix --yes >/dev/null 2>&1
+coswitch use mix >/dev/null 2>&1
+echo "== saved $HOST_URL"
+-- folder.sh --
+mkdir -p ~/.config/gh-live
+coswitch use a >/dev/null 2>&1
+coswitch lane github ~/.config/gh-live
+coswitch lane github '~/.config/gh-live'
+echo "== gh ${GH_CONFIG_DIR-unset}"
+-- diff.sh --
+coswitch diff live live-soon
+-- home/.ssh/client-a --
+not a key
+-- home/.config/coswitch/config.yaml --
+contexts:
+  a:
+    gcloud: {config: client-a, project: client-a-prj}
+    git: {name: Ada, email: ada@a.example, ssh_key: ~/.ssh/client-a}
+    node: "20"
+    python: "3.11"
+  newer:
+    python: "3.12"
+    HOST_URL: https://${context}.example
+    MAIL: ${git.email}
+    LITERAL: $${context}
+  live:
+    github: ~/.config/gh-live
+  live-soon:
+    extends: live
+    confirm: true
+    expires: 1h

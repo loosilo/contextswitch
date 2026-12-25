@@ -80,18 +80,22 @@ func TestFindUserReadsToolsAndPrograms(t *testing.T) {
 	write("folder.yaml", "sets: MINE\n", 0o600)
 	write("vault", "#!/bin/sh\n", 0o700)
 	write("notes.txt", "nothing\n", 0o600)
-	found, problems := FindUser(dir)
+	found := FindUser(dir)
 	var names []string
 	for _, p := range found {
 		names = append(names, p.Name())
 	}
-	if got := strings.Join(names, " "); got != "docker folder heroku vault" {
+	if got := strings.Join(names, " "); got != "broken docker folder heroku vault" {
 		t.Errorf("found %s", got)
 	}
-	if len(problems) != 1 || !strings.Contains(problems[0].Error(), "broken.yaml: ") {
-		t.Errorf("problems %v", problems)
-	}
 	r := NewRegistry(found)
+	var told []string
+	for _, p := range r.Problems {
+		told = append(told, filepath.Base(p.Path))
+	}
+	if got := strings.Join(told, " "); got != "broken.yaml docker.yaml folder.yaml" {
+		t.Errorf("problems %v", r.Problems)
+	}
 	if _, mine := r.Get("docker").(*Tool); mine {
 		t.Error("a user's plugin replaced a built-in")
 	}

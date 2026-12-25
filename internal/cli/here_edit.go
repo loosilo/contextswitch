@@ -58,7 +58,7 @@ func (d *editData) Settings() []ui.EditSetting {
 			if k.Name == plugins.AnyName {
 				continue
 			}
-			s := ui.EditSetting{Key: full(k.Name), Label: reg.Label(full(k.Name)), Ask: k.Ask, Help: k.Help, Example: k.Example, Then: full(k.Then), Extra: reg.Main(pl) != "" && k.Name != reg.Main(pl)}
+			s := ui.EditSetting{Key: full(k.Name), Label: reg.Label(full(k.Name)), Ask: k.Ask, Help: k.Help, Example: k.Example, Then: full(k.Then), Secret: k.Secret, Extra: reg.Main(pl) != "" && k.Name != reg.Main(pl)}
 			if k.Name == reg.Main(pl) {
 				s.Help = pl.About() // the part is what a person looks for
 			}
@@ -343,6 +343,11 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		saved = ansi.Wrap(saved, a.width, "")
 	}
 	fmt.Fprintln(a.stderr, saved)
+	for _, key := range sortedKeys(draft.Changes) { // the form asks about a variable; a tool's it tells
+		if name := a.plainSecret(key, draft.Changes); name != "" && !strings.HasPrefix(key, "env.") {
+			fmt.Fprintln(a.stderr, a.fit(plainNote(a.reg.Said(key), name)))
+		}
+	}
 	a.pruneChangedSecrets(old, next.Contexts)
 	return nil
 }

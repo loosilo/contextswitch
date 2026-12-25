@@ -49,7 +49,7 @@ stdout 'coswitch show'
 terminal -tty zsh longshow.sh '?' '=q' '?' '=q'
 stdout 'To fix: coswitch set aws.profile=payments-production-administrator-access-eu-west-1\r?$'
 stdout '(?s)== before: 111111111111.*== after: 444444444444 http://localhost'
-stdout '(?s)== after: .*lanes: aws by hand'
+stdout '(?s)== after: .*lanes: variables by hand; aws by hand\r?$'
 stdout '(?s)== after: .*AWS *payments-production-administrator[a-z0-9-]*…? *✓'
 env TERMINAL_COLUMNS=
 

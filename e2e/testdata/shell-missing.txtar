@@ -2,6 +2,7 @@
 # run coswitch init when the shell file has no coswitch line, open a new terminal when it has.
 terminal -tty zsh missing.sh '[Y/n] ' y
 stdout -count=9 '^coswitch: this terminal has not loaded coswitch''s shell function$'
+stdout -count=9 '^in a script, use `coswitch run CONTEXT -- COMMAND`: it needs no shell function$'
 stdout -count=3 '^~/\.zshrc has no coswitch line: run `coswitch init`, then open a new terminal$'
 stdout -count=1 '^~/\.zshrc: added '
 stdout -count=1 '^~/\.zshrc: coswitch line already present$'

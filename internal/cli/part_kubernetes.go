@@ -67,7 +67,13 @@ func (k kubePart) now() []ui.HereLane {
 func (k kubePart) value(raw config.Settings) string {
 	ctx, ns := raw["kubernetes.context"], raw["kubernetes.namespace"]
 	if ctx == "" {
-		return "none"
+		if _, none := raw["kubernetes.context"]; none {
+			return "none"
+		}
+		if ns != "" {
+			return "namespace " + k.a.shown(raw, "kubernetes.namespace")
+		}
+		return "not set"
 	}
 	if ns == "" {
 		ns = k.a.clusterNamespace(ctx)
@@ -82,7 +88,9 @@ func (k kubePart) value(raw config.Settings) string {
 func (k kubePart) word(key string, raw config.Settings) string {
 	switch key {
 	case "kubernetes.context":
-		return "none"
+		if _, none := raw[key]; none {
+			return "none"
+		}
 	case "kubernetes.namespace":
 		if raw["kubernetes.context"] == "" {
 			return "default"
@@ -94,13 +102,14 @@ func (k kubePart) word(key string, raw config.Settings) string {
 
 // typed is a kube context, and the namespace after it. With none, the cluster's own is used.
 func (k kubePart) typed(want config.Settings, value string, more []string) error {
-	want["kubernetes.context"], want["kubernetes.namespace"], want["kubernetes.kubectl_namespace"] = value, "", ""
-	switch len(more) {
-	case 0:
-	case 1:
-		want["kubernetes.namespace"] = more[0]
-	default:
+	if len(more) > 1 {
 		return fmt.Errorf("lane kubectl takes a kube context and at most a namespace\n`coswitch lane --help` says more")
+	}
+	if err := k.plainPart.typed(want, value, nil); err != nil {
+		return err
+	}
+	if len(more) == 1 {
+		want["kubernetes.namespace"] = more[0]
 	}
 	return nil
 }
@@ -291,7 +300,9 @@ func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string, targ
 		child = map[string]string{}
 	}
 	for k, v := range cur.Set {
-		if !namespaceKey(k) || v != "" {
+		if v == terminal.Absent {
+			delete(child, k)
+		} else if !namespaceKey(k) || v != "" {
 			child[k] = v
 		}
 	}

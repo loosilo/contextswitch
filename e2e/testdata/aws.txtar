@@ -23,7 +23,7 @@ env TERMINAL_TIMEOUT=
 terminal zsh use.sh
 stdout '^  \+ AWS_PROFILE=acme-dev/AdministratorAccess +aws.profile, signed in, (\d+h)?\d+m left$'
 stdout 'kubernetes.context, signs in as acme-dev/AdministratorAccess$'
-stdout '^Switched to acme-dev\n  AWS +acme-dev +AdministratorAccess +was not set +(\d+h)?\d+m left$'
+stdout '^Switched to acme-dev\n  AWS +acme-dev +AdministratorAccess +(\d+h)?\d+m left$'
 stdout '^namespace/orders\nassumed-role/AWSReservedSSO_AdministratorAccess_'
 stdout '^acme-prod \(extends acme-dev\)$'
 stdout '^  confirm: asks why before switching'

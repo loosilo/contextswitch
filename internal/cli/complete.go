@@ -18,6 +18,42 @@ func (a *app) completeContexts(cmd *cobra.Command, args []string, _ string) ([]s
 	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
+// completeLane offers the lanes one value can switch, then the values the lane's plugin lists.
+func (a *app) completeLane(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	var out []string
+	switch len(args) {
+	case 0:
+		for _, lane := range a.laneNames() {
+			if a.leading(lane) != "" {
+				out = append(out, lane)
+			}
+		}
+	case 1:
+		key := a.leading(args[0])
+		if key == "" || a.load() != nil {
+			break
+		}
+		items, _ := a.choices(key, &plugins.Input{Settings: a.rawSettings(a.state.Frame), World: a.world, Base: a.state.BaseLookup(a.lookup)})
+		for _, it := range items {
+			out = append(out, it.Value+"\t"+it.Note)
+		}
+	}
+	return out, cobra.ShellCompDirectiveNoFileComp
+}
+
+// completeDiff offers a context, then the others.
+func (a *app) completeDiff(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	var out []string
+	if len(args) < 2 && a.load() == nil {
+		for _, n := range a.cfg.Order {
+			if !slices.Contains(args, n) {
+				out = append(out, n+"\t"+a.cfg.Contexts[n].Description)
+			}
+		}
+	}
+	return out, cobra.ShellCompDirectiveNoFileComp
+}
+
 // completeTake offers the lanes, then the contexts that set the one typed.
 func (a *app) completeTake(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 	var out []string
@@ -57,5 +93,11 @@ func (a *app) completeKeysEq() []string {
 }
 
 func (a *app) completeChanged(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
-	return sortedKeys(a.state.Set), cobra.ShellCompDirectiveNoFileComp
+	var out []string
+	for _, lane := range a.laneNames() {
+		if kind, _ := a.state.LaneSource(lane); kind != "context" {
+			out = append(out, lane)
+		}
+	}
+	return append(out, sortedKeys(a.state.Set)...), cobra.ShellCompDirectiveNoFileComp
 }

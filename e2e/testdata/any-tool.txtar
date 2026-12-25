@@ -82,6 +82,7 @@ coswitch diff client-a client-a-live
              client-a                       client-a-live
 terraform    staging                        prod
 env.API_URL  https://staging.client-a.test  https://client-a.test
+confirm      -                              true
 -- unknown.sh --
 cp ~/.config/coswitch/config.yaml kept.yaml
 printf '    fly: x\n' > line

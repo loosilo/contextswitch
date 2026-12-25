@@ -258,7 +258,7 @@ func (a *app) keyHelp() string {
 func (a *app) set(set map[string]string, order []string) error {
 	cur := a.state.Frame
 	saved := a.savedSettings(cur.Context)
-	next := terminal.Frame{Context: cur.Context, Set: map[string]string{}, Lanes: maps.Clone(cur.Lanes), Reason: cur.Reason, At: cur.At, Expires: cur.Expires}
+	next := terminal.Frame{Context: cur.Context, Set: map[string]string{}, Lanes: maps.Clone(cur.Lanes), Edited: cur.Edited, Reason: cur.Reason, At: cur.At, Expires: cur.Expires}
 	for k, v := range cur.Set {
 		next.Set[k] = v
 	}
@@ -272,7 +272,7 @@ func (a *app) set(set map[string]string, order []string) error {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", name, shown))
 			continue
 		}
-		delete(next.Lanes, terminal.LaneOfSetting(k)) // changed here by hand, whatever the lane was before
+		next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
 		if a.reg.Same(k, v, saved) {
 			delete(next.Set, k) // back to the context's own value: not a change any more
 		} else {
@@ -287,6 +287,7 @@ func (a *app) set(set map[string]string, order []string) error {
 			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was %s).", name, shown, shownOld))
 		}
 	}
+	next = next.Settled()
 	if maps.Equal(cur.Set, next.Set) {
 		// Nothing to change in the settings, but what they drive may have drifted: set it again, and
 		// say so only if something was off.
@@ -307,9 +308,7 @@ func (a *app) askPlugins(cur, next terminal.Frame, saved map[string]string) []st
 	if !isTerminal() {
 		return nil
 	}
-	before, after := maps.Clone(saved), maps.Clone(saved)
-	maps.Copy(before, cur.Set)
-	maps.Copy(after, next.Set)
+	before, after := cur.SettingsWithOverrides(saved), next.SettingsWithOverrides(saved)
 	change := &plugins.SetChange{Before: before, After: after, Overrides: next.Set,
 		Lookup: a.lookup, Ask: ask, FirstTime: a.firstTime,
 		Plan: func() (*plugins.Input, *plugins.Effect, error) {
@@ -440,6 +439,7 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 		old := a.word(k, a.shown(raw, k), raw)
 		header = append(header, backLine(a.reg.Said(k), shown, cur.Context, old))
 	}
+	next = next.Settled()
 	footer := []string{}
 	if cur.Context != "" && len(next.Set) == 0 && len(next.Lanes) == 0 {
 		footer = append(footer, fmt.Sprintf("This terminal has %s as saved, with no changes.", cur.Context))
@@ -529,8 +529,8 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		} else {
 			lines = append(lines, fmt.Sprintf("  %s: %s → %s", a.reg.Said(k), was, v))
 		}
-		if name, ok := strings.CutPrefix(k, "env."); ok && sensitiveName(k) {
-			lines = append(lines, fmt.Sprintf("  note: %s is stored in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", k, name))
+		if name := a.plainSecret(k, raw); name != "" {
+			lines = append(lines, "  "+plainNote(a.reg.Said(k), name))
 		}
 	}
 	nsKey, nsValue := a.namespaceToWrite(cur, saved, target)
@@ -602,6 +602,25 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 	return a.switchTo(next, switchOpts{push: isNew, header: lines, quiet: true})
 }
 
+func plainNote(setting, name string) string {
+	return fmt.Sprintf("note: %s is stored in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", setting, name)
+}
+
+// plainSecret is the variable a secret written into the file is for, "" when setting k is none.
+func (a *app) plainSecret(k string, raw config.Settings) string {
+	if raw[k] == "" || !a.reg.LooksSecret(k) {
+		return ""
+	}
+	if name, ok := strings.CutPrefix(k, "env."); ok {
+		return name
+	}
+	name, _, _ := strings.Cut(a.reg.Key(k).Changes, ", ")
+	if !plugins.IsVariable(name) {
+		return ""
+	}
+	return name
+}
+
 func (a *app) backCmd() *cobra.Command {
 	var expired bool
 	cmd := &cobra.Command{
@@ -670,7 +689,7 @@ func (a *app) pickValue(key string) (string, error) {
 	if err != nil {
 		return "", a.scrub(p, err)
 	}
-	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw)+")", items, true)
+	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw)+")", items, true, a.reg.LooksSecret(full))
 }
 
 func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {

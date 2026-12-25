@@ -31,6 +31,7 @@ type Part struct {
 	Label string   // what the screen calls it
 	Also  []string // other words for it
 	Main  string   // the key one value stands for, as in `docker: colima`; "" when none leads
+	Each  bool     // each key is a part of its own, called as the key is: node, python and go
 }
 
 // Parter is a plugin that names its part. One that does not is called by its own name, and its first
@@ -75,6 +76,7 @@ type Key struct {
 	// With are the keys that mean nothing without this one: they go when it is removed.
 	With    []string
 	Empty   bool   // "" is a value of its own here, not the same as leaving it out
+	Secret  bool   // its value must not be shown: it sets a variable named like a secret
 	Help    string // what it does
 	Changes string // what it changes in the terminal
 	Example string

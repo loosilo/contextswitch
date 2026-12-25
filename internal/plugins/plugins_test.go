@@ -109,7 +109,7 @@ func TestExternalPlugin(t *testing.T) {
 	script := "#!/bin/sh\ncase $1 in\n  describe) printf 'workspace\\tworkspace\\n' ;;\n  apply) echo \"VAULT_WORKSPACE=$COSWITCH_WORKSPACE\" ;;\nesac\n"
 	os.WriteFile(filepath.Join(dir, "vault"), []byte(script), 0o755)
 	t.Setenv("PATH", "/usr/bin:/bin")
-	found, _ := FindUser(dir)
+	found := FindUser(dir)
 	if len(found) != 1 || found[0].Name() != "vault" || found[0].Keys()[0].Name != "workspace" {
 		t.Fatalf("found %v", found)
 	}

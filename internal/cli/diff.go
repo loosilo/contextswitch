@@ -36,6 +36,7 @@ read; what differs is which keychain item each context names.`,
 				if err != nil {
 					return err
 				}
+				a.learn(raw)
 				names[i], settings[i], own[0][i] = name, raw, ctx.Folder
 				if ctx.Confirm {
 					own[1][i] = "true"

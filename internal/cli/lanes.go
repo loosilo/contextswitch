@@ -27,6 +27,8 @@ import (
 // laneMove is a switched lane's report: its title, and what it pointed at and points at now,
 // "acme-dev → acme-prod". Variables have no one value to tell; their own lines follow.
 func (a *app) laneMove(title, lane string, before, after config.Settings) []string {
+	a.learn(before)
+	a.learn(after)
 	if lane == terminal.Variables {
 		return []string{title}
 	}
@@ -132,19 +134,25 @@ func (a *app) guardingLanes(f terminal.Frame) []string {
 	return parts
 }
 
-// productionValue says whether a lane's value typed by hand is production: a context that asks why uses
-// it, or its name (or another it has) says so in a part of its own, as discover reads an account's name.
+// productionValue says whether a lane's value typed by hand is production: only contexts that ask why use
+// it, or its name (or another it has) says so in a part of its own, as discover reads an account's name. An
+// email or a Docker engine that production shares with the rest says nothing.
 func (a *app) productionValue(lane, value string) bool {
 	if value == "" {
 		return false
 	}
 	key := a.leading(lane)
+	guarded := false
 	for _, name := range a.cfg.Order {
-		if ctx, raw, err := a.cfg.Resolve(name); err == nil && ctx.Confirm && a.same(raw[key], value) {
-			return true
+		if ctx, raw, err := a.cfg.Resolve(name); err == nil && a.same(raw[key], value) {
+			if !ctx.Confirm {
+				guarded = false
+				break
+			}
+			guarded = true
 		}
 	}
-	return a.looksProduction(lane, value)
+	return guarded || a.looksProduction(lane, value)
 }
 
 // same says whether two values of a setting are one: a shell fills in the ~ that the file keeps.
@@ -198,8 +206,8 @@ any other that ` + "`coswitch plugin`" + ` lists, to a value of your own. The ot
 the config file and other terminals stay as they are; ` + "`coswitch reset LANE`" + ` puts
 it back and ` + "`coswitch back`" + ` undoes the switch.
 
-A value that is production, because a context with confirm: true uses it or its
-name says so, asks why first; the reason is kept in history. kubectl takes a
+A value that is production, because only contexts with confirm: true use it or
+its name says so, asks why first; the reason is kept in history. kubectl takes a
 namespace after the kube context, and uses the cluster's own without one.`,
 		Example:           "  coswitch lane docker colima",
 		Args:              a.laneArgs,
@@ -244,6 +252,7 @@ func (a *app) laneAs(lane, value string, more []string, reason string, report *h
 		return err
 	}
 	if a.productionValue(lane, value) && !a.same(a.rawSettings(cur)[key], value) {
+		a.learn(a.rawSettings(next))
 		why, err := a.askWhy(lane+" "+a.shown(a.rawSettings(next), key), "switching", "production", reason)
 		if err != nil {
 			return err

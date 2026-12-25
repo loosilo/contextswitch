@@ -1,12 +1,12 @@
 # The screen makes a context and switches only after an explicit save.
 env TERMINAL_COLUMNS=60
-terminal -tty zsh new.sh 'new' '=+' 'What do you call it?' 'fresh-desk' 'enter fill' '={enter}' 'Which variable?' 'APP_ENV=staging' 'Keep this value secret?' '=n' 'enter add' '={down}{enter}'
+terminal -tty zsh new.sh 'new' '=+' 'What do you call it?' 'fresh-desk' 'enter fill' '={enter}' 'Which variable?' 'APP_ENV=staging' 'enter add' '={down}{enter}'
 stdout 'Saved fresh-desk in'
 stdout '^== rc=0 context=fresh-desk app=staging$'
 grep 'APP_ENV: staging' home/.config/coswitch/config.yaml
 
 # An existing file keeps its hand-set content and comments; the form edits one variable.
-terminal -tty zsh edit.sh 'edit' '=e' 'enter fill' '={enter}' 'Which variable?' '={enter}' 'enter next' '=APP_ENV=changed{enter}' 'Keep this value secret?' '=n' 'enter add' '={down}{enter}' 'Reason (empty to cancel):' 'checking edit'
+terminal -tty zsh edit.sh 'edit' '=e' 'enter fill' '={enter}' 'Which variable?' '={enter}' 'enter next' '=APP_ENV=changed{enter}' 'enter add' '={down}{enter}' 'Reason (empty to cancel):' 'checking edit'
 stdout '^== rc=0 context=desk app=changed keep=hand$'
 grep 'extends: base # parent' home/.config/coswitch/config.yaml
 grep 'confirm: true # guard' home/.config/coswitch/config.yaml

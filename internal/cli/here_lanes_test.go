@@ -353,3 +353,37 @@ func TestAContextIsFoundForALaneByThatLanesOwnValuesNotTheOthers(t *testing.T) {
 		t.Errorf("the aws find matches by %q", s)
 	}
 }
+
+func TestAValueSharedWithAContextThatDoesNotAskIsNotProduction(t *testing.T) {
+	w := newHereWorld(t)
+	cfg, err := config.Parse("f", []byte("contexts:\n  live: {docker: shared, node: '22', confirm: true}\n  dev: {docker: shared}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.a.cfg = cfg
+	for _, c := range []struct {
+		lane, value string
+		want        bool
+	}{{"docker", "shared", false}, {"node", "22", true}, {"docker", "acme-prod", true}, {"docker", "colima", false}} {
+		if got := w.a.productionValue(c.lane, c.value); got != c.want {
+			t.Errorf("%s %s: production %v", c.lane, c.value, got)
+		}
+	}
+}
+
+func TestAVariableIsChangedWhereItIs(t *testing.T) {
+	newHereWorld(t) // the names of the lanes are known once a plugin list is
+	c, err := config.Parse("f", []byte("contexts:\n  a:\n    env:\n      A: old\n    variables:\n      B: old\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Set("a", "env.A", "one")
+	c.Set("a", "env.B", "two")
+	b, err := c.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "contexts:\n  a:\n    env:\n      A: one\n    variables:\n      B: two\n"; string(b) != want {
+		t.Errorf("got:\n%s", b)
+	}
+}

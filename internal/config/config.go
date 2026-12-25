@@ -371,6 +371,15 @@ func (c *Config) inherited(ctx *yaml.Node, plugin string) []string {
 	return out
 }
 
+func has(section *yaml.Node, key string) bool {
+	for i := 0; i < len(section.Content); i += 2 {
+		if section.Content[i].Value == key {
+			return true
+		}
+	}
+	return false
+}
+
 // settingAt is where a setting of a context is written, or is to be: the key of one value, as in
 // `docker: colima`, where the file has that, else the key in its plugin's map. A plugin that has one
 // value and gets a second setting has it moved into a map with it. One that is null gets a null for each
@@ -384,7 +393,7 @@ func (c *Config) settingAt(ctx *yaml.Node, full string) (section *yaml.Node, key
 			continue
 		}
 		its := Plugin(k.Value) == plugin
-		if its && v.Kind == yaml.MappingNode {
+		if its && v.Kind == yaml.MappingNode && (own == nil || has(v, name)) { // env and variables can both be there
 			own = v
 		}
 		if v.Kind != yaml.ScalarNode {
@@ -418,13 +427,11 @@ func (c *Config) settingAt(ctx *yaml.Node, full string) (section *yaml.Node, key
 	// Where nothing is written yet, a variable goes in by its name, and the one setting of a tool by the
 	// tool's: that is how a person writes them.
 	switch full {
-	case Short(name):
-		if plugin == "env" {
-			return ctx, name
-		}
 	case Short(plugin):
-		if name == "name" {
-			return ctx, plugin
+		return ctx, plugin
+	case Short(name):
+		if Plugin(name) == "" && (plugin == "env" || plugin == "versions") {
+			return ctx, name
 		}
 	}
 	return mapping(ctx, plugin, true), name

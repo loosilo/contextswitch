@@ -57,6 +57,7 @@ func (hereFixture) Bring(name string) HereTerminal {
 func (hereFixture) Lanes() []HereLane                          { return nil }
 func (hereFixture) Import() string                             { return "" }
 func (hereFixture) LaneChoices(string) []HereContext           { return nil }
+func (hereFixture) Typed(string, string) (HereContext, bool)   { return HereContext{}, false }
 func (hereFixture) BringLane(string, HereContext) HereTerminal { return HereTerminal{} }
 func (hereFixture) CheckName(string) string                    { return "" }
 
@@ -323,6 +324,7 @@ func (empty) Terminal() HereTerminal                     { return HereTerminal{}
 func (empty) Contexts() (recent, all []HereContext)      { return nil, nil }
 func (empty) Bring(string) HereTerminal                  { return HereTerminal{} }
 func (empty) LaneChoices(string) []HereContext           { return nil }
+func (empty) Typed(string, string) (HereContext, bool)   { return HereContext{}, false }
 func (empty) BringLane(string, HereContext) HereTerminal { return HereTerminal{} }
 func (empty) CheckName(string) string                    { return "" }
 
@@ -565,23 +567,45 @@ func TestAOpensAFindOverWhatTheAWSLaneCanTake(t *testing.T) {
 			t.Errorf("the lane find lacks %q:\n%s", want, s)
 		}
 	}
-	if m.options[m.found[m.sel]].Production {
-		t.Fatalf("the find opened on production: %+v", m.options[m.found[m.sel]])
+	if key(m, "enter"); m.sel != -1 || m.result.Action != "" {
+		t.Fatalf("a lane was taken before one was chosen: %+v", m.result)
+	}
+	if key(m, "down"); m.options[m.found[m.sel]].Production {
+		t.Fatalf("the first choice is production: %+v", m.options[m.found[m.sel]])
 	}
 }
 
 func TestChoosingAContextTakesTheLaneFromIt(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "l", "enter", "enter") // the first choice that is not production
+	key(m, "l", "enter", "down", "enter") // the first choice that is not production
 	want := HereResult{Action: "take", Lane: "aws", Context: "ledger"}
 	if m.result != want {
 		t.Fatalf("result = %+v, want %+v", m.result, want)
 	}
 }
 
+// typedFixture is a lane whose values are not listed: a site's name, say.
+type typedFixture struct{ laneFixture }
+
+func (typedFixture) Typed(_, value string) (HereContext, bool) {
+	return HereContext{Name: value, Kind: "netlify"}, true
+}
+
+func TestAValueNoChoiceHasCanBeTyped(t *testing.T) {
+	m := newTestHere(60, typedFixture{})
+	key(m, "l", "enter", "m", "u", "s")
+	if s := screen(m); !strings.Contains(s, "▸ use mus") || !strings.Contains(s, "0 of 4") {
+		t.Fatalf("the typed value is not offered:\n%s", s)
+	}
+	key(m, "enter")
+	if want := (HereResult{Action: "lane", Lane: "aws", Value: "mus"}); m.result != want {
+		t.Fatalf("result = %+v, want %+v", m.result, want)
+	}
+}
+
 func TestChoosingARoleSwitchesTheLaneByHand(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "l", "down", "enter", "down", "enter")
+	key(m, "l", "down", "enter", "down", "down", "enter")
 	want := HereResult{Action: "lane", Lane: "kubectl", Value: "ledger-dev"}
 	if m.result != want {
 		t.Fatalf("result = %+v, want %+v", m.result, want)
@@ -626,7 +650,7 @@ func TestEscapeFromAProductionLaneChoiceGoesBackToTheLaneFind(t *testing.T) {
 
 func TestTheLaneFindShowsWhatEnterBringsBeforeItIsPressed(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "l", "enter", "down")
+	key(m, "l", "enter", "down", "down")
 	s := screen(m)
 	for _, want := range []string{"ledger-dev/Developer", "was payments-staging", "by hand"} {
 		if !strings.Contains(s, want) {

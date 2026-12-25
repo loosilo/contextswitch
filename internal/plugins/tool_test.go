@@ -151,3 +151,28 @@ func TestGitSSHKey(t *testing.T) {
 		t.Errorf("GIT_SSH_COMMAND = %s", got)
 	}
 }
+
+func TestAToolSaysWhatIsNotOnThisMachine(t *testing.T) {
+	home := t.TempDir()
+	os.WriteFile(filepath.Join(home, "there"), nil, 0o600)
+	folder, err := ParseTool("gh", []byte("sets: GH_CONFIG_DIR\npath: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := ParseTool("acme", []byte("sets: ACME\ncheck: test \"$VALUE\" = web\nmissing: acme has no app $VALUE\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		tool        *Tool
+		value, want string
+	}{
+		{folder, "~/there", ""}, {folder, "~/gone", "~/gone is not there yet"},
+		{checked, "web", ""}, {checked, "wbe", "acme has no app wbe"}, {checked, "$(exit 0)", "acme has no app $(exit 0)"},
+	} {
+		in := input(World{Home: home}, map[string]string{c.tool.Name() + ".name": c.value})
+		if got := c.tool.Missing(in, "name"); got != c.want {
+			t.Errorf("%s: %q, want %q", c.value, got, c.want)
+		}
+	}
+}

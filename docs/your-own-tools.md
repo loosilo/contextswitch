@@ -27,6 +27,9 @@ It can say more:
 | `help` | What to put there, shown while you fill the form |
 | `example` | A value, shown the same way |
 | `choices` | A command that prints the values to pick from, one a line |
+| `check` | A quick command that fails when there is no `$VALUE`, so a switch to something that isn't there says so |
+| `missing` | What it says then, such as `heroku has no app $VALUE` |
+| `unsets` | Variables the tool listens to first, such as a token. They're put aside while the lane is set |
 | `path: true` | The value is a file or folder, so `~` works |
 
 ## More than one setting
@@ -66,8 +69,11 @@ esac
 - Your plugin comes before one coswitch brings with the same name, such as `terraform`.
 - A word a context has a meaning for already, such as `node`, `k8s` or `folder`, can't be a plugin's name.
 - `coswitch plugin` and `coswitch doctor` say which file isn't read and why. Only the contexts that use it stop.
+- If a newer coswitch takes your plugin's name, the message names your file. Rename it, and the key in your contexts.
 - If the variable is named like a secret, such as `OPENAI_API_KEY`, coswitch shows `••••••` for the value. It is
   still stored as written, so [keep it in the keychain](secrets.md) instead.
+- A script can put a setting in a variable like that too, so `coswitch list --json` and the form mask all of a
+  script's settings.
 
 ## Share it
 

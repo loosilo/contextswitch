@@ -82,6 +82,10 @@ coswitch show     # what this terminal is on, and what's in the way
 
 - `✗ GIT_AUTHOR_EMAIL was changed outside coswitch.` (or another variable)\
   Something set it after you switched. `coswitch use NAME` sets it again.
+- `✗ GH_TOKEN can override github.` (or another variable)\
+  Something set it after you switched, and the tool listens to it first. The line under it takes it out.
+- `docker has no context client-a`, `gcloud has no configuration client-a`, `is not there yet`\
+  The switch is right; what it points at isn't on this machine. Make it with the tool itself, or fix the name with `coswitch edit`.
 - `This terminal has no context.`\
   This terminal was never switched: each one is separate. `coswitch use NAME`.
 - The lane isn't listed\
@@ -98,7 +102,8 @@ not read: ~/.config/coswitch/plugins/fly.yaml: line 1: no plugin file has "set"
 `coswitch plugin` and `coswitch doctor` say this of a file in your plugins folder. Only the contexts that use
 that plugin stop working. Fix the line it names; [Your own tools](your-own-tools.md) lists what a file can say.
 
-`a context has a meaning for node already; rename the file` is about its name: that word is taken.
+`a context has a meaning for node already; rename the file` is about its name: that word is taken. Rename the file, and the
+key in the contexts that used it.
 
 ## The installer says nothing installed, or stops
 

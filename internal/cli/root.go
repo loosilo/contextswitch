@@ -117,8 +117,14 @@ func (a *app) check(cfg *config.Config) error {
 		ctx := cfg.Contexts[name]
 		for key := range ctx.Settings {
 			if full, err := a.reg.Resolve(key); err != nil || full != key {
-				if plugin, _, _ := strings.Cut(key, "."); a.unknownPart(plugin) != "" {
+				plugin, _, _ := strings.Cut(key, ".")
+				if a.unknownPart(plugin) != "" {
 					err = errors.New(a.unknownPart(plugin))
+				}
+				for _, p := range a.reg.Problems { // a plugin of theirs whose name coswitch has taken since
+					if name, _, _ := strings.Cut(filepath.Base(p.Path), "."); err != nil && p.Rename && a.reg.Plugin(name) == plugin {
+						err = fmt.Errorf("%w\nyour plugin %s is not read: %s, and its name in the contexts that use it", err, a.short(p.Path), strings.TrimPrefix(p.Err.Error(), "a context has "))
+					}
 				}
 				if err == nil {
 					err = fmt.Errorf("write it as %s", full)
@@ -225,6 +231,13 @@ Once its command starts, run returns that command's exit code.`,
 	root.SetHelpCommand(a.helpCmd(root))
 	root.SetHelpCommandGroupID("see")
 	plainUsageErrors(root)
+	unknown := root.Args
+	root.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) > 0 && a.load() == nil && a.cfg.Contexts[args[0]] != nil {
+			return fmt.Errorf("%s is a context; `coswitch use %s` switches to it", args[0], shellWord(args[0]))
+		}
+		return unknown(cmd, args)
+	}
 	return root
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/aws"
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/kube"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/spf13/cobra"
 )
@@ -90,6 +91,29 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 			}
 			return false, "plugin " + a.shortValue(problem.Error()), fix
 		})
+	}
+	if contexts, err := config.Load(config.DefaultPath(a.home)); err == nil {
+		said := map[string]bool{} // once, not again for each context that extends it
+		for _, name := range contexts.Order {
+			_, s, err := contexts.Resolve(name)
+			if err != nil {
+				continue
+			}
+			in := &plugins.Input{Settings: s, World: a.world, Base: a.state.BaseLookup(a.lookup), Secret: func(key string) bool { return a.sensitive(s, key) }}
+			for _, key := range sortedKeys(s) {
+				plugin, setting, _ := strings.Cut(key, ".")
+				c, ok := a.reg.Get(plugin).(plugins.Checker)
+				if !ok || len(config.Refs(s[key])) > 0 {
+					continue
+				}
+				if why := plugin + ": " + s[key]; !said[why] {
+					said[why] = true
+					if why := c.Missing(in, setting); why != "" {
+						checks = append(checks, func() (bool, string, string) { return false, "context " + name + ": " + why, "" })
+					}
+				}
+			}
+		}
 	}
 	cfg, err := aws.Load(a.home)
 	kubes := a.kubeContexts()

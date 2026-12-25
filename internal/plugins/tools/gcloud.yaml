@@ -3,8 +3,11 @@ keys:
   config:
     label: gcloud
     sets: CLOUDSDK_ACTIVE_CONFIG_NAME
+    unsets: [CLOUDSDK_CORE_PROJECT, CLOUDSDK_CORE_ACCOUNT, CLOUDSDK_AUTH_ACCESS_TOKEN_FILE, CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT]
     help: "gcloud configuration: its account, project and region (see `gcloud config configurations list`)"
     example: acme-dev
+    check: test -e "${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}/configurations/config_$VALUE"
+    missing: gcloud has no configuration $VALUE
     choices: "gcloud config configurations list --format='value(name)' 2>/dev/null"
   project:
     sets: CLOUDSDK_CORE_PROJECT

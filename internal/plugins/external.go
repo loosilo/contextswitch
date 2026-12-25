@@ -27,6 +27,14 @@ type External struct {
 	name, path string
 	once       sync.Once
 	keys       []Key
+	secret     map[[2]string]bool // a key and a value it was run with: whether that went into a secret's variable
+}
+
+func (e *External) told(key, value string) bool { _, ok := e.secret[[2]string{key, value}]; return ok }
+
+func (e *External) leaks(key, value string) bool {
+	secret, told := e.secret[[2]string{key, value}]
+	return secret || !told
 }
 
 func (e *External) Name() string  { return e.name }
@@ -67,6 +75,7 @@ func (e *External) Apply(in *Input, out *Effect) error {
 		}
 		return fmt.Errorf("plugin %s (%s) failed: %s", e.name, e.path, why)
 	}
+	secret := map[[2]string]bool{}
 	from := e.name
 	if len(settings) == 1 {
 		from += "." + settings[0].Key
@@ -81,6 +90,18 @@ func (e *External) Apply(in *Input, out *Effect) error {
 			return fmt.Errorf("plugin %s printed a line that is not NAME=value (line %d of its output)\nrun `%s apply` to see what it prints", e.name, i+1, terminal.Quote(e.path))
 		}
 		out.Set(k, v, from)
+		for _, setting := range settings {
+			if setting.Value != "" && LooksSecret(k) && strings.Contains(v, setting.Value) {
+				secret[[2]string{setting.Key, setting.Value}] = true
+			}
+		}
+	}
+	if e.secret == nil {
+		e.secret = map[[2]string]bool{}
+	}
+	for _, setting := range settings {
+		at := [2]string{setting.Key, setting.Value}
+		e.secret[at] = e.secret[at] || secret[at]
 	}
 	return nil
 }

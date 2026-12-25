@@ -38,6 +38,39 @@ type Part struct {
 // key leads.
 type Parter interface{ Part() Part }
 
+// Outranked is a plugin whose tool listens to other variables before the ones a key sets. They are unset with
+// it, unless the context sets them itself, and told when they turn up in the terminal later.
+type Outranked interface{ Outranking(key string) []string }
+
+func unsetOutranking(in *Input, out *Effect, names []string, from string) {
+	for _, name := range names {
+		_, theirs := in.Settings["env."+name]
+		_, secret := in.Settings["secrets."+name]
+		if _, there := in.Base(name); there && !theirs && !secret {
+			out.Unset(name, from)
+		}
+	}
+}
+
+// Checker is a plugin that can say quickly why a value points at nothing on this machine, "" when it is there
+// or nobody can tell. The terminal still switches: the value is right, what it names is still to be made.
+type Checker interface {
+	Missing(in *Input, key string) string
+}
+
+// noteMissing tells what a plugin's settings point at that is not there.
+func noteMissing(c Checker, in *Input, out *Effect, plugin, key string) {
+	if why := c.Missing(in, key); why != "" {
+		if !strings.Contains(why, plugin) {
+			why = plugin + ": " + why
+		}
+		if out.Missing == nil {
+			out.Missing = map[string]string{}
+		}
+		out.Missing[plugin+"."+key] = why
+	}
+}
+
 // Reader is a plugin that can say what a terminal has for a key, from its variables; "" for nothing.
 type Reader interface {
 	Now(lookup func(string) (string, bool), key string) string
@@ -188,6 +221,7 @@ type Effect struct {
 	Files     []File // files of coswitch's own to write
 	Logins    []Login
 	Notes     map[string]string // setting -> how it stands: "signed in, 7h59m left"
+	Missing   map[string]string // setting -> what it points at that is not on this machine
 	Conflicts []string          // lines told as notes: what one setting replaced, what was left as it was
 }
 

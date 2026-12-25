@@ -265,6 +265,8 @@ func (a *app) set(set map[string]string, order []string) error {
 	var header []string
 	before, after := a.rawSettings(cur), a.rawSettings(cur)
 	maps.Copy(after, set)
+	a.learn(before)
+	a.learn(after)
 	for _, k := range order {
 		v, old, name := after[k], before[k], a.reg.Said(k)
 		shown, shownOld := a.word(k, a.shown(after, k), after), a.word(k, a.shown(before, k), before)
@@ -420,6 +422,8 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 	next := cur
 	var header []string
 	raw := a.rawSettings(cur)
+	a.learn(raw)
+	a.learn(saved)
 	for _, lane := range lanes {
 		kind, from := cur.LaneSource(lane)
 		was := a.laneValue(lane, raw)
@@ -518,6 +522,8 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		}
 	}
 	raw := a.rawSettings(cur)
+	a.learn(raw)
+	a.learn(saved)
 	for _, k := range sortedKeys(cur.Set) {
 		v := a.word(k, a.shown(raw, k), raw)
 		was := a.word(k, a.shown(saved, k), saved)

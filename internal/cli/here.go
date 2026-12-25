@@ -190,6 +190,9 @@ func (d *hereData) bringPlan(t *ui.HereTerminal, p *plan) {
 			continue
 		}
 		gone := ui.HereLane{Key: l.Key, Label: l.Label, Empty: l.Empty, Was: joinShown(l.Value, l.Role)}
+		if l.Value == "" { // no cluster is something to leave too
+			gone.Was = l.Empty
+		}
 		plugin, name, _ := strings.Cut(l.Key, ".")
 		var from string // the variable the lane is read from
 		if names := vars[l.Key]; len(names) > 0 {
@@ -254,7 +257,11 @@ func (d *hereData) BringLane(lane string, c ui.HereContext) ui.HereTerminal {
 		}
 		next = cur.WithLane(lane, theirs, a.savedSettings(cur.Context), c.Name)
 	}
-	p, err := a.planHere(next)
+	plan := a.planHere
+	if c.Typed { // it may be half a word: no script of the person's runs with it
+		plan = a.planQuiet
+	}
+	p, err := plan(next)
 	if err != nil {
 		t.Problem = err.Error()
 		return t
@@ -320,6 +327,17 @@ func (d *hereData) LaneChoices(lane string) []ui.HereContext {
 			Production: !a.same(it.Value, now[key]) && a.productionValue(lane, it.Value)}) // `coswitch lane` does not ask for the value the lane already has
 	}
 	return out
+}
+
+// Typed is a value of a lane's own that is typed. AWS and kubectl take what is on this machine, which their
+// lists have whole, and a secret one is not typed where it would be drawn.
+func (d *hereData) Typed(lane, value string) (ui.HereContext, bool) {
+	a := d.a
+	key := a.leading(lane)
+	if key == "" || lane == "aws" || lane == "kubectl" || a.reg.LooksSecret(key) {
+		return ui.HereContext{}, false
+	}
+	return ui.HereContext{Name: value, Kind: a.lanePart(lane).kind(), Production: a.productionValue(lane, value)}, true
 }
 
 // Import says what can make contexts out of what this machine has already, "" for nothing.

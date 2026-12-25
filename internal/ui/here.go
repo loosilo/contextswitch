@@ -26,6 +26,8 @@ type HereData interface {
 	Lanes() []HereLane
 	// LaneChoices lists what a lane can take: the contexts that set it, then values of its own.
 	LaneChoices(lane string) []HereContext
+	// Typed is a value typed for a lane that none of its choices is; false for a lane that takes only those.
+	Typed(lane, value string) (HereContext, bool)
 	// BringLane is this terminal with the lane taken from the choice, with its old value in Was.
 	BringLane(lane string, c HereContext) HereTerminal
 	// Import says what can make contexts from what this machine has, "" for nothing.
@@ -54,7 +56,9 @@ type HereLane struct {
 	Was   string // dim, what the terminal has now, when switching would change it
 	Off   bool   // changed outside coswitch: the value is amber and has no check
 	Check bool   // the terminal is as the context says
-	Note  string // dim, at the right: "should be X", "7h41m left"
+	// Missing says that what the value points at is not on this machine; coswitch has nothing to put back.
+	Missing bool
+	Note    string // dim, at the right: "should be X", "7h41m left"
 	// Source is where a switched lane's value comes from, dim, before the note: "from acme-prod" or
 	// "by hand". It is empty while the terminal is as its context has it.
 	Source string
@@ -86,6 +90,8 @@ type HereContext struct {
 	Search     string // more words to find it by: what it sets, an account, a cluster
 	// Kind is "" for a context, and for a value of a lane itself what it is: "workspace", "role".
 	Kind string
+	// Typed is a value the person typed that no choice has.
+	Typed bool
 }
 
 const (
@@ -264,7 +270,10 @@ func (m *here) findKey(msg tea.KeyPressMsg) bool {
 			m.sel--
 		}
 	case "down", "ctrl+n":
-		if m.sel < len(m.found)-1 {
+		if m.sel < 0 { // from nothing selected, to the first that is not production when there is one
+			m.sel = max(0, slices.IndexFunc(m.found, func(i int) bool { return !m.options[i].Production }))
+			m.sel = min(m.sel, len(m.found)-1)
+		} else if m.sel < len(m.found)-1 {
 			m.sel++
 		}
 	case "backspace":
@@ -322,6 +331,13 @@ func (m *here) choose(c HereContext) bool {
 // refind lists the contexts that match the query, best first, and selects the first one that is
 // not production: a list never opens or filters with production selected.
 func (m *here) refind() {
+	m.options = slices.DeleteFunc(slices.Clone(m.options), func(c HereContext) bool { return c.Typed })
+	if m.lane != "" && m.query != "" && !slices.ContainsFunc(m.options, func(c HereContext) bool { return c.Name == m.query }) {
+		if c, ok := m.data.Typed(m.lane, m.query); ok {
+			c.Search, c.Typed = m.query, true
+			m.options = append(m.options, c)
+		}
+	}
 	words := strings.Fields(strings.ToLower(m.query))
 	type hit struct{ i, rank int }
 	var hits []hit
@@ -336,6 +352,9 @@ func (m *here) refind() {
 		m.found = append(m.found, h.i)
 	}
 	m.sel = -1
+	if m.lane != "" && m.query == "" {
+		return // the first of a lane's choices is someone else's: nothing is taken before it is chosen
+	}
 	for j, i := range m.found {
 		if !m.options[i].Production {
 			m.sel = j
@@ -534,7 +553,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 	switch {
 	case value == "":
 		value = dim(l.DisplayValue())
-	case l.Off:
+	case l.Off || l.Missing:
 		value = m.yellow(value)
 	}
 	avail := inner - labelW
@@ -732,6 +751,9 @@ func (m *here) lower(w, window int) []string {
 
 func (m *here) contextName(c HereContext, selected bool) string {
 	name := c.Name
+	if c.Typed {
+		name, c.Kind = "use "+name, ""
+	}
 	if selected {
 		name = bold(name)
 	}
@@ -744,12 +766,21 @@ func (m *here) contextName(c HereContext, selected bool) string {
 	return name
 }
 
+// count is how many of the choices match, the one typed left out.
+func (m *here) count() string {
+	of, found := len(m.options), len(m.found)
+	if of > 0 && m.options[of-1].Typed {
+		of, found = of-1, found-1
+	}
+	return fmt.Sprintf("%d of %d", found, of)
+}
+
 func (m *here) findLines(window int) []string {
 	prompt := m.cyan(bold("› "))
 	if m.lane != "" {
 		prompt = dim(m.lane+" ") + prompt
 	}
-	rows := []string{prompt + m.query + m.cyan("▏") + "  " + dim(fmt.Sprintf("%d of %d", len(m.found), len(m.options))), ""}
+	rows := []string{prompt + m.query + m.cyan("▏") + "  " + dim(m.count()), ""}
 	if len(m.found) == 0 {
 		return append(rows, dim("nothing matches"))
 	}

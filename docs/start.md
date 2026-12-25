@@ -10,8 +10,8 @@ coswitch init
 The installer puts `coswitch` in `~/.local/bin`, without sudo. If it prints a `PATH` line, add that to
 `~/.zshrc` or `~/.bashrc` and open a new terminal before `coswitch init`.
 
-`init` asks before it adds one line to your shell's startup file, then asks where to keep your contexts.
-Open a new terminal and you're set. `coswitch doctor` says what's missing if something is.
+`init` asks before it adds one line to your shell's startup file, then asks where to keep your contexts: enter keeps
+`~/.config/coswitch`. Open a new terminal and type `coswitch`. `coswitch doctor` says what's missing if something is.
 
 <details>
 <summary>bash on a Mac</summary>

@@ -20,6 +20,17 @@ func (a *app) paint(code, s string) string {
 	return "\033[" + code + "m" + s + "\033[0m"
 }
 
+// missing is what the settings behind some changes point at that is not on this machine.
+func missing(p *plan, changes []terminal.Change) []string {
+	var out []string
+	for _, key := range sortedKeys(p.effect.Missing) {
+		if slices.ContainsFunc(changes, func(c terminal.Change) bool { return c.From == key }) {
+			out = append(out, p.effect.Missing[key])
+		}
+	}
+	return out
+}
+
 func (a *app) dim(s string) string { return a.paint("2", s) }
 
 func (a *app) printLines(lines []string) {
@@ -60,6 +71,11 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 				mark = a.paint("31", "-")
 			}
 			line, from = mark+" "+strings.Join(names[i], ", ")+" back to "+to, ""
+			if slices.ContainsFunc(files, func(f fileChange) bool { return f.blocked }) { // it had no cluster on purpose
+				if context, _, ok := a.kubectlAfter(p); ok && context != "" {
+					line += ": kubectl is on " + context + " again (was none)"
+				}
+			}
 		}
 		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
 			var first []string
@@ -107,6 +123,9 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		fmt.Fprintln(a.stderr, "  No variable or file changed.")
 	}
 	a.columns(rows)
+	for _, why := range missing(p, changes) {
+		fmt.Fprintln(a.stderr, "  note: "+why)
+	}
 	for _, c := range p.effect.Conflicts {
 		fmt.Fprintln(a.stderr, "  note: "+c)
 	}

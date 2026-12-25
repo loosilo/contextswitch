@@ -43,7 +43,7 @@ stdout '^== saved acme-mix acme-mix!$'
 grep '^  acme-mix:$' home/.config/coswitch/config.yaml
 grep '^    confirm: true$' home/.config/coswitch/config.yaml
 grep '^    extends: acme-dev$' home/.config/coswitch/config.yaml
-grep '^      profile: prod$' home/.config/coswitch/config.yaml
+grep '^    aws: prod$' home/.config/coswitch/config.yaml
 # a mix of unguarded contexts is not guarded
 stdout '^== saved acme-ks acme-ks$'
 grep '^    extends: acme-dev$' ks.txt
@@ -94,7 +94,7 @@ stdout -count=1 '^  kubernetes.namespace: payments-own$'
 grep '^      namespace: payments-own$' own-override.txt
 stdout '^== own-bare kube=own-cluster/payments-own$'
 ! grep namespace own-left-out.txt
-grep '^      context: own-cluster$' own-left-out.txt
+grep '^    kubernetes: own-cluster$' own-left-out.txt
 
 -- lanes.sh --
 cat more-profiles.ini >> ~/.aws/config

@@ -36,7 +36,7 @@ cmp stdout diff.out
 # a name no tool has says how to add it, and a broken plugin file says what is wrong with it
 terminal zsh unknown.sh
 stdout 'client-a: fly is not a lane coswitch knows\nif it is a tool, `coswitch plugin new fly --sets VARIABLE` adds it$'
-stdout 'plugins/fly.yaml: line 1: no plugin file has "set"; it takes about, sets, help'
+stdout 'plugins/fly.yaml: line 1: no plugin file has "set"; it takes about, sets, unsets, help'
 
 -- add.sh --
 coswitch plugin new heroku --sets HEROKU_APP --about 'The Heroku app'
@@ -61,6 +61,8 @@ Switched to client-a
   gcloud     client-a
   postgres   client-a
   heroku     client-a-staging
+  note: gcloud has no configuration client-a
+  note: postgres: ~/.pg_service.conf has no service client-a
 == app=client-a-staging tf=staging pg=client-a gcloud=client-a git=ada@client-a.example
 == aws=unset kube=unset
 == off unset unset
@@ -79,10 +81,10 @@ coswitch off >/dev/null 2>&1; state off
 -- diff.sh --
 coswitch diff client-a client-a-live
 -- diff.out --
-             client-a                       client-a-live
-terraform    staging                        prod
-env.API_URL  https://staging.client-a.test  https://client-a.test
-confirm      -                              true
+           client-a                       client-a-live
+terraform  staging                        prod
+API_URL    https://staging.client-a.test  https://client-a.test
+confirm    -                              true
 -- unknown.sh --
 cp ~/.config/coswitch/config.yaml kept.yaml
 printf '    fly: x\n' > line

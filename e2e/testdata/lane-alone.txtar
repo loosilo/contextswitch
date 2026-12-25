@@ -26,15 +26,16 @@ stdout '^lane: .*\bgit python node go venv\b.*\bkubectl\b'
 stdout '^values: 22.3.0 20.11.1 $'
 stdout '^take: variables git python node gcloud github '
 stdout '^reset: node versions.node $'
-stdout '^diff: newer live live-soon $'
+stdout '^diff: newer live live-soon only-live $'
 
 # ${context} in a variable taken from another context is that context's name; the rest follows this terminal
 terminal zsh taken.sh
 stdout '^== host https://newer.example mail=ada@a.example literal=\$\{context\}$'
 stdout '^== saved https://newer.example$'
 
-# a folder a context with confirm: true uses asks why, however the shell passes it
+# a folder only a context with confirm: true uses asks why, however the shell passes it
 terminal zsh folder.sh
+stdout '^== shared with one that does not ask gh-live$'
 stdout -count=2 '^coswitch: github .* asks why before switching \(production\); add --reason "..."$'
 stdout '^== gh unset$'
 
@@ -77,10 +78,11 @@ coswitch save mix --yes >/dev/null 2>&1
 coswitch use mix >/dev/null 2>&1
 echo "== saved $HOST_URL"
 -- folder.sh --
-mkdir -p ~/.config/gh-live
+mkdir -p ~/.config/gh-only
 coswitch use a >/dev/null 2>&1
-coswitch lane github ~/.config/gh-live
-coswitch lane github '~/.config/gh-live'
+coswitch lane github ~/.config/gh-only
+coswitch lane github '~/.config/gh-only'
+coswitch lane github '~/.config/gh-live' >/dev/null 2>&1; echo "== shared with one that does not ask ${GH_CONFIG_DIR##*/}"; coswitch back >/dev/null 2>&1
 echo "== gh ${GH_CONFIG_DIR-unset}"
 -- diff.sh --
 coswitch diff live live-soon
@@ -104,3 +106,6 @@ contexts:
     extends: live
     confirm: true
     expires: 1h
+  only-live:
+    github: ~/.config/gh-only
+    confirm: true

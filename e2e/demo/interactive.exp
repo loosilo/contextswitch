@@ -23,7 +23,7 @@ wait_for a "find"
 quiet a
 frame a here
 send -i $terms(a) "?"
-wait_for a "switch AWS alone"
+wait_for a "switch one lane alone"
 quiet a
 frame a here-keys
 keys a "\033"

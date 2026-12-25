@@ -31,18 +31,18 @@ shared-prod
   - KUBECONFIG back to ~/.kube/config
 shared-prod
 == use env-selected
-  ~ KUBECONFIG=~/.kube/config (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   env.KUBECONFIG = ${HOME}/.kube/config
+  ~ KUBECONFIG=~/.kube/config (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   KUBECONFIG = ${HOME}/.kube/config
   kubectl     shared-prod  was dev
 shared-prod
 == back env-selected
-  ~ KUBECONFIG=~/.kube/config (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   env.KUBECONFIG = ${HOME}/.kube/config
+  ~ KUBECONFIG=~/.kube/config (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   KUBECONFIG = ${HOME}/.kube/config
 shared-prod
 == use own-file
-  ~ KUBECONFIG=~/own-kube.yaml (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   env.KUBECONFIG = ${HOME}/own-kube.yaml
+  ~ KUBECONFIG=~/own-kube.yaml (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   KUBECONFIG = ${HOME}/own-kube.yaml
   kubectl     prod-live  was dev
 prod-live
 == back own-file
-  ~ KUBECONFIG=~/own-kube.yaml (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   env.KUBECONFIG = ${HOME}/own-kube.yaml
+  ~ KUBECONFIG=~/own-kube.yaml (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   KUBECONFIG = ${HOME}/own-kube.yaml
 prod-live
 -- home/.config/coswitch/config.yaml --
 contexts:

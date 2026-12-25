@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -33,6 +34,7 @@ type EditSetting struct {
 	Then       string   // the setting asked for right after it, "" for none
 	With       []string // the settings that go when it is removed
 	Secret     bool     // its value is never drawn
+	What       string   // what a value of it is, said when it is asked for
 	Extra      bool     // more of a part, offered after what every part is chosen for
 }
 
@@ -238,6 +240,10 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.stage(name, "", false)
 					break
 				}
+				if !holdsSecret(name, value) && m.draft.Values["secrets."+name] == "" {
+					m.stage(name, value, false)
+					break
+				}
 				m.mode = "secret"
 			} else {
 				before := m.input
@@ -379,6 +385,15 @@ func (m *editor) stage(name, value string, secret bool) {
 	m.goTo(rowAdd, "")
 }
 
+// holdsSecret says whether what is typed for a variable must not be drawn: by its name, or a password in an
+// address. Any other is, so that it can be read over.
+func holdsSecret(name, value string) bool {
+	return value != "" && (plugins.LooksSecret(name) || withPassword.MatchString(value))
+}
+
+// What follows a colon in an address is a port when it is digits, until an @ says otherwise.
+var withPassword = regexp.MustCompile(`://[^/@]*:[^/]*[^/0-9]`)
+
 func (m *editor) typeKey(msg tea.KeyPressMsg) {
 	switch msg.String() {
 	case "backspace":
@@ -510,7 +525,7 @@ func (m *editor) View() tea.View {
 		help = "↑↓ choose   enter fill   delete remove   esc back"
 	case "variable":
 		shown := m.input
-		if name, value, ok := strings.Cut(shown, "="); ok && (m.saved || value != "") {
+		if name, value, ok := strings.Cut(shown, "="); ok && (m.saved || holdsSecret(name, value)) {
 			shown = name + "=••••"
 		}
 		if shown == "" {
@@ -535,6 +550,9 @@ func (m *editor) View() tea.View {
 			title = "What should " + m.setting(m.pickKey).Label + " be?"
 		}
 		rows = append(rows, "    "+title, "    › "+clip(m.pick.typed(), w-8)+"▏")
+		if s := m.setting(m.pickKey); m.pickKey != "" && s.Ask == "" && s.What != "" {
+			rows = append(rows, "    "+dim(clip(s.What, w-8)))
+		}
 		rows = append(rows, problems...)
 		start := max(0, m.pick.cursor-4)
 		column := 0
@@ -649,6 +667,10 @@ func editProduction(value string) bool {
 }
 func (m *editor) safePick() {
 	m.pick.cursor = -1
+	if first := m.pick.shown; m.pick.custom && len(first) > 0 && aVersion.MatchString(m.pick.filter) && strings.HasPrefix(m.pick.items[first[0]].Value, m.pick.filter+".") {
+		m.pick.cursor = len(first) // 22 is a version as it is typed, not the 22.12.0 there is today
+		return
+	}
 	for j, i := range m.pick.shown {
 		it := m.pick.items[i]
 		if !editProduction(it.Value + " " + it.Note) {
@@ -660,6 +682,8 @@ func (m *editor) safePick() {
 		m.pick.cursor = len(m.pick.shown)
 	}
 }
+
+var aVersion = regexp.MustCompile(`^\d+(\.\d+)*$`)
 
 func (m *editor) variableNames() []string {
 	names := map[string]bool{}

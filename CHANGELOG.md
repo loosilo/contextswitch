@@ -26,7 +26,14 @@ A context is whatever a piece of work needs, and every tool is a plugin.
 - A context can say `variables:` and `kubectl:`, the names coswitch itself uses for those lanes.
 - `null` on a lane leaves out all that the parent context says about it: `git: null`.
 - `lane`, `take` and `reset` complete lanes, and `lane` the values to pick from, on Tab.
-- A git identity can have its own SSH key, `git.ssh_key`.
+- A git identity can have its own SSH key, `git.ssh_key`: git then offers that key and no other, whatever
+  `~/.ssh/config` names.
+- A switch to something that isn't on this machine says so: a Docker context, a gcloud configuration, a
+  Postgres service, a tool's folder. `coswitch show`, `doctor` and the screen say it too. `check:` does it for
+  a tool of yours.
+- Variables a tool listens to before its lane, such as `GH_TOKEN`, `DOCKER_HOST` or `ANTHROPIC_API_KEY`, are
+  put aside by the switch and come back with `coswitch off`. `unsets:` does it for a tool of yours.
+- On the screen, a value no context has can be typed for one lane. Nothing is chosen there before you choose it.
 - [Docs](docs/README.md) and [examples](examples), each checked against the program, with
   [a page](docs/troubleshooting.md) for when something fails and for updating or removing coswitch.
 
@@ -43,6 +50,9 @@ A context is whatever a piece of work needs, and every tool is a plugin.
 - Run without the shell function, as in a script, `coswitch use` points to `coswitch run`.
 - Here shows your contexts, each a number key away, from the first time you open it.
 - On Here, `l` switches any lane alone, in place of `a` and `k`, and the form can add every lane there is.
+- The form asks whether to keep a value secret only when it looks like one, and shows any other as you type it.
+- A value counts as production when every context that uses it has `confirm: true`, or its name says so.
+- `coswitch client-a`, with a context's name, says how to switch to it.
 - Settings are shown in the order the context's file has them.
 - `coswitch doctor` checks a tool only when something here uses it.
 - With no context yet, `coswitch doctor` says how to make the first one. From the empty file `init`

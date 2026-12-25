@@ -218,7 +218,7 @@ func (a *app) printConfigChanges(old, next *config.Config, preview bool) {
 			case !nOK:
 				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, a.shown(before, k))
 			case ov != nv:
-				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, a.shown(before, k), a.shown(after, k))
+				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, a.reg.Said(k), a.shown(before, k), a.shown(after, k))
 			default:
 				continue
 			}

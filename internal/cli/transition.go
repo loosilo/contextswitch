@@ -88,8 +88,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		for _, part := range a.parts() {
 			part.switched(p, o.report.lanes)
 		}
-		notes := p.effect.Conflicts
-		notes = notes[:len(notes):len(notes)]
+		notes := append(missing(p, changes), p.effect.Conflicts...)
 		gone := unsetBySettings(changes)
 		if len(gone) > 0 {
 			notes = append(notes, "unset "+strings.Join(gone, ", "))

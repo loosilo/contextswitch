@@ -160,6 +160,38 @@ func (r *Registry) LooksSecret(full string) bool {
 	return LooksSecret(name)
 }
 
+// Leaks says whether a script of the user's puts a setting's value in a variable named like a secret, as
+// YAML says of a tool. Only running it tells: until it has run with that value nobody knows, and the value
+// is not shown.
+func (r *Registry) Leaks(full, value string) bool {
+	plugin, name, _ := strings.Cut(full, ".")
+	e, theirs := r.byName[plugin].(*External)
+	return theirs && value != "" && e.leaks(name, value)
+}
+
+// Learn runs the scripts whose settings are in s, so that Leaks can tell.
+func (r *Registry) Learn(in *Input, s map[string]string) {
+	for _, p := range r.List {
+		e, theirs := p.(*External)
+		if !theirs {
+			continue
+		}
+		ask := false
+		for full, value := range s {
+			if name, ok := strings.CutPrefix(full, e.name+"."); ok && value != "" && !e.told(name, value) {
+				if ask = !strings.Contains(value, "${"); !ask {
+					break // it is not the value yet
+				}
+			}
+		}
+		if ask {
+			of := *in
+			of.Settings = s
+			_ = e.Apply(&of, &Effect{})
+		}
+	}
+}
+
 // Same says whether a setting is as it is in was. One set to nothing differs from one left out, where
 // nothing is a value: a variable, or no cluster at all.
 func (r *Registry) Same(full, value string, was map[string]string) bool {
@@ -178,6 +210,9 @@ func (r *Registry) Said(full string) string {
 	plugin, name, _ := strings.Cut(full, ".")
 	if name == toolName && alone(r.byName[plugin]) {
 		return plugin
+	}
+	if (plugin == "env" || plugin == "versions") && config.Short(name) == full { // API_URL and node, as a context has them
+		return name
 	}
 	return full
 }
@@ -260,10 +295,14 @@ func (r *Registry) Resolve(name string) (string, error) {
 			return name + "." + main, nil
 		}
 	}
-	// A key of what coswitch brings keeps its short name whatever the user's plugins have.
-	found := r.withKey(name, func(p Plugin) bool { return Source(p) == "" })
-	if len(found) == 0 {
-		found = r.withKey(name, func(p Plugin) bool { return Source(p) != "" })
+	// The core's keys keep their short names whatever the user's plugins have, and the user's keep theirs
+	// whatever tool coswitch comes to bring: a file that says ${project} goes on meaning what it did.
+	brought := func(p Plugin) bool { t, ok := p.(*Tool); return ok && t.path == "" }
+	found := r.withKey(name, func(p Plugin) bool { return Source(p) == "" && !brought(p) })
+	for _, of := range []func(Plugin) bool{func(p Plugin) bool { return Source(p) != "" }, brought} {
+		if len(found) == 0 {
+			found = r.withKey(name, of)
+		}
 	}
 	switch len(found) {
 	case 1:

@@ -6,6 +6,13 @@ Every release of coswitch, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- With an `ssh_key`, an `Include` in your ssh config written with quotes or a backslash is no longer lost,
+  and one with `%` or `$` in its comment no longer keeps your other keys on offer. A line that cannot be
+  followed is named when you switch.
+- `GIT_ASKPASS` and `SSH_ASKPASS` are shown: they name a program, not a password.
+
 ## [0.2.0] - 2026-12-25
 
 A context is whatever a piece of work needs, and every tool is a plugin.

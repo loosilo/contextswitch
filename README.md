@@ -43,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.
 coswitch init
 ```
 
-Open a new terminal, type `coswitch`, press `+` and make your first context.
+If the first line prints a `PATH` line, add that before the second. Then open a new terminal, type `coswitch`, press `+` and make your first context.
 
 ## A context is anything you want it to be
 
@@ -93,15 +93,15 @@ other lane. No code, no waiting for a release.
 
 ## Go further
 
-| | |
+| Read | To |
 | --- | --- |
-| [Get started](docs/start.md) | From nothing to your first switch |
-| [Contexts](docs/contexts.md) | Everything a context can say, and how one builds on another |
-| [Lanes](docs/lanes.md) | Every lane, and switching one alone |
-| [Your own tools](docs/your-own-tools.md) | Two lines of YAML, or a script |
+| [Get started](docs/start.md) | Go from nothing to your first switch |
+| [Contexts](docs/contexts.md) | Know everything a context can say, and build one on another |
+| [Lanes](docs/lanes.md) | Move one thing and leave the rest |
+| [Your own tools](docs/your-own-tools.md) | Add a tool with two lines of YAML, or a script |
 | [Secrets](docs/secrets.md) | Move a `.env` file into the keychain |
-| [AWS](docs/aws.md) and [Kubernetes](docs/kubernetes.md) | A context for every account from one command, a cluster for each terminal |
-| [Next to other tools](docs/compared.md) | direnv, kubectx, ctx, and when to pick them |
+| [AWS](docs/aws.md) and [Kubernetes](docs/kubernetes.md) | Get a context for every account from one command, and a cluster for each terminal |
+| [Next to other tools](docs/compared.md) | See when direnv, kubectx or ctx suits you better |
 
 ## Join in
 

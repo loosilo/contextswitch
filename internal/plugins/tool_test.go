@@ -116,6 +116,12 @@ func TestShortNamesAndLabels(t *testing.T) {
 			t.Errorf("Short(%s) = %q, want %q", name, got, want)
 		}
 	}
+	// A context takes every name coswitch itself calls a lane by.
+	for name, want := range map[string]string{"variables": "env", "kubectl": "kubernetes", "k8s": "kubernetes", "secrets": "secrets", "nope": ""} {
+		if got := r.Plugin(name); got != want {
+			t.Errorf("Plugin(%s) = %q, want %q", name, got, want)
+		}
+	}
 	for full, want := range map[string]string{
 		"docker.context": "docker", "git.email": "git", "git.name": "git name", "versions.node": "node", "env.API_URL": "API_URL",
 		"secrets.TOKEN": "TOKEN", "heroku.name": "heroku", "gcloud.project": "gcloud project", "gcloud.config": "gcloud",

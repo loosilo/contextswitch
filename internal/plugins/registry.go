@@ -128,14 +128,14 @@ func (r *Registry) Short(name string) string {
 	return full
 }
 
-// Plugin is the plugin a name in a context stands for, by its own name or another word for it: k8s is
-// kubernetes. "" for none.
+// Plugin is the plugin a name in a context stands for: its own name, the name of its lane, or another word
+// for it. variables is env, k8s is kubernetes. "" for none.
 func (r *Registry) Plugin(name string) string {
 	if r.byName[name] != nil {
 		return name
 	}
 	for _, p := range r.List {
-		if slices.Contains(r.Part(p).Also, name) {
+		if part := r.Part(p); part.Name == name || slices.Contains(part.Also, name) {
 			return p.Name()
 		}
 	}

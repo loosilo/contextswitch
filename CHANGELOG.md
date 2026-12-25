@@ -23,6 +23,7 @@ A context is whatever a piece of work needs, and every tool is a plugin.
 - `coswitch diff` shows what differs between two contexts, their folder, `confirm` and `expires` included.
 - A plugin of yours comes before one coswitch brings with the same name. One whose file can't be read is told
   by `coswitch plugin` and `coswitch doctor`, and stops only the contexts that use it.
+- A context can say `variables:` and `kubectl:`, the names coswitch itself uses for those lanes.
 - `null` on a lane leaves out all that the parent context says about it: `git: null`.
 - `lane`, `take` and `reset` complete lanes, and `lane` the values to pick from, on Tab.
 - A git identity can have its own SSH key, `git.ssh_key`.

@@ -22,7 +22,7 @@ contexts:
     expires: 1h
 ```
 
-Anything in capitals is a variable. Anything else is a [lane](lanes.md).
+Anything in capitals is a variable; if you'd rather keep them together, put them under `variables:`. Anything else is a [lane](lanes.md).
 
 **A context touches only what it names.** If it says nothing about Docker, Docker stays as it was.
 

@@ -322,6 +322,25 @@ func (empty) LaneChoices(string) []HereContext           { return nil }
 func (empty) BringLane(string, HereContext) HereTerminal { return HereTerminal{} }
 func (empty) CheckName(string) string                    { return "" }
 
+func TestTheHeaderCountsOneContextAsAContext(t *testing.T) {
+	m := newHere(oneContextData{}, "")
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
+	header := strings.Split(screen(m), "\n")[0]
+	if !strings.Contains(header, "1 context") || strings.Contains(header, "1 contexts") {
+		t.Errorf("header with one context = %q, want \"1 context\"", header)
+	}
+	many := strings.Split(screen(newTestHere(60, hereFixture{})), "\n")[0]
+	if !strings.Contains(many, "6 contexts") {
+		t.Errorf("header with six contexts = %q, want \"6 contexts\"", many)
+	}
+}
+
+type oneContextData struct{ hereFixture }
+
+func (oneContextData) Contexts() (recent, all []HereContext) {
+	return nil, []HereContext{{Name: "checkout-staging"}}
+}
+
 func TestWithNoContextsItSaysWhatAContextIsAndOffersDiscoverAndNew(t *testing.T) {
 	m := newHere(empty{}, "")
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 24})

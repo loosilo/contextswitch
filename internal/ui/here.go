@@ -433,7 +433,11 @@ func (m *here) barColour(t HereTerminal) func(string) string {
 func (m *here) header(w int) []string {
 	n := ""
 	if len(m.all) > 0 {
-		n = dim(fmt.Sprintf("%d contexts", len(m.all)))
+		word := "contexts"
+		if len(m.all) == 1 {
+			word = "context"
+		}
+		n = dim(fmt.Sprintf("%d %s", len(m.all), word))
 	}
 	top := " " + m.grey("━━━") + " " + m.cyan("●")
 	gap := strings.Repeat(" ", max(1, w-2-ansi.StringWidth(top)-ansi.StringWidth(n)))

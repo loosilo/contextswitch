@@ -107,6 +107,7 @@ other lane. No code, no waiting for a release.
 
 The quickest way to help is to [add a tool](CONTRIBUTING.md#adding-a-tool): most are one small file. Found
 something broken? [Open a bug report](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml).
+Not sure how to do something? [Ask a question](https://github.com/loosilo/contextswitch/issues/new?template=question.yml).
 Security has [its own door](SECURITY.md).
 
 [MIT](LICENSE). A [Loosilo](https://github.com/loosilo) tool.

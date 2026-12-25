@@ -289,3 +289,108 @@ func TestSSHNoteStaysOnOneLine(t *testing.T) {
 		}
 	}
 }
+
+// A wildcard matches no name that starts with a dot, a file's or a folder's: ssh skips the .DS_Store macOS
+// leaves in a folder, and the copy must too, or ssh refuses it. A dot written in the pattern is followed.
+func TestSSHWildcardsSkipHiddenFilesAsSSHDoes(t *testing.T) {
+	for _, line := range []string{
+		`Include conf.d/*`,
+		`Include conf.d/?*`,
+		`Include conf.d/[!x]*`,
+		`Include conf.*/w*`,
+		`Include */work`,
+		`Include conf.d/work conf.d/*work`,
+		`Include conf.d/.work*`,
+		`Include conf.d/\.work-*`,
+		`Include .old/*`,
+	} {
+		t.Run(line, func(t *testing.T) {
+			h := newSSHHome(t)
+			host := func(name string) string { return "Host work\n  HostName " + name + ".example\n  IdentityFile ~/key\n" }
+			h.write(h.path("conf.d/.DS_Store"), "\x00\x00\x00\x01Bud1\x00\x10\n\x0cBud1\x00\xff\xfe\n")
+			h.write(h.path(".DS_Store"), "\x00\x00\x00\x01Bud1\x00\n")
+			h.write(h.path(".old/work"), host("old"))
+			h.write(h.path("conf.d/.work-before"), host("before")) // sorts first, so it would win
+			h.write(h.path("conf.d/work"), host("real"))
+			want := "real"
+			switch {
+			case strings.Contains(line, "work*"), strings.Contains(line, "work-*"):
+				want = "before"
+			case strings.Contains(line, ".old"):
+				want = "old"
+			}
+			h.write(h.path("config"), line+"\n")
+			if notes := h.copyConfig(); len(notes) != 0 {
+				t.Errorf("told %q, want nothing", notes)
+			}
+			h.same("work", want+".example")
+		})
+	}
+}
+
+// A path is followed as it is written: ./ and ../, before a wildcard and after one, through a link too,
+// and in the order glob(3) reads what it matches.
+func TestSSHFollowsAnIncludePathAsItIsWritten(t *testing.T) {
+	host := func(name string) string { return "Host work\n  HostName " + name + ".example\n  IdentityFile ~/key\n" }
+	for _, line := range []string{
+		`Include ./conf.d/work`,
+		`Include ./conf.d/*`,
+		`Include ../dotfiles/ssh/work`,
+		`Include ../dotfiles/ssh/*`,
+		`Include ~/.ssh/../dotfiles/ssh/work`,
+		`Include ~/./.ssh/conf.d/w*`,
+		`Include conf.d/../conf.d/work`,
+		`Include conf.*/../conf.d/work`,
+		`Include conf.*/./work`,
+		`Include conf.*//work`,
+		`Include c\onf.d/../conf.d/work`,
+		`Include conf.d\/work`,
+	} {
+		t.Run(line, func(t *testing.T) {
+			h := newSSHHome(t)
+			h.write(h.path("conf.d/work"), host("real"))
+			h.write(h.path("../dotfiles/ssh/work"), host("real"))
+			h.write(h.path("config"), line+"\n")
+			if notes := h.copyConfig(); len(notes) != 0 {
+				t.Errorf("told %q, want nothing", notes)
+			}
+			h.same("work", "real.example")
+		})
+	}
+
+	// ~/.ssh kept with the other dotfiles: ../ is the folder beside where it really is.
+	t.Run("linked", func(t *testing.T) {
+		h := newSSHHome(t)
+		real := filepath.Join(h.home, "dot", "files", "ssh")
+		if err := os.MkdirAll(real, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(real, filepath.Join(h.home, ".ssh")); err != nil {
+			t.Fatal(err)
+		}
+		h.write(filepath.Join(h.home, "dot", "files", "shared", "work"), host("real"))
+		h.write(h.path("config"), "Include ../shared/*\n")
+		h.copyConfig()
+		h.same("work", "real.example")
+	})
+
+	// glob(3) sorts whole paths, so a-b/work is read before a/work, and the first value wins.
+	t.Run("order", func(t *testing.T) {
+		h := newSSHHome(t)
+		h.write(h.path("a/work"), host("second"))
+		h.write(h.path("a-b/work"), host("first"))
+		h.write(h.path("config"), "Include a*/work\n")
+		h.copyConfig()
+		h.same("work", "first.example")
+	})
+
+	// A wildcard that takes . or .. as well is left for ssh.
+	t.Run("dots", func(t *testing.T) {
+		h := newSSHHome(t)
+		h.write(h.path("work"), host("real"))
+		h.write(h.path("config"), ownKey+"Include .*/.ssh/work\n")
+		if notes := h.copyConfig(); len(notes) != 1 || !strings.Contains(notes[0], "line 2") {
+			t.Errorf("told %q, want one note", notes)
+		}
+	})
+}

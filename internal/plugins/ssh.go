@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/user"
@@ -79,7 +80,7 @@ func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
 				var files []string
 				var err error
 				if followed {
-					files, err = filepath.Glob(pattern)
+					files, err = glob(pattern)
 				}
 				if !followed || err != nil || slices.ContainsFunc(files, sshExpands) {
 					// ssh reads it itself, keys and all.
@@ -144,9 +145,10 @@ func sshArgs(value string) (args []string, ok bool) {
 }
 
 // pattern is what an Include's word matches, for filepath.Glob. It is not followed when only ssh can
-// say: a ${VARIABLE} or a %token, a home nobody here knows, or brackets that are more than a plain set.
+// say: a ${VARIABLE} or a %token, a home nobody here knows, brackets that are more than a plain set, or a
+// wildcard such as .* that takes . and .. as well.
 func (c *sshCopy) pattern(from, arg string) (pattern string, followed bool) {
-	if sshExpands(arg) || !plainSets(arg) {
+	if sshExpands(arg) || !plainSets(arg) || takesDots(plainSlashes(arg)) {
 		return "", false
 	}
 	dir, rest := filepath.Join(c.in.World.Home, ".ssh"), arg
@@ -163,14 +165,91 @@ func (c *sshCopy) pattern(from, arg string) (pattern string, followed bool) {
 			dir = u.HomeDir
 		}
 	} else if filepath.IsAbs(arg) {
-		return globPattern(arg), true
+		return plainSlashes(globPattern(arg)), true
 	}
-	return globEscape(dir) + "/" + globPattern(rest), true
+	return plainSlashes(globEscape(dir) + "/" + globPattern(rest)), true
 }
 
 // sshExpands says whether an Include would not read path as it is written: a newer ssh than some takes
 // ${ and % in one for a variable and a token.
 func sshExpands(path string) bool { return strings.Contains(path, "${") || strings.Contains(path, "%") }
+
+// glob is what ssh's glob(3) makes of a pattern of plain sets. filepath.Glob is not it: that tidies ./ and
+// ../ out of a path, which through a link is another file, and it matches a name's leading dot.
+func glob(pattern string) ([]string, error) {
+	paths := []string{""}
+	for i, part := range strings.Split(pattern, "/") {
+		if i > 0 {
+			for j := range paths {
+				paths[j] += "/"
+			}
+		}
+		if !wildcard(part) {
+			for j := range paths {
+				paths[j] += unescape(part)
+			}
+			continue
+		}
+		dotted := strings.HasPrefix(unescape(part), ".")
+		var next []string
+		for _, dir := range paths {
+			entries, _ := os.ReadDir(cmp.Or(dir, ".")) // what cannot be listed matches nothing
+			for _, e := range entries {
+				match, err := filepath.Match(part, e.Name())
+				if err != nil {
+					return nil, err
+				}
+				if match && (dotted || !strings.HasPrefix(e.Name(), ".")) {
+					next = append(next, dir+e.Name())
+				}
+			}
+		}
+		paths = next
+	}
+	paths = slices.DeleteFunc(paths, func(p string) bool {
+		_, err := os.Lstat(p)
+		return err != nil
+	})
+	slices.Sort(paths) // as whole paths: a-b/x before a/x
+	return paths, nil
+}
+
+// wildcard says whether a part of a pattern has a *, ? or [ that is not escaped.
+func wildcard(part string) bool {
+	for i := 0; i < len(part); i++ {
+		switch part[i] {
+		case '\\':
+			i++
+		case '*', '?', '[':
+			return true
+		}
+	}
+	return false
+}
+
+// plainSlashes is a pattern with \/ as /, which to glob(3) parts a path like any other.
+var plainSlashes = strings.NewReplacer(`\\`, `\\`, `\/`, `/`).Replace
+
+// unescape is a part of a pattern without the backslashes that make what follows stand for itself.
+func unescape(part string) string {
+	var out strings.Builder
+	for i := 0; i < len(part); i++ {
+		if part[i] == '\\' && i+1 < len(part) {
+			i++
+		}
+		out.WriteByte(part[i])
+	}
+	return out.String()
+}
+
+// takesDots says whether a wildcard of a pattern matches . or .. too, which no listing of a folder holds.
+func takesDots(pattern string) bool {
+	return slices.ContainsFunc(strings.Split(pattern, "/"), func(part string) bool {
+		one, _ := filepath.Match(part, ".")
+		two, _ := filepath.Match(part, "..")
+		return wildcard(part) && strings.HasPrefix(unescape(part), ".") && (one || two)
+	})
+}
 
 // plainSet is a [set] that means the same to filepath.Glob as to the glob(3) of any ssh: letters, digits,
 // _ and ., ranges of them, and ! to negate. ^, a ] or - on its own and [[:classes:]] do not.
@@ -191,7 +270,7 @@ func plainSets(p string) bool {
 	return true
 }
 
-// globPattern is a glob(3) pattern of plain sets as filepath.Glob takes it: it negates with ^.
+// globPattern is a glob(3) pattern of plain sets as filepath.Match takes it: it negates with ^.
 func globPattern(p string) string {
 	var out strings.Builder
 	for i := 0; i < len(p); i++ {

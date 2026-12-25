@@ -18,6 +18,8 @@ macOS and Linux, Intel and ARM, zsh and bash. MIT license.
 curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh
 ```
 
+Stuck, or want to update or remove it? See [troubleshooting](docs/troubleshooting.md).
+
 If the installer prints a `PATH` line, add it to `~/.zshrc` or `~/.bashrc` and open a new terminal.
 
 A new terminal on a Mac starts bash as a login shell, which doesn't read `~/.bashrc` by itself. If you use bash, put this line in the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that you have, or in a new `~/.bash_profile` if you have none. Skip it if that file already loads `~/.bashrc`:
@@ -281,7 +283,7 @@ PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
 
 ## Reporting a problem
 
-[Open a bug report](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml), or report a vulnerability privately as [SECURITY.md](SECURITY.md) describes. Changes are in [CHANGELOG.md](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test.
+Look in [troubleshooting](docs/troubleshooting.md) first. If it isn't there, [open a bug report](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml), or report a vulnerability privately as [SECURITY.md](SECURITY.md) describes. Changes are in [CHANGELOG.md](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test.
 
 ## License
 

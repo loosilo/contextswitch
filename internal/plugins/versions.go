@@ -53,10 +53,13 @@ func (v Versions) Apply(in *Input, out *Effect) error {
 			if context := in.savedIn("versions." + lang); context != "" {
 				other = "change the saved value with `coswitch edit " + context + "`"
 			}
-			return fmt.Errorf("versions.%s: %s is not installed (%s)\nlooked in:\n  %s\ninstall it, or %s", lang, want, msg, strings.Join(searched, "\n  "), other)
+			return fmt.Errorf("versions.%s: %s is not installed (%s)\nlooked in:\n  %s\ninstall it, or %s", lang, in.Shown("versions."+lang), msg, strings.Join(searched, "\n  "), other)
 		}
 		for _, bin := range got.Bins {
 			out.PathFirst(bin, "versions."+lang)
+		}
+		if in.secret("versions." + lang) {
+			continue // the version found starts with the value
 		}
 		out.Note("versions."+lang, got.Version+" ("+got.By+")")
 	}
@@ -79,6 +82,9 @@ func (Venv) Apply(in *Input, out *Effect) error {
 	}
 	dir := expandHome(venv, in.World.Home)
 	if _, err := os.Stat(filepath.Join(dir, "bin", "activate")); err != nil {
+		if in.secret("venv.path") {
+			return fmt.Errorf("venv.path: %s is not a virtual environment (no bin/activate)\n%s", Mask, in.repair("venv.path", "`coswitch set venv.path=PATH` takes the folder of one"))
+		}
 		quoted := terminal.Quote(venv)
 		if rest, ok := strings.CutPrefix(venv, "~/"); ok {
 			quoted = "~/" + terminal.Quote(rest)

@@ -29,8 +29,9 @@ func (a *app) historyPath() string { return filepath.Join(a.world.StateDir, "his
 
 func (a *app) logHistory(command string, f terminal.Frame) {
 	set := map[string]string{}
-	for k, v := range f.Set {
-		set[k] = shownSetting(k, v)
+	raw := a.rawSettings(f)
+	for k := range f.Set {
+		set[k] = a.shown(raw, k)
 	}
 	b, _ := json.Marshal(historyEntry{time.Now(), command, f.Context, set, f.Reason, terminalID()})
 	// History is best effort: a switch that has happened is not failed for want of its record.

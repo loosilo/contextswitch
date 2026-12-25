@@ -196,18 +196,21 @@ func prune(v any) any {
 
 // Describe says what a terminal's kubeconfig makes kubectl use, with what it was in the file it
 // replaces (old is nil when there is none). Within the same context, it names only what changed:
-// a cluster, user or sign-in changed there is kubectl having been pointed elsewhere.
-func Describe(old, data []byte) string {
+// a cluster, user or sign-in changed there is kubectl having been pointed elsewhere. shown and
+// shownOld say how a context and namespace of each may be written, since either can be a secret.
+func Describe(old, data []byte, shown, shownOld func(context, namespace string) (string, string)) string {
 	ctx, entry, users := parsed(data)
-	all := "kubectl uses context " + ctx + ", namespace " + orDefault(entry.Namespace)
+	sayCtx, sayNs := shown(ctx, orDefault(entry.Namespace))
+	all := "kubectl uses context " + sayCtx + ", namespace " + sayNs
 	if old == nil {
 		return all
 	}
 	oldCtx, oldEntry, oldUsers := parsed(old)
+	wasCtx, wasNs := shownOld(oldCtx, orDefault(oldEntry.Namespace))
 	if oldCtx != ctx {
-		s := "kubectl uses context " + ctx + " (was " + orNone(oldCtx) + "), namespace " + orDefault(entry.Namespace)
+		s := "kubectl uses context " + sayCtx + " (was " + orNone(wasCtx) + "), namespace " + sayNs
 		if orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
-			s += " (was " + orDefault(oldEntry.Namespace) + ")"
+			s += " (was " + wasNs + ")"
 		}
 		return s
 	}
@@ -219,7 +222,7 @@ func Describe(old, data []byte) string {
 		changed = append(changed, "user "+entry.User+" (was "+orNone(oldEntry.User)+")")
 	}
 	if orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
-		changed = append(changed, "namespace "+orDefault(entry.Namespace)+" (was "+orDefault(oldEntry.Namespace)+")")
+		changed = append(changed, "namespace "+sayNs+" (was "+wasNs+")")
 	}
 	if !reflect.DeepEqual(prune(oldUsers), prune(users)) {
 		changed = append(changed, "the sign-in coswitch set up (was another)")

@@ -73,6 +73,21 @@ type Input struct {
 	Terminal         string                      // a name for this terminal's own files (see TerminalFile)
 	Base             func(string) (string, bool) // a variable as it was before coswitch changed it
 	World            World
+	Secret           func(key string) bool // whether a setting's value must not be shown; nil: none is
+	Now              *Input                // the terminal's settings as they are; nil: not known
+}
+
+// Mask stands for a value that is not shown.
+const Mask = "••••••"
+
+func (in *Input) secret(key string) bool { return in != nil && in.Secret != nil && in.Secret(key) }
+
+// Shown is a setting as an error, a note or a question may say it.
+func (in *Input) Shown(key string) string {
+	if v := in.Settings[key]; v == "" || !in.secret(key) {
+		return v
+	}
+	return Mask
 }
 
 // World is where things live: the home directory, coswitch's own directories, the secret store.

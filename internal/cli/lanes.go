@@ -31,7 +31,7 @@ var switchableLanes = []string{"aws", "kubectl"}
 func (a *app) laneValue(lane string, raw config.Settings) string {
 	switch lane {
 	case "aws":
-		return a.word("aws.profile", raw["aws.profile"], "")
+		return a.word("aws.profile", a.shown(raw, "aws.profile"), "")
 	case "kubectl":
 		ctx, ns := raw["kubernetes.context"], raw["kubernetes.namespace"]
 		if ctx == "" {
@@ -39,8 +39,10 @@ func (a *app) laneValue(lane string, raw config.Settings) string {
 		}
 		if ns == "" {
 			ns = a.clusterNamespace(ctx)
+		} else {
+			ns = a.shown(raw, "kubernetes.namespace")
 		}
-		return ctx + ", namespace " + ns
+		return a.shown(raw, "kubernetes.context") + ", namespace " + ns
 	}
 	return ""
 }
@@ -109,8 +111,8 @@ func (a *app) guardingLanes(f terminal.Frame) []string {
 				parts = append(parts, lane+" comes from "+from+", which asks why")
 			}
 		} else if kind, _ := f.LaneSource(lane); kind == "hand" {
-			if value := a.laneProfile(lane, a.rawSettings(f)); a.productionValue(lane, value) {
-				parts = append(parts, lane+" is "+value+", which looks like production")
+			if raw := a.rawSettings(f); a.productionValue(lane, a.laneProfile(lane, raw)) {
+				parts = append(parts, lane+" is "+a.shown(raw, laneKey(lane))+", which looks like production")
 			}
 		}
 	}
@@ -118,11 +120,13 @@ func (a *app) guardingLanes(f terminal.Frame) []string {
 }
 
 // laneProfile is the profile or kube context a lane points at.
-func (a *app) laneProfile(lane string, raw config.Settings) string {
+func (a *app) laneProfile(lane string, raw config.Settings) string { return raw[laneKey(lane)] }
+
+func laneKey(lane string) string {
 	if lane == "aws" {
-		return raw["aws.profile"]
+		return "aws.profile"
 	}
-	return raw["kubernetes.context"]
+	return "kubernetes.context"
 }
 
 // productionValue says whether a profile or kube context typed by hand is production: a context that
@@ -240,7 +244,7 @@ func (a *app) laneAs(lane, value, namespace, reason string, report *hereReport) 
 	cur := a.state.Frame
 	next := laneFrame(cur, a.savedSettings(cur.Context), lane, value, namespace)
 	if a.productionValue(lane, value) && a.laneProfile(lane, a.rawSettings(cur)) != value {
-		why, err := a.askWhy(lane+" "+value, "switching", "production", reason)
+		why, err := a.askWhy(lane+" "+a.shown(a.rawSettings(next), laneKey(lane)), "switching", "production", reason)
 		if err != nil {
 			return err
 		}

@@ -62,9 +62,22 @@ coswitch never writes:
 - `~/.kube/config` or any other kubeconfig of yours
 - your git config: the git identity is set with variables, in one terminal
 - Docker's config: the Docker context is set with `DOCKER_CONTEXT`
-- the value of a keychain secret to a file. The config names the keychain item, and history and output
-  show `••••••` for values from the keychain and for settings named like a secret (`API_TOKEN`,
-  `DB_PASSWORD`).
+- the value of a keychain secret to a file: the config names the keychain item
+
+History and output show `••••••` for values from the keychain, for settings named like a secret (`API_TOKEN`,
+`DB_PASSWORD`), and for any setting that refers to one of these with `${...}`. A setting that is only a
+reference shows that reference; any other is masked whole. An error from your own plugin or another program can
+repeat a value: coswitch masks it there too, but not one of one to three characters. A secret typed in a flag
+is not masked: the error that refuses the flag can repeat it, and a `--reason` is kept as typed in
+`COSWITCH_STATE` and `~/.local/state/coswitch/history.jsonl`, which `coswitch history` prints. Any other setting
+is shown as written, so a password in a `DATABASE_URL` that refers to no secret is not masked:
+`coswitch secret set DATABASE_URL` puts it in the keychain.
 
 A value under `env:` is different: it is stored in the config as written, including one you change with
 `coswitch set` and then `save`. Keep secrets under `secrets:` with `coswitch secret set` instead.
+
+A terminal that coswitch has switched has a variable, `COSWITCH_STATE`, with what `back`, `reset` and `off`
+need: the values you typed with `set` or `use`, also those of earlier switches, and the value each variable
+had before coswitch changed it. It is encoded, not encrypted. Programs you start in that terminal can read it,
+and so can find a secret there that the terminal no longer exports. `off` removes it, and `run` does not pass
+it to its command.

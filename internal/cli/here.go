@@ -228,6 +228,20 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 		return l
 	}
 
+	// secretly masks a lane whose setting is sensitive, the value the terminal has instead of it too.
+	secretly := func(key string, l ui.HereLane) ui.HereLane {
+		if !p.sensitive(key) {
+			return l
+		}
+		if l.Value != "" {
+			l.Value = mask
+		}
+		if l.Role = ""; l.Note != "" {
+			l.Note = "should be " + mask
+		}
+		return l
+	}
+
 	var out []ui.HereLane
 	if profile := p.settings["aws.profile"]; profile != "" {
 		l := ui.HereLane{Label: "AWS"}
@@ -246,7 +260,7 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 				l.Fix, l.Unset = a.outrankedFix(p, names)
 			}
 		}
-		l = checked(l)
+		l = checked(secretly("aws.profile", l))
 		if left := a.signedIn(profile); left != "" && !l.Off {
 			l.Note = strings.TrimSpace(l.Note + "  " + left)
 		}
@@ -266,8 +280,8 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 				n.Off, n.Value, n.Note = true, haveNs, "should be "+ns
 			}
 		}
-		if want != "" {
-			out = append(out, checked(k), checked(n))
+		if k = secretly("kubernetes.context", k); want != "" {
+			out = append(out, checked(k), checked(secretly(plugins.NamespaceKey(p.settings), n)))
 		} else if live && (k.Off || off("kubernetes.context")) {
 			k.Off, k.Note = true, "should be none"
 			out = append(out, k)
@@ -278,7 +292,7 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 		if _, ok := p.settings[key]; !ok || strings.HasPrefix(key, "aws.profile") || strings.HasPrefix(key, "kubernetes.") {
 			return
 		}
-		l := ui.HereLane{Label: laneLabel(key), Value: p.shown(key, p.settings[key])}
+		l := ui.HereLane{Label: laneLabel(key), Value: p.shown(key)}
 		if strings.HasPrefix(key, "secrets.") {
 			l.Value = mask
 		}
@@ -288,7 +302,7 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 				have, _ := a.lookup(l.Label)
 				l.Note = "should be " + l.Value
 				l.Value = a.shortValue(have)
-				if p.hidden(key) || sensitiveVar(l.Label, false) {
+				if sensitiveVar(l.Label, p.sensitive(key)) {
 					l.Note, l.Value = "should be "+mask, mask
 				}
 			}

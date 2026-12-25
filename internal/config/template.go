@@ -55,23 +55,16 @@ func expander(s, out Settings, context string, resolve func(string) (string, err
 		var b strings.Builder
 		rest := raw
 		for {
-			i := strings.Index(rest, "${")
-			if i < 0 {
-				b.WriteString(rest)
+			text, ref, after := nextRef(rest)
+			b.WriteString(text)
+			if ref == "" {
 				break
 			}
-			if i > 0 && rest[i-1] == '$' {
-				b.WriteString(rest[:i-1] + "${")
-				rest = rest[i+2:]
-				continue
-			}
-			end := strings.IndexByte(rest[i:], '}')
-			if end < 0 {
+			if !strings.HasSuffix(ref, "}") {
 				return "", fmt.Errorf("%s has ${ without a closing }", key)
 			}
-			name := strings.TrimSpace(rest[i+2 : i+end])
-			b.WriteString(rest[:i])
-			rest = rest[i+end+1:]
+			name := refName(ref)
+			rest = after
 			switch {
 			case name == "context":
 				b.WriteString(context)
@@ -99,23 +92,55 @@ func expander(s, out Settings, context string, resolve func(string) (string, err
 	return value
 }
 
+// nextRef splits a value at its first ${...}: the text before it, with $${ read as ${, the reference as
+// written, and what follows. ref is "" when there is none, and runs to the end when its } is missing.
+func nextRef(raw string) (text, ref, rest string) {
+	var b strings.Builder
+	for {
+		i := strings.Index(raw, "${")
+		if i < 0 {
+			return b.String() + raw, "", ""
+		}
+		if i > 0 && raw[i-1] == '$' {
+			b.WriteString(raw[:i-1] + "${")
+			raw = raw[i+2:]
+			continue
+		}
+		b.WriteString(raw[:i])
+		if end := strings.IndexByte(raw[i:], '}'); end >= 0 {
+			return b.String(), raw[i : i+end+1], raw[i+end+1:]
+		}
+		return b.String(), raw[i:], ""
+	}
+}
+
+func refName(ref string) string {
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(ref, "${"), "}"))
+}
+
 // Refs lists the settings and variables a value uses, as written: "${kubernetes.namespace}".
 func Refs(raw string) []string {
 	var out []string
 	for {
-		i := strings.Index(raw, "${")
-		if i < 0 {
+		_, ref, rest := nextRef(raw)
+		if ref == "" {
 			return out
 		}
-		end := strings.IndexByte(raw[i:], '}')
-		if end < 0 {
-			return out
-		}
-		if i == 0 || raw[i-1] != '$' {
-			out = append(out, raw[i:i+end+1])
-		}
-		raw = raw[i+end+1:]
+		out = append(out, ref)
+		raw = rest
 	}
+}
+
+// Names lists the names in a value's references. A reference that is not closed gives the names it may
+// have meant: in "${a ${b}", a and b.
+func Names(raw string) []string {
+	var out []string
+	for _, ref := range Refs(raw) {
+		for _, part := range strings.Split(refName(ref), "${") {
+			out = append(out, strings.TrimSpace(part))
+		}
+	}
+	return out
 }
 
 func isVariable(name string) bool {

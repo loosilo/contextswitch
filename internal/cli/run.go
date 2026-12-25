@@ -119,7 +119,7 @@ func (a *app) runEnv(p *plan, base func(string) (string, bool)) []string {
 			env[v.Name] = *v.Value
 		}
 	}
-	env["PATH"] = terminal.PrependPath(env["PATH"], dirs(p.effect))
+	env["PATH"] = terminal.PrependPath(env["PATH"], dirPaths(p.effect))
 	var out []string
 	for k, v := range env {
 		out = append(out, k+"="+v)

@@ -241,6 +241,8 @@ coswitch secret ls
 
 `set` asks without echo and adds the secret to the context. Without `-c` that's the one this terminal is on. `import` stores every line of a `.env` file; delete the file once `coswitch secret ls` shows them. The config only names the keychain item.
 
+coswitch masks what comes from the keychain, variables named like a secret (`API_TOKEN`) and settings that refer to either. A password under any other name, say in `DATABASE_URL`, is shown as written unless you store it this way too.
+
 ### Your own plugins
 
 A plugin is an executable at `~/.config/coswitch/plugins/<name>`, or named `coswitch-<name>` on your `PATH`. `describe` prints its keys; `apply` gets its settings as `COSWITCH_<KEY>` and prints `NAME=value` lines.

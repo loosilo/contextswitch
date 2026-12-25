@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,8 +65,8 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		}
 		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
 			var first []string
-			for _, d := range p.effect.Path {
-				first = append(first, a.short(d.Path))
+			for _, d := range p.dirs() {
+				first = append(first, a.short(shownDir(d)))
 			}
 			line = a.paint("33", "~") + " PATH puts " + strings.Join(first, " ") + " first again"
 		}
@@ -148,11 +149,14 @@ func sameAs(shown []terminal.Change, c terminal.Change) int {
 func (a *app) changeLine(c terminal.Change, name string) string {
 	if c.Name == "PATH" {
 		var parts []string
+		say := func(d string) string {
+			return a.short(shownDir(terminal.Dir{Path: d, Secret: slices.Contains(c.Hidden, d)}))
+		}
 		for _, d := range c.Added {
-			parts = append(parts, "+"+a.short(d))
+			parts = append(parts, "+"+say(d))
 		}
 		for _, d := range c.Removed {
-			parts = append(parts, "-"+a.short(d))
+			parts = append(parts, "-"+say(d))
 		}
 		if len(parts) == 0 {
 			parts = []string{"reordered"}
@@ -183,7 +187,7 @@ func (a *app) source(p *plan, from string) string {
 		return "this context has no kubectl lane" // nothing in it is called kubernetes.context
 	}
 	s := from
-	if raw := a.writtenSetting(from, p.frame.Context, p.raw); raw != mask && len(config.Refs(raw)) > 0 {
+	if raw := a.shown(p.raw, from); raw != mask && len(config.Refs(raw)) > 0 {
 		s += " = " + raw
 	}
 	if note := p.effect.Notes[from]; note != "" {

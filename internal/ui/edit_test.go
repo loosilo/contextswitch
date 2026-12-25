@@ -97,7 +97,8 @@ func (editFixture) Names() []string { return nil }
 func (editFixture) Choices(string, map[string]string) ([]Item, error) {
 	return []Item{{Value: "harbor-prod/ReadOnly"}, {Value: "harbor-dev/Developer"}}, nil
 }
-func (editFixture) Save(EditDraft) error { return nil }
+func (editFixture) Shown(key string, values map[string]string) string { return values[key] }
+func (editFixture) Save(EditDraft) error                              { return nil }
 
 func TestEditKubeAsksNamespaceBeforeChangingSelection(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local"}, editFixture{})
@@ -391,5 +392,75 @@ func TestEditKubectlNoneIsSaidNotBlank(t *testing.T) {
 	editKeys(m, "down", "enter", "enter") // the only choice is "none"
 	if got := row(m); !strings.Contains(got, "none") {
 		t.Fatalf("chosen none: %q", got)
+	}
+}
+
+// The field of a variable that has a value starts with that value, hidden.
+func TestEditKeepsReplacesOrClearsAHiddenValue(t *testing.T) {
+	const kept = "nothing staged"
+	for _, tt := range []struct {
+		name, key string
+		keys      []string
+		want      string
+	}{
+		{"untouched", "env.API_TOKEN", []string{"enter"}, kept},
+		{"untouched in the keychain", "secrets.API_TOKEN", []string{"enter"}, kept},
+		{"left with esc", "env.API_TOKEN", []string{"backspace", "esc"}, kept},
+		{"an arrow key is no edit", "env.API_TOKEN", []string{"up", "enter"}, kept},
+		{"typed", "env.API_TOKEN", []string{"new", "enter", "n"}, "new"},
+		{"typed for the keychain", "secrets.API_TOKEN", []string{"new", "enter", "y"}, "new"},
+		{"erased", "env.API_TOKEN", []string{"backspace", "enter"}, ""},
+		{"erased in the keychain", "secrets.API_TOKEN", []string{"backspace", "enter"}, ""},
+		{"erased, then typed", "env.API_TOKEN", []string{"backspace", "new", "enter", "n"}, "new"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{tt.key: "saved"}}, editFixture{})
+			editKeys(m, "down", "down", "enter", "enter")
+			for _, k := range tt.keys {
+				if k == "backspace" {
+					m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+					continue
+				}
+				editKeys(m, k)
+			}
+			if m.mode != "" {
+				t.Fatalf("still asking: %s", m.mode)
+			}
+			got, staged := m.draft.Changes["env.API_TOKEN"]
+			if v, ok := m.draft.Secrets["API_TOKEN"]; ok {
+				got, staged = v, true
+			}
+			if !staged {
+				got = kept
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// A mask stands for a value: an empty field shows none.
+func TestEditFieldShowsAMaskOnlyOverAValue(t *testing.T) {
+	m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.API_TOKEN": "saved"}}, editFixture{})
+	field := func() string {
+		for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+			if strings.Contains(line, "› ") {
+				return strings.TrimSpace(line)
+			}
+		}
+		return ""
+	}
+	editKeys(m, "down", "down", "enter", "enter")
+	if got := field(); got != "› API_TOKEN=••••▏" {
+		t.Errorf("saved: %q", got)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if got := field(); got != "› API_TOKEN=▏" {
+		t.Errorf("erased: %q", got)
+	}
+	editKeys(m, "n")
+	if got := field(); got != "› API_TOKEN=••••▏" {
+		t.Errorf("typed: %q", got)
 	}
 }

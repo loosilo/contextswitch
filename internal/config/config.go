@@ -317,6 +317,15 @@ func (c *Config) RemoveContext(name string) {
 	c.Order = slices.DeleteFunc(c.Order, func(n string) bool { return n == name })
 }
 
+// CheckName refuses a name for a new context that holds an =: it is NAME=value, often a password, typed
+// where a context goes. The error does not repeat it.
+func CheckName(name string) error {
+	if strings.Contains(name, "=") {
+		return errors.New("a context name can't contain =\nset a variable with `coswitch set NAME=VALUE`")
+	}
+	return nil
+}
+
 // SetContextKey writes description, extends, folder, confirm or expires.
 func (c *Config) SetContextKey(context, key, value string) {
 	ctx := mapping(mapping(c.root(), "contexts", true), context, true)

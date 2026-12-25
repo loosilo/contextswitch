@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
@@ -41,7 +42,7 @@ reason; one with expires: 1h switches back after that long.`,
 				name, args = args[0], args[1:]
 			}
 			if name == "" && len(args) > 0 {
-				if slices.ContainsFunc(args, secretArg) {
+				if slices.ContainsFunc(args, a.secretArg) {
 					return fmt.Errorf("use takes a context before key=value; `coswitch list` shows them\nto change only this terminal's settings, run the same command with set in place of use")
 				}
 				quoted := make([]string, len(args))
@@ -100,8 +101,9 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 	}
 	lines := []string{header + "."}
 	var changed []string
+	raw := a.rawSettings(f)
 	for _, k := range order {
-		v := a.word(k, shownSetting(k, set[k]), a.kubeContextOf(f))
+		v := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
 		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, v))
 		changed = append(changed, k+"="+v)
 	}
@@ -261,18 +263,11 @@ func (a *app) set(set map[string]string, order []string) error {
 		next.Set[k] = v
 	}
 	var header []string
+	before, after := a.rawSettings(cur), a.rawSettings(cur)
+	maps.Copy(after, set)
 	for _, k := range order {
-		v := set[k]
-		old, had := cur.Set[k]
-		if !had {
-			old = saved[k]
-		}
-		was := a.rawSettings(cur)["kubernetes.context"]
-		will := was
-		if c, ok := set["kubernetes.context"]; ok {
-			will = c
-		}
-		shown, shownOld := a.word(k, shownSetting(k, v), will), a.word(k, shownSetting(k, old), was)
+		v, old := after[k], before[k]
+		shown, shownOld := a.word(k, a.shown(after, k), after["kubernetes.context"]), a.word(k, a.shown(before, k), before["kubernetes.context"])
 		if v == old {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, shown))
 			continue
@@ -425,9 +420,10 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 	saved := a.savedSettings(cur.Context)
 	next := cur
 	var header []string
+	raw := a.rawSettings(cur)
 	for _, lane := range lanes {
 		kind, from := cur.LaneSource(lane)
-		was := a.laneValue(lane, a.rawSettings(cur))
+		was := a.laneValue(lane, raw)
 		if kind == "other" {
 			was += ", taken from " + from
 		}
@@ -440,8 +436,8 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 			continue // went with its lane
 		}
 		delete(next.Set, k)
-		shown := a.word(k, shownSetting(k, saved[k]), saved["kubernetes.context"])
-		old := a.word(k, shownSetting(k, cur.Set[k]), a.rawSettings(cur)["kubernetes.context"])
+		shown := a.word(k, a.shown(saved, k), saved["kubernetes.context"])
+		old := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
 		header = append(header, backLine(k, shown, cur.Context, old))
 	}
 	footer := []string{}
@@ -493,6 +489,11 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 	if len(args) == 1 {
 		target = args[0]
 	}
+	if a.cfg.Contexts[target] == nil {
+		if err := config.CheckName(target); err != nil {
+			return err
+		}
+	}
 	// With no context and nothing changed there is nothing a new context could be made of.
 	if cur.Context == "" && len(cur.Set) == 0 && len(cur.Lanes) == 0 && (target == "" || !dryRun && a.cfg.Contexts[target] == nil) {
 		return fmt.Errorf("this terminal has no context and nothing changed here, so there is nothing to save yet\nchange something with `coswitch set` first, or add a context with `coswitch edit`")
@@ -516,9 +517,10 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 			lines = append(lines, "  extends: "+cur.Context)
 		}
 	}
+	raw := a.rawSettings(cur)
 	for _, k := range sortedKeys(cur.Set) {
-		v := a.word(k, shownSetting(k, cur.Set[k]), a.rawSettings(cur)["kubernetes.context"])
-		was := a.word(k, shownSetting(k, saved[k]), saved["kubernetes.context"])
+		v := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
+		was := a.word(k, a.shown(saved, k), saved["kubernetes.context"])
 		if namespaceKey(k) && cur.Set[k] == "" {
 			continue // an unset namespace is written below, as the one kubectl uses
 		}
@@ -527,16 +529,19 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		} else {
 			lines = append(lines, fmt.Sprintf("  %s: %s → %s", k, was, v))
 		}
-		if name, ok := strings.CutPrefix(k, "env."); ok && sensitiveSetting(k) {
+		if name, ok := strings.CutPrefix(k, "env."); ok && sensitiveName(k) {
 			lines = append(lines, fmt.Sprintf("  note: %s is stored in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", k, name))
 		}
 	}
-	nsKey, nsValue := a.namespaceToWrite(cur, saved)
+	nsKey, nsValue := a.namespaceToWrite(cur, saved, target)
 	if nsKey != "" {
-		if was := a.word(nsKey, saved[nsKey], saved["kubernetes.context"]); isNew {
-			lines = append(lines, fmt.Sprintf("  %s: %s", nsKey, nsValue))
+		written := maps.Clone(raw)
+		written[nsKey] = nsValue
+		shown := a.shown(written, nsKey)
+		if was := a.word(nsKey, a.shown(saved, nsKey), saved["kubernetes.context"]); isNew {
+			lines = append(lines, fmt.Sprintf("  %s: %s", nsKey, shown))
 		} else {
-			lines = append(lines, fmt.Sprintf("  %s: %s → %s", nsKey, was, nsValue))
+			lines = append(lines, fmt.Sprintf("  %s: %s → %s", nsKey, was, shown))
 		}
 	}
 	// A lane taken from a context that asks why must not become a way round it.
@@ -652,9 +657,9 @@ func (a *app) pickValue(key string) (string, error) {
 	}
 	items, err := a.choices(full, p.input)
 	if err != nil {
-		return "", err
+		return "", a.scrub(p, err)
 	}
-	return ui.Pick(full+" in this terminal (now: "+a.word(full, p.shown(full, p.raw[full]), p.raw["kubernetes.context"])+")", items, true)
+	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw["kubernetes.context"])+")", items, true)
 }
 
 func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
@@ -677,8 +682,9 @@ func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
 // namespaceToWrite is the namespace a saved mix needs written when its kubectl lane was switched or taken: the
 // one kubectl uses in this terminal (the lane's, else the cluster's own, else "default"), in the key the saved
 // context resolves through, so that a parent's kubectl_namespace cannot override it. It is "" when what the
-// context resolves to already gives that namespace, or when kubectl is not in the mix.
-func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string) (key, value string) {
+// context resolves to already gives that namespace, or when kubectl is not in the mix. One that refers to a
+// secret is written as it was typed: filled in, the file would hold the secret.
+func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string, target string) (key, value string) {
 	if kind, _ := cur.LaneSource("kubectl"); kind == "context" {
 		return "", ""
 	}
@@ -703,8 +709,15 @@ func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string) (key
 	if child["kubernetes.kubectl_namespace"] != "" {
 		key = "kubernetes.kubectl_namespace"
 	}
-	if child[key] == used || child[key] == "" && used == a.clusterNamespace(child["kubernetes.context"]) {
+	filled, err := config.Expand(child, target, a.reg.Resolve, p.input.Base)
+	if err != nil {
+		filled = child
+	}
+	if filled[key] == used || filled[key] == "" && used == a.clusterNamespace(filled["kubernetes.context"]) {
 		return "", ""
+	}
+	if from := plugins.NamespaceKey(p.settings); p.sensitive(from) {
+		return key, p.raw[from]
 	}
 	return key, used
 }
@@ -731,8 +744,5 @@ func (a *app) word(key, value, kubeContext string) string {
 	}
 	return "not set"
 }
-
-// kubeContextOf is the kube context a frame asks for.
-func (a *app) kubeContextOf(f terminal.Frame) string { return a.rawSettings(f)["kubernetes.context"] }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

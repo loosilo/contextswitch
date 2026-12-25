@@ -79,6 +79,7 @@ current-context: dev
 			t.Errorf("a different %s counts as the same", what)
 		}
 	}
+	plain := func(context, namespace string) (string, string) { return context, namespace }
 	for old, want := range map[string]string{
 		string(Terminal(Context{Name: "dev", Cluster: "c2", User: "u1"}, "orders", user)):                   "kubectl uses cluster c1 (was c2)",
 		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u2"}, "orders", user)):                   "kubectl uses user u1 (was u2)",
@@ -86,11 +87,11 @@ current-context: dev
 		string(Terminal(Context{Name: "dev", Cluster: "c1", User: "u1"}, "orders", WithProfile(user, "x"))): "kubectl uses the sign-in coswitch set up (was another)",
 		string(Terminal(Context{Name: "prod", Cluster: "c9", User: "u9"}, "", user)):                        "kubectl uses context dev (was prod), namespace orders (was default)",
 	} {
-		if got := Describe([]byte(old), base); got != want {
+		if got := Describe([]byte(old), base, plain, plain); got != want {
 			t.Errorf("Describe = %q, want %q", got, want)
 		}
 	}
-	if got := Describe(reformatted, base); got != "kubectl uses context dev, namespace orders" {
+	if got := Describe(reformatted, base, plain, plain); got != "kubectl uses context dev, namespace orders" {
 		t.Errorf("Describe of a reformatted file = %q", got)
 	}
 }

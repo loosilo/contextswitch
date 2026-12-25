@@ -55,7 +55,7 @@ func (AWS) Apply(in *Input, out *Effect) error {
 		p := cfg.Profiles[name]
 		if p == nil {
 			hint := suggest(name, cfg.Order)
-			if hint == "" {
+			if hint == "" || in.secret("aws.profile") { // a near name tells most of the value
 				hint = "."
 			}
 			typed := "`coswitch set aws.profile` lists the profiles to pick from"
@@ -74,7 +74,7 @@ func (AWS) Apply(in *Input, out *Effect) error {
 				}
 			}
 			return fmt.Errorf("aws.profile: %s has no profile %q%s\n%s",
-				tilde(cfg.Path, in.World.Home), name, hint, repair)
+				tilde(cfg.Path, in.World.Home), in.Shown("aws.profile"), hint, repair)
 		}
 		out.Set("AWS_PROFILE", name, "aws.profile")
 		for _, k := range Outranking(in.Base) {
@@ -86,7 +86,7 @@ func (AWS) Apply(in *Input, out *Effect) error {
 				out.Note("aws.profile", "signed in, "+Hours(time.Until(t.Expiry()))+" left")
 			} else {
 				out.Note("aws.profile", "signs in first")
-				out.Logins = append(out.Logins, login(p, key, t))
+				out.Logins = append(out.Logins, login(p, in.Shown("aws.profile"), key, t))
 			}
 		}
 		if in.Get("aws", "region") == "" {
@@ -136,7 +136,7 @@ func (AWS) Choices(in *Input, key string) ([]Choice, error) {
 	return out, nil
 }
 
-func login(p *aws.Profile, key string, t *aws.Token) Login {
+func login(p *aws.Profile, shown, key string, t *aws.Token) Login {
 	about := "sign in to AWS SSO " + key
 	if t != nil && !t.Expiry().IsZero() {
 		about += " (the token expired " + Hours(time.Since(t.Expiry())) + " ago)"
@@ -155,6 +155,9 @@ func login(p *aws.Profile, key string, t *aws.Token) Login {
 		cmd := exec.Command("aws", args...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 		if err := cmd.Run(); err != nil {
+			if p.Session == "" && shown != p.Name {
+				return fmt.Errorf("aws sso login failed; sign in with `aws sso login --profile PROFILE`, with the value of aws.profile, then try again")
+			}
 			return fmt.Errorf("aws %s failed; sign in with `aws %s`, then try again", strings.Join(args[:2], " "), strings.Join(append(args[:len(args)-1:len(args)-1], terminal.Quote(args[len(args)-1])), " "))
 		}
 		return nil

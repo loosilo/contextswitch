@@ -82,7 +82,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 	} else {
 		a.state.Frame = p.frame
 	}
-	changes := a.state.Apply(p.vars(), dirs(p.effect), a.lookup)
+	changes := a.state.Apply(p.vars(), p.dirs(), a.lookup)
 
 	if o.report != nil {
 		// The list was made before any sign-in: say how long the sign-in the terminal has now lasts.

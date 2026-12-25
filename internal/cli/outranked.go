@@ -26,7 +26,12 @@ func (a *app) outrankedFix(p *plan, names []string) (command string, unset []str
 	// reset is short and needs no reason, but drops what was mixed here.
 	command = "coswitch reset"
 	if f := p.frame; f.Context == "" || len(f.Set)+len(f.Lanes) > 0 {
-		command = "coswitch set aws.profile=" + shellWord(profile)
+		if p.sensitive("aws.profile") {
+			profile = a.shown(p.raw, "aws.profile")
+		}
+		if profile != mask { // else there is no command to say without the secret
+			command = "coswitch set aws.profile=" + shellWord(profile)
+		}
 	}
 	for _, v := range p.vars() {
 		if v.Value != nil && slices.Contains(names, v.Name) {

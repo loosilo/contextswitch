@@ -42,7 +42,7 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("kubernetes.kubectl is %q; it can be true or false\n%s", in.Get("kubernetes", "kubectl"), in.repair("kubernetes.kubectl", "as in `coswitch set kubectl=true`"))
+		return fmt.Errorf("kubernetes.kubectl is %q; it can be true or false\n%s", in.Shown("kubernetes.kubectl"), in.repair("kubernetes.kubectl", "as in `coswitch set kubectl=true`"))
 	}
 	if kns := in.Get("kubernetes", "kubectl_namespace"); kns != "" {
 		ns = kns
@@ -76,7 +76,11 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	}
 	c, ok := files.Contexts[name]
 	if !ok {
-		return fmt.Errorf("kubernetes.context: no kube context %q in %s%s\n%s", name, tildeAll(shared, in.World.Home), suggest(name, files.Order), in.repair("kubernetes.context", "`coswitch set kubernetes.context` lists the kube contexts to pick from"))
+		hint := suggest(name, files.Order)
+		if in.secret("kubernetes.context") {
+			hint = "" // a near name tells most of the value
+		}
+		return fmt.Errorf("kubernetes.context: no kube context %q in %s%s\n%s", in.Shown("kubernetes.context"), tildeAll(shared, in.World.Home), hint, in.repair("kubernetes.context", "`coswitch set kubernetes.context` lists the kube contexts to pick from"))
 	}
 	if ns == "" {
 		ns = c.Namespace
@@ -87,7 +91,7 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 		signIn := kube.Profile(files.Users[c.User])
 		if prof := in.Get("aws", "profile"); prof != "" {
 			if cfg, err := aws.Load(in.World.Home); err == nil && cfg.Profiles[prof] != nil && cfg.Profiles[prof].AccountID == account {
-				signIn = prof
+				signIn = in.Shown("aws.profile")
 				user = kube.WithProfile(files.Users[c.User], prof)
 			}
 		}
@@ -97,10 +101,31 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	path := k.Kubeconfig(in)
 	data := kube.Terminal(c, ns, user)
 	out.Files = append(out.Files, File{Path: path, Data: data, From: "this terminal's kubeconfig",
-		Describe: func(old []byte) string { return kube.Describe(old, data) },
+		Describe: func(old []byte) string { return kube.Describe(old, data, in.shownKube, in.Now.shownKube) },
 		Same:     func(old []byte) bool { return kube.SameTerminal(old, data) }})
 	out.Set("KUBECONFIG", strings.Join(append([]string{path}, shared...), string(filepath.ListSeparator)), "kubernetes.context")
 	return nil
+}
+
+// NamespaceKey is the setting that gives kubectl its namespace, "" when the kube context's own is used.
+func NamespaceKey(settings map[string]string) string {
+	for _, key := range []string{"kubernetes.kubectl_namespace", "kubernetes.namespace"} {
+		if settings[key] != "" {
+			return key
+		}
+	}
+	return ""
+}
+
+// shownKube is the context and namespace kubectl uses for these settings, as they may be said.
+func (in *Input) shownKube(context, namespace string) (string, string) {
+	if context != "" && in.secret("kubernetes.context") {
+		context = Mask
+	}
+	if in != nil && in.secret(NamespaceKey(in.Settings)) {
+		namespace = Mask
+	}
+	return context, namespace
 }
 
 // AskSet asks whether kubectl should follow a namespace change. A no pins exactly
@@ -131,9 +156,20 @@ func (k Kubernetes) AskSet(change *SetChange) []string {
 	if nowCtx == wantCtx && nowNs == wantNs {
 		return nil
 	}
-	now, want := "namespace "+nowNs, "namespace "+wantNs
+	// What kubectl uses now comes from the settings before, unless it was moved outside coswitch. A
+	// secret one is pinned as it is written there, so its value is not kept as an ordinary setting.
+	secretly := func(key, value string) (pin, shown string) {
+		if in.Now.secret(key) && in.Now.Settings[key] == value {
+			return change.Before[key], Mask
+		}
+		return value, value
+	}
+	pinCtx, shownCtx := secretly("kubernetes.context", nowCtx)
+	pinNs, shownNs := secretly(NamespaceKey(change.Before), nowNs)
+	wantShownCtx, wantShownNs := in.shownKube(wantCtx, wantNs)
+	now, want := "namespace "+shownNs, "namespace "+wantShownNs
 	if nowCtx != wantCtx {
-		now, want = "context "+nowCtx+", "+now, "context "+wantCtx+", "+want
+		now, want = "context "+shownCtx+", "+now, "context "+wantShownCtx+", "+want
 	}
 	if change.Ask(fmt.Sprintf("kubectl in this terminal uses %s. Move it to %s as well? [Y/n] ", now, want), true) {
 		if !change.FirstTime("kubectl-question") {
@@ -142,11 +178,11 @@ func (k Kubernetes) AskSet(change *SetChange) []string {
 		return []string{"kubectl moves too. To stop this question, set kubernetes.kubectl_namespace in the config:",
 			"${kubernetes.namespace} to always follow, or a namespace."}
 	}
-	lines := []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", nowNs, now)}
-	change.Overrides[kns] = nowNs
+	lines := []string{fmt.Sprintf("Set kubernetes.kubectl_namespace to %s in this terminal only: kubectl stays on %s.", shownNs, now)}
+	change.Overrides[kns] = pinNs
 	if nowCtx != wantCtx {
-		change.Overrides["kubernetes.context"] = nowCtx
-		lines = append(lines, fmt.Sprintf("Set kubernetes.context to %s in this terminal only, where kubectl already is.", nowCtx))
+		change.Overrides["kubernetes.context"] = pinCtx
+		lines = append(lines, fmt.Sprintf("Set kubernetes.context to %s in this terminal only, where kubectl already is.", shownCtx))
 	}
 	return lines
 }
@@ -189,7 +225,11 @@ func (k Kubernetes) Choices(in *Input, key string) ([]Choice, error) {
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+strings.Join(files.Paths, string(filepath.ListSeparator)))
 	b, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("could not list the namespaces of %s: %s\nname one instead, as in `coswitch set namespace=default`", name, firstLine(err))
+		why := firstLine(err)
+		if shown := in.Shown("kubernetes.context"); shown == Mask {
+			why, name = strings.ReplaceAll(why, name, shown), shown // kubectl repeats the name it was given
+		}
+		return nil, fmt.Errorf("could not list the namespaces of %s: %s\nname one instead, as in `coswitch set namespace=default`", name, why)
 	}
 	return lines(b), nil
 }

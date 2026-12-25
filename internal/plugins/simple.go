@@ -64,7 +64,7 @@ func (Secrets) Apply(in *Input, out *Effect) error {
 	for _, setting := range items {
 		v, err := store.Get(setting.Value)
 		if errors.Is(err, secret.ErrNotFound) {
-			msg := fmt.Sprintf("secrets.%s: %s has no item %q", setting.Key, store.Where(), setting.Value)
+			msg := fmt.Sprintf("secrets.%s: %s has no item %q", setting.Key, store.Where(), in.Shown("secrets."+setting.Key))
 			if owner := in.SecretContexts["secrets."+setting.Key]; owner != "" {
 				msg += fmt.Sprintf(". Add it with `coswitch secret set %s --context %s`", setting.Key, terminal.Quote(owner))
 			}
@@ -74,7 +74,7 @@ func (Secrets) Apply(in *Input, out *Effect) error {
 			return fmt.Errorf("secrets.%s: %w", setting.Key, err)
 		}
 		out.SetSecret(setting.Key, v, "secrets."+setting.Key)
-		out.Note("secrets."+setting.Key, store.Where()+" item "+setting.Value)
+		out.Note("secrets."+setting.Key, store.Where()+" item "+in.Shown("secrets."+setting.Key))
 	}
 	return nil
 }

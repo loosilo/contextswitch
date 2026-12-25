@@ -129,7 +129,11 @@ func Main(args []string) int {
 	case errors.As(err, &exit):
 		return int(exit)
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "coswitch: "+redact(err.Error(), args))
+		message := err.Error()
+		if a != nil {
+			message = a.redact(message, args)
+		}
+		fmt.Fprintln(os.Stderr, "coswitch: "+message)
 		return 1
 	}
 	return 0
@@ -192,14 +196,14 @@ Once its command starts, run returns that command's exit code.`,
 	add("switch", a.useCmd(), a.laneCmd(), a.takeCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
 	add("see", a.showCmd(), a.listCmd(), a.historyCmd(), a.doctorCmd())
 	add("config", a.editCmd(), a.discoverCmd(), a.secretCmd(), a.initCmd(), a.completionCmd(root))
-	root.SetHelpCommand(helpCmd(root))
+	root.SetHelpCommand(a.helpCmd(root))
 	root.SetHelpCommandGroupID("see")
 	plainUsageErrors(root)
 	return root
 }
 
 // helpCmd is cobra's help command with its own words.
-func helpCmd(root *cobra.Command) *cobra.Command {
+func (a *app) helpCmd(root *cobra.Command) *cobra.Command {
 	return &cobra.Command{
 		Use:     "help [command]",
 		Short:   "Show help for a command",
@@ -212,7 +216,7 @@ func helpCmd(root *cobra.Command) *cobra.Command {
 				if target == nil {
 					target, rest = root, args
 				}
-				cmd.PrintErrln("coswitch: " + redact(unknownUnder(target, rest, strings.Join(args, " ")).Error(), args))
+				cmd.PrintErrln("coswitch: " + a.redact(unknownUnder(target, rest, strings.Join(args, " ")).Error(), args))
 			}
 			target.InitDefaultHelpFlag()
 			return target.Help()

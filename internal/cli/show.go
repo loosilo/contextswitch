@@ -69,12 +69,12 @@ type settingRow struct {
 func (a *app) rows(p *plan) []settingRow {
 	var out []settingRow
 	add := func(k string) {
-		r := settingRow{Key: k, Value: p.shown(k, p.settings[k]), Note: p.effect.Notes[k]}
-		if w := a.writtenSetting(k, p.frame.Context, p.raw); w != mask && len(config.Refs(w)) > 0 {
+		r := settingRow{Key: k, Value: p.shown(k), Note: p.effect.Notes[k]}
+		if w := a.shown(p.raw, k); w != mask && len(config.Refs(w)) > 0 {
 			r.Written = w
 		}
 		if _, ok := p.frame.Set[k]; ok {
-			r.Changed, r.Saved, r.From = true, p.shown(k, p.saved[k]), p.frame.Lanes[terminal.LaneOfSetting(k)]
+			r.Changed, r.Saved, r.From = true, a.shown(p.saved, k), p.frame.Lanes[terminal.LaneOfSetting(k)]
 		}
 		out = append(out, r)
 	}
@@ -140,8 +140,8 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	}
 	if asJSON {
 		changed := map[string]string{}
-		for k, v := range f.Set {
-			changed[k] = shownSetting(k, v)
+		for k := range f.Set {
+			changed[k] = a.shown(p.raw, k)
 		}
 		out := map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
 			"settings": a.rows(p), "lanes": laneRows(f), "drift": append(drift, fileDrift...)}
@@ -177,7 +177,11 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		}
 		if len(p.effect.Path) > 0 {
 			base, _ := a.state.BaseLookup(a.lookup)("PATH")
-			path := terminal.PrependPath(base, dirs(p.effect))
+			var first []string
+			for _, d := range p.dirs() {
+				first = append(first, shownDir(d))
+			}
+			path := terminal.PrependPath(base, first)
 			rows = append(rows, [2]string{"PATH=" + a.shortValue(path), a.pathSource(p)})
 		}
 		a.columns(rows)
@@ -243,7 +247,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	p.cd, _ = a.folderMove(p) // a folder that is missing is told by use, which stops there
 	sim := a.state.Copy()
 	sim.Push(f)
-	changes := sim.Apply(p.vars(), dirs(p.effect), a.lookup)
+	changes := sim.Apply(p.vars(), p.dirs(), a.lookup)
 	files := a.fileChanges(terminalID(), p.effect.Files)
 	if asJSON {
 		var vs []map[string]any
@@ -251,7 +255,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 			if c.Internal {
 				continue
 			}
-			v := map[string]any{"name": c.Name, "from": c.From, "value": c.New, "was": c.Old}
+			v := map[string]any{"name": c.Name, "from": c.From, "value": shownPath(c.New, c.Hidden), "was": shownPath(c.Old, c.Hidden)}
 			if sensitiveVar(c.Name, c.Secret) {
 				v["value"], v["was"] = mask, mask
 			}
@@ -315,7 +319,7 @@ func (a *app) listKeys() error {
 			full := pl.Name() + "." + k.Name
 			val := "-"
 			if p != nil && p.settings[full] != "" {
-				val = p.shown(full, p.settings[full])
+				val = p.shown(full)
 				if _, changed := p.frame.Set[full]; changed {
 					val += "*"
 				}
@@ -350,9 +354,9 @@ func (a *app) listCmd() *cobra.Command {
 				var out []map[string]any
 				for _, n := range a.cfg.Order {
 					ctx, s, _ := a.cfg.Resolve(n)
-					shown := config.Settings{} // s stays as written: each value is expanded against it
+					shown := config.Settings{}
 					for k := range s {
-						shown[k] = a.writtenSetting(k, n, s)
+						shown[k] = a.shown(s, k)
 					}
 					out = append(out, map[string]any{"name": n, "description": ctx.Description, "extends": ctx.Extends,
 						"confirm": ctx.Confirm, "settings": shown, "current": n == a.state.Context})

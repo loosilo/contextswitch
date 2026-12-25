@@ -95,6 +95,9 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 		if err == nil {
 			err = a.check(next)
 		}
+		if err == nil && old != nil {
+			err = a.checkNewNames(old, next)
+		}
 		if err == nil {
 			if dryRun {
 				a.printConfigChanges(old, next, true)
@@ -121,6 +124,19 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 			return fmt.Errorf("%s is unchanged; your edit is in %s", a.short(path), a.short(tmp))
 		}
 	}
+}
+
+// checkNewNames checks the names of the contexts an edit adds; those the file has already stay.
+func (a *app) checkNewNames(old, next *config.Config) error {
+	for _, name := range next.Order {
+		if old.Contexts[name] != nil {
+			continue
+		}
+		if err := config.CheckName(name); err != nil {
+			return fmt.Errorf("%s:%d: %w", a.short(next.Path), next.Contexts[name].Line, err)
+		}
+	}
+	return nil
 }
 
 func openEditor(path string, line int) error {
@@ -176,16 +192,19 @@ func (a *app) printConfigChanges(old, next *config.Config, preview bool) {
 			fmt.Fprintf(a.stderr, "  %s context %s\n", a.paint("32", "+"), name)
 			continue
 		}
+		// Each value is judged with what its context inherits: a reference may lead there.
+		_, before, _ := old.Resolve(name)
+		_, after, _ := next.Resolve(name)
 		for _, k := range sortedKeys(union(o.Settings, n.Settings)) {
 			ov, oOK := o.Settings[k]
 			nv, nOK := n.Settings[k]
 			switch {
 			case !oOK:
-				fmt.Fprintf(a.stderr, "  %s: + %s = %s\n", name, k, shownSetting(k, nv))
+				fmt.Fprintf(a.stderr, "  %s: + %s = %s\n", name, k, a.shown(after, k))
 			case !nOK:
-				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, shownSetting(k, ov))
+				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, a.shown(before, k))
 			case ov != nv:
-				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, shownSetting(k, ov), shownSetting(k, nv))
+				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, a.shown(before, k), a.shown(after, k))
 			default:
 				continue
 			}

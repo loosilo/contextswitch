@@ -519,6 +519,9 @@ func (a *app) warnGone(res found) {
 	}
 	for _, name := range a.cfg.Order {
 		if p := a.settingsOf(name)["aws.profile"]; gone[p] {
+			if a.sensitive(a.savedSettings(name), "aws.profile") {
+				p = mask
+			}
 			fmt.Fprintf(a.stderr, "Context %s uses aws.profile %s, which is gone. `coswitch edit %s` to change it.\n", name, p, terminal.Quote(name))
 		}
 	}

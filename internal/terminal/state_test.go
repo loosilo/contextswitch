@@ -28,7 +28,7 @@ func TestOffPutsEverythingBack(t *testing.T) {
 	s := Load(e.getenv)
 	s.Push(Frame{Context: "dev"})
 	e.apply(s.Apply([]Var{{Name: "AWS_PROFILE", Value: str("dev")}, {Name: "TOKEN", Value: str("s3cret"), Secret: true}},
-		[]string{"/py/bin"}, e.lookup))
+		[]Dir{{Path: "/py/bin"}}, e.lookup))
 	if e["AWS_PROFILE"] != "dev" || e["TOKEN"] != "s3cret" || e["PATH"] != "/py/bin:/usr/bin:/bin" || e[VarPrompt] != "dev" {
 		t.Fatalf("after use: %v", e)
 	}
@@ -72,7 +72,7 @@ func TestDrift(t *testing.T) {
 	e := env{"PATH": "/bin"}
 	s := Load(e.getenv)
 	s.Push(Frame{Context: "dev"})
-	e.apply(s.Apply([]Var{{Name: "A", Value: str("1")}, {Name: "S", Value: str("x"), Secret: true}}, []string{"/py"}, e.lookup))
+	e.apply(s.Apply([]Var{{Name: "A", Value: str("1")}, {Name: "S", Value: str("x"), Secret: true}}, []Dir{{Path: "/py"}}, e.lookup))
 	s = Load(e.getenv)
 	if d := s.Drift(e.lookup); len(d) != 0 {
 		t.Fatalf("drift right after a switch: %v", d)

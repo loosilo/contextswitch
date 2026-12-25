@@ -29,6 +29,7 @@ type EditDraft struct {
 type EditData interface {
 	Names() []string
 	Validate(key, value string, values map[string]string) error
+	Shown(key string, values map[string]string) string
 	Suggestion(key, value string, values map[string]string) string
 	Choices(key string, values map[string]string) ([]Item, error)
 	Save(EditDraft) error
@@ -53,6 +54,7 @@ type editor struct {
 	row                     int
 	input, problem, pickKey string
 	pendingKube             string
+	saved                   bool // the field holds the variable's value as it was, which nobody has touched
 	pick                    *picker
 	width, height           int
 	done                    bool
@@ -107,6 +109,9 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 							m.problem = "That context already exists"
 						}
 					}
+					if err := m.data.Validate("name", name, nil); m.problem == "" && err != nil {
+						m.problem = err.Error()
+					}
 				}
 				if m.problem == "" {
 					m.draft.Name, m.input, m.mode = name, "", ""
@@ -134,9 +139,11 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.pick.cursor = min(m.pick.cursor, len(names)-1)
 				}
 			case "enter":
-				m.input = ""
+				m.input, m.saved = "", false
 				if m.pick.cursor < len(names) {
-					m.input = names[m.pick.cursor] + "="
+					name := names[m.pick.cursor]
+					m.input = name + "="
+					m.saved = m.draft.Values["env."+name]+m.draft.Values["secrets."+name] != ""
 				}
 				m.mode = "variable"
 			}
@@ -145,15 +152,30 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.mode, m.input = "", ""
 				break
 			}
+			if k == "enter" && m.saved {
+				m.mode, m.input = "", ""
+				m.row++
+				break
+			}
+			if k == "backspace" && m.saved {
+				m.saved = false
+				break
+			}
 			if k == "enter" {
-				name, _, ok := strings.Cut(m.input, "=")
+				name, value, ok := strings.Cut(m.input, "=")
 				if !ok || !plugins.IsVariable(name) {
 					m.problem = "Use NAME=value, like APP_ENV=dev"
 					break
 				}
+				if value == "" { // nothing to keep secret, and a keychain stores no empty value
+					m.stage(name, "", false)
+					break
+				}
 				m.mode = "secret"
 			} else {
+				before := m.input
 				m.typeKey(msg)
+				m.saved = m.saved && m.input == before
 			}
 		case "secret":
 			if k == "esc" {
@@ -162,20 +184,7 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if k == "y" || k == "n" {
 				name, value, _ := strings.Cut(m.input, "=")
-				delete(m.draft.Removed, name)
-				if k == "y" {
-					m.draft.Secrets[name] = value
-					delete(m.draft.Changes, "env."+name)
-					m.draft.Values["secrets."+name] = "stored on save"
-					delete(m.draft.Values, "env."+name)
-				} else {
-					m.draft.Changes["env."+name] = value
-					m.draft.Values["env."+name] = value
-					delete(m.draft.Secrets, name)
-					delete(m.draft.Values, "secrets."+name)
-				}
-				m.mode, m.input = "", ""
-				m.row++
+				m.stage(name, value, k == "y")
 			}
 		case "pick":
 			if k == "esc" {
@@ -267,7 +276,7 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, tea.Quit
 				}
 				if m.row == 2 {
-					m.mode, m.input = "variable", ""
+					m.mode, m.input, m.saved = "variable", "", false
 					if len(m.variableNames()) > 0 {
 						m.mode = "variables"
 						m.pick = &picker{}
@@ -279,6 +288,24 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// stage takes a variable's new value into the draft, as a secret or as plain text.
+func (m *editor) stage(name, value string, secret bool) {
+	delete(m.draft.Removed, name)
+	if secret {
+		m.draft.Secrets[name] = value
+		delete(m.draft.Changes, "env."+name)
+		m.draft.Values["secrets."+name] = "stored on save"
+		delete(m.draft.Values, "env."+name)
+	} else {
+		m.draft.Changes["env."+name] = value
+		m.draft.Values["env."+name] = value
+		delete(m.draft.Secrets, name)
+		delete(m.draft.Values, "secrets."+name)
+	}
+	m.mode, m.input = "", ""
+	m.row++
 }
 
 func (m *editor) typeKey(msg tea.KeyPressMsg) {
@@ -323,19 +350,15 @@ func (m *editor) View() tea.View {
 		name = m.input + "▏"
 	}
 	rows := []string{" " + m.grey("━━━") + " " + m.cyan("●"), "     " + m.grey("━━━"), "", "  " + m.cyan("┃") + "  " + bold(clip(name, inner)), "  " + m.cyan("┃")}
-	values := []string{m.draft.Values["aws.profile"], m.draft.Values["kubernetes.context"], "", m.draft.Values["folder"], "save"}
-	if ns := m.draft.Values["kubernetes.namespace"]; ns != "" {
+	values := []string{m.shown("aws.profile"), m.shown("kubernetes.context"), "", m.draft.Values["folder"], "save"}
+	if ns := m.shown("kubernetes.namespace"); ns != "" {
 		values[1] += "  " + ns
 	}
 	var vars []string
 	for k := range m.draft.Values {
 		if strings.HasPrefix(k, "env.") || strings.HasPrefix(k, "secrets.") {
 			name := strings.TrimPrefix(strings.TrimPrefix(k, "env."), "secrets.")
-			value := m.draft.Values[k]
-			if strings.HasPrefix(k, "secrets.") || plugins.LooksSecret(name) || strings.Contains(value, "${") {
-				value = "••••"
-			}
-			vars = append(vars, name+"="+value)
+			vars = append(vars, name+"="+m.shown(k))
 		}
 	}
 	slices.Sort(vars)
@@ -388,13 +411,16 @@ func (m *editor) View() tea.View {
 		help = "↑↓ choose   enter fill   delete remove   esc back"
 	case "variable":
 		shown := m.input
-		if name, _, ok := strings.Cut(shown, "="); ok {
+		if name, value, ok := strings.Cut(shown, "="); ok && (m.saved || value != "") {
 			shown = name + "=••••"
 		}
 		if shown == "" {
 			shown = dim("NAME=value")
 		}
 		rows = append(rows, "    Which variable?", "    › "+clip(shown, w-8)+"▏")
+		if m.saved {
+			rows = append(rows, "    enter keeps it; type to replace it, backspace to clear")
+		}
 		help = "enter next   esc back"
 	case "secret":
 		rows = append(rows, "    Keep this value secret?", "    The value will be stored in the keychain.")
@@ -452,6 +478,14 @@ func (m *editor) View() tea.View {
 	v := tea.NewView(strings.Join(rows, "\n"))
 	v.AltScreen = true
 	return v
+}
+
+// shown is a setting of the draft as it may be drawn.
+func (m *editor) shown(key string) string {
+	if m.data == nil {
+		return m.draft.Values[key]
+	}
+	return m.data.Shown(key, m.draft.Values)
 }
 
 // kubeNone says the kubectl row holds nothing on purpose: "none" was chosen, or the context cleared

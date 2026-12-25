@@ -131,7 +131,7 @@ func (w *hereWorld) switchTo(frame terminal.Frame) {
 	}
 	p.frame.Guarded = p.context != nil && p.context.Confirm
 	w.a.state.Frame = p.frame
-	for _, c := range w.a.state.Apply(p.vars(), dirs(p.effect), w.a.lookup) {
+	for _, c := range w.a.state.Apply(p.vars(), p.dirs(), w.a.lookup) {
 		if c.New == nil {
 			delete(w.env, c.Name)
 		} else {

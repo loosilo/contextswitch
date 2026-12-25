@@ -64,12 +64,14 @@ func TestTerminalFilesStayInTheStateDir(t *testing.T) {
 
 // Only the typed NAME=value is masked: a one-letter value must not eat into coswitch's own words.
 func TestRedactMasksTheTypedArgumentAlone(t *testing.T) {
-	args := []string{"use", "API_TOKEN=v"}
+	args := []string{"use", "API_TOKEN=v", "DB_PASSWORD=first.second", "API_URL=x.example"}
 	for in, want := range map[string]string{
-		"use takes a context before key=value": "use takes a context before key=value",
-		`"API_TOKEN=v" is not a context`:       `"API_TOKEN=••••••" is not a context`,
+		"use takes a context before key=value":                                              "use takes a context before key=value",
+		`"API_TOKEN=v" is not a context`:                                                    `"API_TOKEN=••••••" is not a context`,
+		`DB_PASSWORD=first.second is not a setting: there is no plugin "DB_PASSWORD=first"`: `DB_PASSWORD=•••••• is not a setting: there is no plugin "DB_PASSWORD=••••••"`,
+		"API_URL=x.example is not a setting":                                                "API_URL=x.example is not a setting",
 	} {
-		if got := redact(in, args); got != want {
+		if got := newHereWorld(t).a.redact(in, args); got != want {
 			t.Errorf("redact(%q) = %q, want %q", in, got, want)
 		}
 	}

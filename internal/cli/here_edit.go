@@ -39,6 +39,16 @@ type editData struct {
 }
 
 func (d *editData) Names() []string { return d.a.cfg.Order }
+
+// Shown is a variable or setting as the form may show it: the values under secrets: name keychain
+// items, which stand for the values in them.
+func (d *editData) Shown(key string, values map[string]string) string {
+	if strings.HasPrefix(key, "secrets.") {
+		return mask
+	}
+	return d.a.shown(values, key)
+}
+
 func (d *editData) Choices(key string, values map[string]string) ([]ui.Item, error) {
 	a := d.a
 	if key == "folder" {
@@ -67,13 +77,19 @@ func (d *editData) Choices(key string, values map[string]string) ([]ui.Item, err
 	if a.state != nil {
 		base = a.state.BaseLookup(a.lookup)
 	}
-	return a.choices(key, &plugins.Input{Settings: values, World: a.world, Base: base})
+	return a.choices(key, &plugins.Input{Settings: values, World: a.world, Base: base,
+		Secret: func(key string) bool { return a.sensitive(values, key) }})
 }
 func (d *editData) Validate(key, value string, values map[string]string) error {
 	if value == "" {
 		return nil
 	}
+	typed := map[string]string{}
+	maps.Copy(typed, values)
+	typed[key] = value
 	switch key {
+	case "name":
+		return config.CheckName(value)
 	case "folder":
 		dir := value
 		if dir == "~" {
@@ -95,7 +111,7 @@ func (d *editData) Validate(key, value string, values map[string]string) error {
 			return fmt.Errorf("read AWS profiles before saving context: %w", err)
 		}
 		if profiles.Profiles[value] == nil {
-			return fmt.Errorf("no AWS profile %q; choose a listed profile", value)
+			return fmt.Errorf("no AWS profile %q; choose a listed profile", d.Shown(key, typed))
 		}
 	case "kubernetes.context":
 		items, err := d.Choices(key, values)
@@ -103,7 +119,7 @@ func (d *editData) Validate(key, value string, values map[string]string) error {
 			return err
 		}
 		if !slices.ContainsFunc(items, func(it ui.Item) bool { return it.Value == value }) {
-			return fmt.Errorf("no kube context %q; choose a listed one", value)
+			return fmt.Errorf("no kube context %q; choose a listed one", d.Shown(key, typed))
 		}
 	}
 	return nil
@@ -200,8 +216,8 @@ func (d *editData) Save(draft ui.EditDraft) error {
 			return err
 		}
 		inherited, inheritedFolder = settings, parent.Folder
-		for key := range draft.Changes {
-			if name, ok := strings.CutPrefix(key, "env."); ok && inherited["secrets."+name] != "" {
+		for key, value := range draft.Changes {
+			if name, ok := strings.CutPrefix(key, "env."); ok && value != "" && inherited["secrets."+name] != "" {
 				return fmt.Errorf("%s is inherited as a secret; choose secret to replace its value", name)
 			}
 		}
@@ -272,7 +288,7 @@ func (d *editData) Save(draft ui.EditDraft) error {
 			}
 		}
 		if name, ok := strings.CutPrefix(key, "env."); ok {
-			cfg.Unset(draft.Name, "secrets."+name)
+			clearKey("secrets." + name)
 		}
 	}
 	for name := range draft.Secrets {

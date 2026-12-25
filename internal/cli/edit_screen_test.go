@@ -630,3 +630,30 @@ func TestEditCleanupFailureFitsNarrowTerminal(t *testing.T) {
 		}
 	}
 }
+
+// Clearing a variable whose value is an inherited secret leaves the parent's secret alone.
+func TestEditClearsAnInheritedSecretInTheChildOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("contexts:\n  base:\n    secrets: {DB_PASSWORD: base/DB_PASSWORD}\n  child:\n    extends: base\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &editData{original: "child", a: &app{cfg: cfg, stderr: io.Discard}}
+	if err := d.Save(ui.EditDraft{Name: "child", Changes: map[string]string{"env.DB_PASSWORD": ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = config.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	_, child, _ := cfg.Resolve("child")
+	value, set := child["env.DB_PASSWORD"]
+	if !set || value != "" || child["secrets.DB_PASSWORD"] != "" {
+		t.Errorf("child = %v", child)
+	}
+	if got := cfg.Contexts["base"].Settings["secrets.DB_PASSWORD"]; got != "base/DB_PASSWORD" {
+		t.Errorf("the parent's secret is now %q", got)
+	}
+}

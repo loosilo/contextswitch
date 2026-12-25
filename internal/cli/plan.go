@@ -23,7 +23,6 @@ type plan struct {
 	effect   plugins.Effect
 	input    *plugins.Input
 	resolve  func(string) (string, error)
-	hide     map[string]bool
 	cd       *folderMove // set by a switch that enters the context's folder
 }
 
@@ -69,6 +68,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	}
 	p.settings = s
 	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input.Secret, p.input.Now = p.sensitive, a.inputNow(base)
 	p.input.Owner = func(key string) string { return a.owner(f, key) }
 	p.input.AWSProfileBackup = a.awsProfileBackupSession
 	for _, pl := range a.reg.List {
@@ -101,6 +101,17 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		}
 	}
 	return p, nil
+}
+
+// inputNow is the settings this terminal has, so that a plugin can say what changes without showing a
+// secret one.
+func (a *app) inputNow(base func(string) (string, bool)) *plugins.Input {
+	raw := a.rawSettings(a.state.Frame)
+	settings, err := config.Expand(raw, a.state.Context, a.reg.Resolve, base)
+	if err != nil {
+		settings = raw // the terminal keeps what it had when the config was changed since
+	}
+	return &plugins.Input{Settings: settings, Secret: func(key string) bool { return a.sensitive(raw, key) }}
 }
 
 func (a *app) secretOwners(context string, settings config.Settings) map[string]string {
@@ -209,13 +220,22 @@ func inContext(context string, err error) error {
 func (p *plan) vars() []terminal.Var {
 	var out []terminal.Var
 	for _, v := range p.effect.Vars {
-		secret := sensitiveVar(v.Name, v.Secret) || p.hidden(v.From)
+		secret := sensitiveVar(v.Name, v.Secret) || p.sensitive(v.From)
 		out = append(out, terminal.Var{Name: v.Name, Value: v.Value, Secret: secret, From: v.From})
 	}
 	return out
 }
 
-func dirs(e plugins.Effect) []string {
+// dirs are the directories a plan puts first on PATH. One a sensitive setting gave is masked too.
+func (p *plan) dirs() []terminal.Dir {
+	var out []terminal.Dir
+	for _, d := range p.effect.Path {
+		out = append(out, terminal.Dir{Path: d.Path, Secret: p.sensitive(d.From)})
+	}
+	return out
+}
+
+func dirPaths(e plugins.Effect) []string {
 	var out []string
 	for _, d := range e.Path {
 		out = append(out, d.Path)

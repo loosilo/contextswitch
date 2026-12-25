@@ -6,6 +6,8 @@ body:
     attributes:
       value: |
         `coswitch plugin new NAME --sets VARIABLE` gives it to you right now. Paste the file it wrote and everyone can have it.
+
+        Everything you write here is public: check that your file holds no password, token or key, and no private name or address.
   - type: input
     id: tool
     attributes:

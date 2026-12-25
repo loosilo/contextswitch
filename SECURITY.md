@@ -5,7 +5,8 @@
 Report it privately through
 [GitHub's private vulnerability reporting](https://github.com/loosilo/contextswitch/security/advisories/new),
 not in a public issue. Say which version you ran (`coswitch --version`), what an attacker could do, and
-how to reproduce it.
+how to reproduce it. Made-up values show a problem as well as real ones: leave your own passwords, tokens and
+keys out, and if one has got out, revoke it.
 
 Fixes go into the latest release only. Check that the problem is still there in it before reporting.
 

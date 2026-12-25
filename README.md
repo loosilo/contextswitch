@@ -117,7 +117,7 @@ coswitch list
 
 It writes your contexts, `~/.config/coswitch/eks.kubeconfig` and a block of `~/.aws/config` marked as its own, and leaves your own profiles as they are. `coswitch discover --undo` puts back the files from before the last run. It changes nothing if you've edited one of them since, or while this terminal or a context of yours still uses a profile it would remove, and it says why.
 
-No AWS SSO, or only `kubectl`? Run `coswitch` and press `+`: name the context, pick from the profiles in `~/.aws/config` and your kube contexts, and `save` switches to it. To write contexts by hand instead, use `coswitch edit`; the file is empty after `init`, so copy from the [example under Config](#config).
+No AWS SSO, or only `kubectl`? Run `coswitch` and press `+`: name the context, pick from your AWS profiles and your kube contexts, and `save` switches to it. To write contexts by hand instead, use `coswitch edit`; from the empty file `init` writes, it opens with an example made from your own profiles and kube contexts.
 
 An account with `prod` or `production` in its name, as a word of its own, gets `confirm: true`. Switching to it asks why and keeps your answer in `coswitch history`, but the question only comes at the switch, so whatever you type afterwards just runs.
 
@@ -277,7 +277,6 @@ PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
 - AWS and kubectl aren't forced to match, because mixing them on purpose is allowed.
 - AWS is the only cloud, and there's no fish, Windows or team sync.
 - This version hasn't been run on real AWS, and AWS sign-in and `discover` haven't been run on Apple silicon or ARM Linux. On Intel they're tested against [Floci](https://github.com/floci-io/floci), a local AWS emulator.
-- `coswitch` sees only the profiles in `~/.aws/config`. For one that's only in `~/.aws/credentials`, add a `[profile name]` line to the config.
 - On Linux, secrets need `secret-tool` and a running Secret Service such as GNOME Keyring or KWallet.
 
 ## Reporting a problem

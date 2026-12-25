@@ -22,12 +22,14 @@ set -e
 coswitch init </dev/null
 coswitch init </dev/null
 cmp "$RC" "$HOME/original"
-# With no SSO configuration, doctor fails only its dependency/sign-in checks.
+# Nothing here uses AWS SSO, so doctor says nothing of it. It fails for the contexts file,
+# which init makes only in a terminal.
 coswitch doctor > "$HOME/report" && exit 9 || [ "$?" = 1 ]
 cat "$HOME/report"
 grep '^ok .*coswitch function loaded in this shell' "$HOME/report"
 grep '^ok .*has the coswitch line' "$HOME/report"
-grep '^! .*no AWS SSO sessions configured' "$HOME/report"
+grep '^! .*contexts file missing' "$HOME/report"
+grep 'SSO\|configure sso' "$HOME/report" && exit 8 || true
 coswitch init --uninstall
 cmp "$RC" "$HOME/original"
 printf 'README line preserved byte-for-byte\n'

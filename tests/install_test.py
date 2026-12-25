@@ -295,6 +295,55 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.gh_log.read_text().splitlines()[3:], ["--repo", "someone/fork"])
 
+    # init needs coswitch on PATH, which the terminal that ran the installer does not have yet.
+    NEW_TERMINAL = "Then open a new terminal, so that the PATH line takes effect."
+
+    def test_says_to_open_a_new_terminal_before_init_only_after_a_path_line(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.splitlines()[-2], self.NEW_TERMINAL, result.stderr)
+        result = self.install(PATH=str(self.tools) + ":" + str(self.dest))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("new terminal, so that", result.stderr)
+        self.assertNotIn("export PATH=", result.stderr)
+
+    def as_system(self, system):
+        """Make the installer see this system, with a release file for it."""
+        (self.tools / "uname").write_text(
+            '#!/bin/sh\nif [ "$1" = -s ]; then echo %s; else echo x86_64; fi\n' % system)
+        if not (self.tools / "sha256sum").exists():  # a Mac playing Linux
+            (self.tools / "sha256sum").write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
+            (self.tools / "sha256sum").chmod(0o755)
+        asset = "coswitch_%s_x86_64" % system
+        (self.release / asset).write_bytes(self.binary)
+        (self.release / "checksums.txt").write_text(
+            hashlib.sha256(self.binary).hexdigest() + "  " + asset + "\n")
+
+    def test_bash_on_a_mac_is_told_which_login_file_must_load_bashrc(self):
+        self.as_system("Darwin")
+        for existing, named in [([], ".bash_profile"), ([".profile"], ".profile"),
+                                ([".profile", ".bash_login"], ".bash_login")]:
+            with self.subTest(existing):
+                for name in existing:
+                    (Path(self.home.name) / name).touch()
+                result = self.install(SHELL="/bin/bash")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stderr.splitlines()
+                self.assertIn("A Mac's terminal starts bash with ~/%s, not ~/.bashrc." % named, lines)
+                self.assertEqual(lines[-3], "[ -r ~/.bashrc ] && . ~/.bashrc", result.stderr)
+                self.assertEqual(lines[-2], self.NEW_TERMINAL, result.stderr)
+                self.assertTrue(lines[-1].startswith("Run "), result.stderr)
+                self.assertTrue(all(len(line) <= 80 for line in lines[-5:-1]), lines)
+
+    def test_no_login_file_advice_for_zsh_or_on_linux(self):
+        for system, shell in [("Darwin", "/bin/zsh"), ("Linux", "/bin/bash"), ("Darwin", "")]:
+            with self.subTest(system=system, shell=shell):
+                self.as_system(system)
+                result = self.install(SHELL=shell)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("login", result.stderr)
+                self.assertNotIn("terminal starts bash", result.stderr)
+
     def test_second_run_over_an_existing_install_replaces_it(self):
         first = self.install()
         self.assertEqual(first.returncode, 0, first.stderr)

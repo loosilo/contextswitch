@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -221,5 +222,68 @@ func TestWithBlockAddsNoEmptyBlock(t *testing.T) {
 	}
 	if out, err := c.WithBlock(nil); err != nil || string(out) != raw {
 		t.Errorf("%q, %v", out, err)
+	}
+}
+
+func TestLoadListsProfilesOfTheCredentialsFileByNameOnly(t *testing.T) {
+	t.Setenv("AWS_CONFIG_FILE", "")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "")
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".aws"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"config":      "[profile both]\nregion = eu-west-1\n",
+		"credentials": "# keys\n[default]\naws_access_key_id = example\n[both]\naws_access_key_id = example\n[work] ; mine\nregion = us-east-1\n",
+	} {
+		if err := os.WriteFile(filepath.Join(home, ".aws", name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.Order, " "); got != "both default work" {
+		t.Fatalf("order: %s", got)
+	}
+	if c.Profiles["both"].CredentialsOnly || !c.Profiles["work"].CredentialsOnly || c.Profiles["work"].Region != "" {
+		t.Fatalf("both %+v work %+v", c.Profiles["both"], c.Profiles["work"])
+	}
+	// Only the config file is coswitch's to report on and to rewrite.
+	if n := c.UnmanagedProfileCount(); n != 1 {
+		t.Fatalf("own profiles of the config file: %d", n)
+	}
+
+	// The variable the AWS CLI reads names the file instead.
+	elsewhere := filepath.Join(home, "keys")
+	if err := os.WriteFile(elsewhere, []byte("[other]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", elsewhere)
+	if c, err = Load(home); err != nil || c.Profiles["other"] == nil || c.Profiles["work"] != nil {
+		t.Fatalf("%v %v", err, c.Order)
+	}
+}
+
+func TestPlanDoesNotTakeACredentialsProfilesName(t *testing.T) {
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "")
+	c := load(t, "[sso-session acme]\nsso_start_url = https://acme.awsapps.com/start\n")
+	c.addCredentials([]byte("[acme-dev/ReadOnly]\n"))
+	plan := c.PlanProfiles(c.Sessions["acme"], []Account{{ID: "111111111111", Name: "acme-dev", Roles: []string{"ReadOnly"}}}, nil)
+	if len(plan.Managed) != 1 || plan.Managed[0].Name == "acme-dev/ReadOnly" {
+		t.Fatalf("keys would shadow the SSO profile: %+v", plan.Managed)
+	}
+}
+
+// The names as `aws configure list-profiles` (2.13) lists them for the same file.
+func TestCredentialsSectionNamesAreTheCLIs(t *testing.T) {
+	c := load(t, "")
+	c.addCredentials([]byte("[profile field-lab]\nk = 1\n[ spaced ]\n[a]b]\n[trailing] junk\nk = 1\n  [a value's second line]\n" +
+		"  k = 2\n  [indented key, then more of its value]\n    [deeper]\n  [next]\n#[commented]\n[]\n[unclosed\n" +
+		"[same]\n  k = 1\n  [same-indent]\nk = 2\n\n  [after-blank]\n"))
+	want := []string{"profile field-lab", " spaced ", "a]b", "trailing", "same", "same-indent"}
+	if !slices.Equal(c.Order, want) {
+		t.Fatalf("got %q, want %q", c.Order, want)
 	}
 }

@@ -12,12 +12,13 @@ Fixes go into the latest release only. Check that the problem is still there in 
 ## What coswitch touches
 
 The paths below are the defaults. `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `COSWITCH_CONFIG`,
-`AWS_CONFIG_FILE` and `KUBECONFIG` move them.
+`AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` and `KUBECONFIG` move them.
 
 coswitch reads:
 
 - its config, `~/.config/coswitch/config.yaml`
 - `~/.aws/config`, and the AWS CLI's SSO tokens in `~/.aws/sso/cache`
+- `~/.aws/credentials`, for the names of the profiles in it; nothing else in that file is kept, shown or written
 - your kubeconfig files: those in `KUBECONFIG`, or `~/.kube/config`
 - the keychain items your config names, through `security` (macOS) or `secret-tool` (Linux); `secret prune`
   also lists the names of every item coswitch stored

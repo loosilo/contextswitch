@@ -1,0 +1,20 @@
+name: Add a tool
+description: A tool you would like every context to be able to switch
+labels: [tool]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `coswitch plugin new NAME --sets VARIABLE` gives it to you right now. Paste the file it wrote and everyone can have it.
+  - type: input
+    id: tool
+    attributes:
+      label: The tool, and where its documentation names the variable
+      placeholder: Heroku, https://devcenter.heroku.com/articles/...
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: Your plugin file, if you have one
+      render: yaml

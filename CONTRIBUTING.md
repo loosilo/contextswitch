@@ -7,16 +7,34 @@ A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md)
 
 | Path | What it is |
 | --- | --- |
-| `internal/plugins/` | One file per part of a context (`aws.go`, `kubernetes.go`, `versions.go`, ...), all behind the `Plugin` interface in `plugin.go`. `external.go` runs your own plugins |
-| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `lanes.go` (lane, take), `show.go` (show, list), `history.go`, `run.go`, `edit.go`, `secret.go`, `init.go`, `doctor.go`, `discover.go` (with `discover_contexts.go`, the names it gives, `discover_plan.go`, what it would write and its printing, and `undo.go`, its backups and `--undo`). `here.go` feeds Here, the screen, and `here_edit.go` its form. `plan.go` turns a context into changes, `transition.go` moves the terminal there, `terminal_files.go` writes and removes the terminal's files, `print.go` prints them |
+| `internal/plugins/tools/` | The tools coswitch knows, one small YAML file each. **To add one, add a file here**: what it is, and which variable it reads |
+| `internal/plugins/` | The plugins that need code, one file each (`git`, `docker` and the variables in `simple.go`, `versions.go`, `aws.go`, `kubernetes.go`), behind the `Plugin` interface in `plugin.go`. `tool.go` reads the YAML ones and `external.go` runs yours |
+| `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `lanes.go` (lane, take), `show.go` (show, list), `diff.go`, `plugin.go`, `history.go`, `run.go`, `edit.go`, `secret.go`, `init.go`, `doctor.go`, `discover.go` (with `discover_contexts.go`, `discover_plan.go` and `undo.go`). `parts.go` is how all of them see a plugin; `part_aws.go` and `part_kubernetes.go` are what only those two know. `here.go` feeds Here, the screen, and `here_edit.go` its form. `plan.go` turns a context into changes, `transition.go` moves the terminal there, `terminal_files.go` writes and removes the terminal's files, `print.go` prints them |
 | `internal/config/` | Reads and edits `config.yaml`, and fills in `${...}` |
 | `internal/terminal/` | A terminal's state (kept in its own `COSWITCH_STATE` variable), the lane rules (`lanes.go`), the shell function and the shell startup files (`shell_setup.go`) |
 | `internal/aws/`, `internal/kube/` | The AWS CLI's files and SSO discovery; kubeconfig files |
 | `internal/secret/` | The macOS Keychain and Secret Service |
+| `docs/`, `examples/` | What people read. `TestDocsAreTrue` runs over them and the README: every context has to load, and every command and link has to exist |
 | `internal/ui/` | Here (`here.go`, `here_lane.go`), its form for a context (`edit.go`) and the list you pick from (`pick.go`) |
 
 A plugin never changes anything itself. `Apply` says which variables, `PATH` entries and files a terminal
 needs; the caller writes them, so `coswitch show` can print the same changes without making them.
+
+### Adding a tool
+
+Most tools read a variable, so most need no Go. `internal/plugins/tools/postgres.yaml` is the whole of
+the Postgres plugin:
+
+```yaml
+about: The database psql and other Postgres tools connect to
+sets: PGSERVICE
+help: "a service of ~/.pg_service.conf: its host, database and user"
+example: acme-dev
+choices: "sed -n 's/^\\[\\(.*\\)\\]$/\\1/p' ~/.pg_service.conf 2>/dev/null"
+```
+
+Link the tool's own documentation of the variable in your pull request: a variable no document names is
+not added.
 
 ## Testing
 
@@ -63,13 +81,13 @@ e2e/sandbox.sh /tmp/cs && . /tmp/cs/env.sh && zsh -i
 ```
 
 It has a `HOME` of its own and a throwaway keychain, so nothing of yours is read or changed.
-`e2e/demo/` holds the scripts that record it, and `e2e/render` turns a recording into the screens a
+`e2e/demo/` holds the scripts that record the README's demo and draw its banner, and `e2e/render` turns a recording into the screens a
 terminal showed.
 
 ## Pull requests
 
-Open them against `next`. Pull requests there run the Linux checks, except those that change only documents
-and pictures, which run no tests. `next` is merged into `main`, with macOS checked too, before each release.
+Open them against `next`. Pull requests there run the Linux checks, except those that change only pictures
+and notes such as this one. `next` is merged into `main`, with macOS checked too, before each release.
 
 Say what was wrong or missing and what changed, in a few sentences. Run `go vet ./...`, `gofmt -l .` and
 the tests first.

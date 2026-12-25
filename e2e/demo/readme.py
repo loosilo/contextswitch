@@ -1,12 +1,12 @@
-"""Record the README's demo: Here, a switch, and one lane taken from another context.
+"""Record the README's demo: whole contexts, a tool of one's own, and one lane switched alone.
 
     python3 e2e/demo/readme.py BINARY OUT
     node e2e/demo/frames.mjs OUT
     e2e/demo/gif.sh OUT assets/demo.gif
 
-Everything is made up and lives in a temporary HOME: 30 AWS accounts as profiles that need no
-sign-in, a kube context for each, and a context per account. One real zsh is typed into, and the
-screens are saved to OUT/*.ans for frames.mjs to draw. No AWS account or cluster is used.
+Everything is made up and lives in a temporary HOME, with a stand-in for the Mac's `security`, so no
+keychain is read. One real zsh is typed into, and the screens are saved to OUT/*.ans for frames.mjs to
+draw.
 """
 
 import fcntl
@@ -24,11 +24,35 @@ import termios
 import time
 from pathlib import Path
 
-ACCOUNTS = """analytics-dev analytics-prod billing-dev billing-prod checkout-dev checkout-prod
-data-lake-dev data-lake-prod docs-dev identity-dev identity-prod ledger-dev ledger-prod
-ml-sandbox mobile-dev mobile-prod notify-dev notify-prod ops-tools partners-dev partners-prod
-payments-dev payments-prod platform-dev platform-prod search-dev search-prod security-audit
-shared-services support-dev""".split()
+CONTEXTS = """contexts:
+  shop:
+    API_URL: http://localhost:4000
+    git: ada@home.example
+    github: ~/.config/gh-home
+  client-a:
+    API_URL: https://staging.client-a.test
+    secrets: {DB_PASSWORD: client-a/DB_PASSWORD}
+    git: ada@client-a.example
+    terraform: staging
+    gcloud: client-a
+  client-a-live:
+    extends: client-a
+    API_URL: https://api.client-a.test
+    terraform: live
+    confirm: true
+  client-b:
+    API_URL: https://dev.client-b.test
+    git: ada@client-b.example
+    postgres: client-b
+    docker: colima
+"""
+SECURITY = """#!/bin/sh
+case "$1" in
+default-keychain|list-keychains|login-keychain) echo "    \\"$HOME/made-up.keychain-db\\"";;
+show-keychain-info) ;;
+*) echo 'password: "made-up"' >&2;;
+esac
+"""
 COLS, ROWS = 64, 20
 
 binary = Path(sys.argv[1]).resolve()
@@ -38,28 +62,13 @@ out.mkdir(parents=True, exist_ok=True)
 
 def world(root):
     home, bin = root / "home", root / "bin"
-    for d in (bin, home / ".aws", home / ".kube", home / ".config/coswitch"):
+    for d in (bin, home / ".config/coswitch", home / ".config/gh-home"):
         d.mkdir(parents=True)
     shutil.copy(binary, bin / "coswitch")
-    profiles, clusters, contexts = [], [], ["contexts:"]
-    for name in ACCOUNTS:
-        prod = name.endswith("-prod")
-        profile = name + ("/ReadOnly" if prod else "/Developer")
-        profiles.append(f"[profile {profile}]\nregion = eu-west-1\n")
-        clusters.append(f"- {{name: {name}, context: {{cluster: demo, user: demo}}}}")
-        contexts.append(f"  {name}:")
-        if prod:
-            contexts.append("    confirm: true")
-        contexts.append(f"    aws: {{profile: {profile}}}")
-        namespace = name.rsplit("-", 1)[0]
-        contexts.append(f"    kubernetes: {{context: {name}, namespace: {namespace}}}")
-    (home / ".aws/config").write_text("\n".join(profiles))
-    (home / ".kube/config").write_text(
-        "apiVersion: v1\nkind: Config\n"
-        "clusters:\n- {name: demo, cluster: {server: 'https://127.0.0.1:6443'}}\n"
-        "users:\n- {name: demo, user: {}}\ncontexts:\n" + "\n".join(clusters) + "\n"
-    )
-    (home / ".config/coswitch/config.yaml").write_text("\n".join(contexts) + "\n")
+    (bin / "security").write_text(SECURITY)
+    (bin / "security").chmod(0o755)
+    (home / "made-up.keychain-db").touch()
+    (home / ".config/coswitch/config.yaml").write_text(CONTEXTS)
     (home / ".zshrc").write_text(
         'eval "$(coswitch init zsh)"\nunsetopt PROMPT_SP\nunset zle_bracketed_paste\n'
         "PROMPT='%F{8}$%f '\n"
@@ -117,7 +126,7 @@ class Terminal:
     def frame(self, name, caption, expect, seconds):
         screen = self.raw.decode(errors="replace")
         for text in expect:
-            assert text in screen[self.since :], f"{name}: no {text!r} on screen"
+            assert text in screen[self.since :], f"{name}: no {text!r} on screen:\n{screen[self.since :]}"
         self.since = len(screen)
         (out / f"{name}.ans").write_bytes(self.raw)
         self.frames.append(
@@ -136,24 +145,28 @@ with tempfile.TemporaryDirectory() as tmp:
     t = Terminal(*world(Path(tmp)))
     try:
         # Before the recording: two switches, so Here has recent contexts to show.
-        t.send("coswitch use payments-dev\r")
-        t.send("coswitch use checkout-dev\r")
+        t.send("coswitch use client-b\r")
+        t.send("coswitch use shop\r")
+        t.send("clear\r")
+        t.send("coswitch use client-a\r")
+        t.frame("1-use", "One name switches everything", ["Switched to client-a"], 3.5)
+        t.send("clear\r")
+        t.send("coswitch plugin new heroku --sets HEROKU_APP\r")
+        t.frame("2-plugin", "A tool it does not know takes one line", ["Wrote"], 3.5)
+        t.send("clear\r")
+        t.send("coswitch lane heroku client-a-staging\r")
         t.send("clear\r")
         t.send("coswitch\r")
-        t.frame("1-here", "coswitch opens Here", ["checkout-dev", "30", "find"], 3.5)
-        t.send("/ledger")
-        t.frame("2-find", "/ finds among 30 accounts", ["ledger"], 2.5)
+        t.frame("3-here", "coswitch opens Here: what this terminal has, checked", ["client-a-staging"], 4)
+        t.send("l")
+        t.send("var\r")
+        t.send("shop")
+        t.frame("4-lane", "Take one lane from another context", ["shop"], 3.5)
         t.send("\r")
-        t.frame("3-switched", "Enter switches this terminal", ["Switched to ledger-dev"], 3)
+        t.frame("5-took", "The other lanes stay where they were", ["Took variables from shop"], 3)
         t.send("clear\r")
         t.send("coswitch\r")
-        t.send("adata")
-        t.frame("4-lane", "a takes AWS alone from another context", ["data"], 3)
-        t.send("\r")
-        t.frame("5-took", "kubectl stays where it was", ["Took aws from data-lake-dev"], 3)
-        t.send("clear\r")
-        t.send("coswitch\r")
-        t.frame("6-mix", "Here says where each lane comes from", ["data-lake-dev"], 4.5)
+        t.frame("6-mix", "Keep the mix as a new context, or put it back", ["from shop"], 4.5)
         t.send("q")
     finally:
         t.close()

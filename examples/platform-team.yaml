@@ -1,0 +1,20 @@
+# The account, the cluster and the workspace move together, so none is left behind.
+# On AWS SSO, `coswitch discover` writes the aws and kubernetes lines for you.
+contexts:
+  payments-dev:
+    aws: {profile: payments-dev, region: eu-west-1}
+    kubernetes: {context: payments-dev, namespace: payments}
+    terraform: dev
+    APP_NAMESPACE: ${kubernetes.namespace}
+
+  payments-prod:
+    extends: payments-dev
+    aws: {profile: payments-prod-readonly}
+    kubernetes: {context: payments-prod}
+    terraform: prod
+    confirm: true
+    expires: 1h
+
+  data:
+    gcloud: {config: data, project: data-warehouse-dev}
+    pulumi: acme/data/dev

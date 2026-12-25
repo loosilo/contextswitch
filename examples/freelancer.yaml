@@ -1,0 +1,21 @@
+# Every client is a different person's machine: another email, another GitHub sign-in, another API.
+contexts:
+  home:
+    git: ada@home.example
+    github: ~/.config/gh-home
+
+  bakery:
+    folder: ~/work/bakery
+    API_URL: https://staging.bakery.test
+    git:
+      email: ada@bakery.example
+      ssh_key: ~/.ssh/bakery
+    github: ~/.config/gh-bakery
+    node: "22"
+
+  museum:
+    folder: ~/work/museum
+    API_URL: https://dev.museum.test
+    git: ada@museum.example
+    postgres: museum
+    docker: colima

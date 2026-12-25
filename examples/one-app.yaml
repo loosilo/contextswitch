@@ -1,0 +1,22 @@
+# One app, three places it runs. Each says only what differs from the one before.
+contexts:
+  shop:
+    description: on this machine
+    API_URL: http://localhost:4000
+    LOG_LEVEL: debug
+    node: "22"
+
+  shop-staging:
+    extends: shop
+    API_URL: https://staging.shop.test
+    secrets: {DB_PASSWORD: shop-staging/DB_PASSWORD}
+    terraform: staging
+
+  shop-live:
+    extends: shop-staging
+    API_URL: https://api.shop.test
+    LOG_LEVEL: null            # live decides for itself
+    secrets: {DB_PASSWORD: shop-live/DB_PASSWORD}
+    terraform: live
+    confirm: true
+    expires: 1h

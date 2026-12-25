@@ -12,10 +12,10 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/loosilo/contextswitch/internal/aws"
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/secret"
+	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
 )
 
@@ -36,9 +36,40 @@ func (a *app) editScreen(name string) (string, error) {
 type editData struct {
 	a        *app
 	original string
+	settings []ui.EditSetting
 }
 
 func (d *editData) Names() []string { return d.a.cfg.Order }
+
+// Settings are the keys of every plugin but the variables', which the form asks for in their own way.
+func (d *editData) Settings() []ui.EditSetting {
+	if d.settings != nil {
+		return d.settings
+	}
+	reg := d.a.reg
+	for _, pl := range reg.List {
+		full := func(name string) string {
+			if name == "" {
+				return ""
+			}
+			return pl.Name() + "." + name
+		}
+		for _, k := range pl.Keys() {
+			if k.Name == plugins.AnyName {
+				continue
+			}
+			s := ui.EditSetting{Key: full(k.Name), Label: reg.Label(full(k.Name)), Ask: k.Ask, Help: k.Help, Example: k.Example, Then: full(k.Then), Secret: k.Secret, What: k.Help, Extra: reg.Main(pl) != "" && k.Name != reg.Main(pl)}
+			if k.Name == reg.Main(pl) {
+				s.Help = pl.About() // the part is what a person looks for
+			}
+			for _, name := range k.With {
+				s.With = append(s.With, full(name))
+			}
+			d.settings = append(d.settings, s)
+		}
+	}
+	return d.settings
+}
 
 // Shown is a variable or setting as the form may show it: the values under secrets: name keychain
 // items, which stand for the values in them.
@@ -105,22 +136,9 @@ func (d *editData) Validate(key, value string, values map[string]string) error {
 		if err != nil || !info.IsDir() {
 			return fmt.Errorf("folder %q is not a directory; choose an existing folder", value)
 		}
-	case "aws.profile":
-		profiles, err := aws.Load(d.a.home)
-		if err != nil {
-			return fmt.Errorf("read AWS profiles before saving context: %w", err)
-		}
-		if profiles.Profiles[value] == nil {
-			return fmt.Errorf("no AWS profile %q; choose a listed profile", d.Shown(key, typed))
-		}
-	case "kubernetes.context":
-		items, err := d.Choices(key, values)
-		if err != nil {
-			return err
-		}
-		if !slices.ContainsFunc(items, func(it ui.Item) bool { return it.Value == value }) {
-			return fmt.Errorf("no kube context %q; choose a listed one", d.Shown(key, typed))
-		}
+	default:
+		plugin, _, _ := strings.Cut(key, ".")
+		return d.a.part(plugin).validate(key, value, d.Shown(key, typed), func() ([]ui.Item, error) { return d.Choices(key, values) })
 	}
 	return nil
 }
@@ -245,25 +263,10 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		clearKey("secrets." + name)
 	}
 	draft.Changes = maps.Clone(draft.Changes)
-	if value, ok := draft.Changes["aws.profile"]; ok && value == "" {
-		draft.Changes["aws.region"] = ""
-	} else if draft.ClearedLanes["aws"] {
-		if _, changed := draft.Changes["aws.region"]; !changed {
-			draft.Changes["aws.region"] = ""
-		}
-	}
-	kube, changedKube := draft.Changes["kubernetes.context"]
-	noneKube := changedKube && kube == ""
-	if noneKube || draft.ClearedLanes["kubernetes"] {
-		for _, key := range []string{"kubernetes.namespace", "kubernetes.kubeconfig", "kubernetes.kubectl_namespace", "kubernetes.kubectl"} {
-			if _, changed := draft.Changes[key]; noneKube || !changed {
-				draft.Changes[key] = ""
-			}
-		}
-	}
 	for _, key := range sortedKeys(draft.Changes) {
 		value := draft.Changes[key]
-		if value == "" && (key == "folder" || key == "aws.profile" || key == "aws.region" || strings.HasPrefix(key, "kubernetes.")) {
+		if value == "" && !strings.HasPrefix(key, "env.") { // a variable can be set to nothing
+
 			clearKey(key)
 			continue
 		}
@@ -272,20 +275,8 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		} else {
 			cfg.Set(draft.Name, key, value)
 		}
-		if key == "aws.profile" || key == "kubernetes.context" {
-			name := value
-			if key == "aws.profile" {
-				profiles, err := aws.Load(a.home)
-				if err != nil {
-					return fmt.Errorf("read AWS profiles before saving context: %w", err)
-				}
-				if profile := profiles.Profiles[value]; profile != nil {
-					name += " " + profile.Account
-				}
-			}
-			if production(strings.NewReplacer("/", "-", ".", "-", ":", "-").Replace(name)) {
-				cfg.SetContextKey(draft.Name, "confirm", "true")
-			}
+		if lane := terminal.LaneOfSetting(key); key == a.leading(lane) && a.looksProduction(lane, value) {
+			cfg.SetContextKey(draft.Name, "confirm", "true")
 		}
 		if name, ok := strings.CutPrefix(key, "env."); ok {
 			clearKey("secrets." + name)
@@ -352,6 +343,11 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		saved = ansi.Wrap(saved, a.width, "")
 	}
 	fmt.Fprintln(a.stderr, saved)
+	for _, key := range sortedKeys(draft.Changes) { // the form asks about a variable; a tool's it tells
+		if name := a.plainSecret(key, draft.Changes); name != "" && !strings.HasPrefix(key, "env.") {
+			fmt.Fprintln(a.stderr, a.fit(plainNote(a.reg.Said(key), name)))
+		}
+	}
 	a.pruneChangedSecrets(old, next.Contexts)
 	return nil
 }

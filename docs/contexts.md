@@ -1,0 +1,82 @@
+# Contexts
+
+A context is a name for everything a piece of work needs. They live in one file,
+`~/.config/coswitch/config.yaml`. `coswitch edit` opens it, and won't save an edit that doesn't parse.
+
+```yaml
+contexts:
+  client-a:
+    description: the shop we run for client A
+    folder: ~/work/client-a
+    API_URL: https://staging.client-a.test
+    secrets: {DB_PASSWORD: client-a/DB_PASSWORD}
+    git: ada@client-a.example
+    node: "22"
+    terraform: staging
+
+  client-a-live:
+    extends: client-a
+    API_URL: https://api.client-a.test
+    terraform: live
+    confirm: true
+    expires: 1h
+```
+
+Anything in capitals is a variable; if you'd rather keep them together, put them under `variables:`. Anything else is a [lane](lanes.md).
+
+**A context touches only what it names.** If it says nothing about Docker, Docker stays as it was.
+
+## Building on another
+
+`extends` starts from another context and changes what differs. To leave something out that the parent has,
+say `null`:
+
+```yaml
+  client-a-offline:
+    extends: client-a
+    API_URL: null
+    git: null
+```
+
+On a lane, `null` leaves out all the parent says about it. `git: {ssh_key: null}` leaves out one key.
+
+`coswitch diff client-a client-a-live` shows what differs between any two.
+
+## One value or several
+
+Most lanes need one value, and one line: `docker: colima`. When a lane has more, open it up:
+
+```yaml
+    git:
+      name: Ada Lovelace
+      email: ada@client-a.example
+      ssh_key: ~/.ssh/client-a
+```
+
+With an `ssh_key`, git signs in with that key and no other, whatever keys your `~/.ssh/config` names. The rest
+of that file still holds, and the file itself isn't touched. A machine it jumps through is still signed in to with
+the key you have for it. `git config user.email` goes on showing what is in
+your files, because the switch is in the terminal. `git var GIT_AUTHOR_IDENT` shows who a commit will be from.
+
+`coswitch set` with nothing after it lists every key there is.
+
+## Values from other values
+
+`${...}` refers to another setting, `${context}` to the context's name, and anything in capitals to a
+variable of your terminal:
+
+```yaml
+    LOG_FILE: ${HOME}/logs/${context}.log
+    APP_NAMESPACE: ${kubernetes.namespace}
+```
+
+## What a context does when you switch
+
+| Key | What happens |
+| --- | --- |
+| `description` | Shown beside the name |
+| `folder` | `use` takes you there |
+| `confirm: true` | Asks why before switching, and keeps the answer in `coswitch history` |
+| `expires: 1h` | Goes back to the context before it, at the first prompt after that time |
+
+Changing folder never switches anything.

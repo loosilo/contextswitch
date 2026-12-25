@@ -37,7 +37,7 @@ echo "exit $?"
 -- script.sh --
 coswitch discover --session acme
 -- deleted.sh --
-sed '/^  staging:$/,/^      profile: /d' ~/.config/coswitch/config.yaml > edited.yaml
+sed '/^  staging:$/,/^    aws: /d' ~/.config/coswitch/config.yaml > edited.yaml
 cp edited.yaml ~/.config/coswitch/config.yaml
 coswitch discover --session acme --yes
 -- home/.config/coswitch/config.yaml --

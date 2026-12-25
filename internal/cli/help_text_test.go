@@ -63,9 +63,9 @@ func TestHelpFitsEightyColumns(t *testing.T) {
 func TestUsageErrorsSayWhatIsMissing(t *testing.T) {
 	a, _, _ := commandApp(t)
 	for args, want := range map[string]string{
-		"lane aws":     "lane aws needs a profile",
-		"lane kubectl": "lane kubectl needs a kube context",
-		"lane":         "needs a lane",
+		"lane aws":     "lane aws needs a value",
+		"lane kubectl": "lane kubectl needs a value",
+		"lane":         "needs a name",
 		"take aws":     "`coswitch take --help`",
 		"list extra":   "`coswitch list --help`",
 		"use --bogus":  "`coswitch use --help`",
@@ -86,8 +86,12 @@ func TestAnEmptyValueHasOneName(t *testing.T) {
 		"kubernetes.namespace": "default",
 		"env.API_URL":          "not set",
 	} {
-		if got := a.word(key, "", ""); got != want {
+		if got := a.word(key, "", map[string]string{key: ""}); got != want {
 			t.Errorf("%s: %q, want %q", key, got, want)
 		}
+	}
+	// no cluster is asked for by name: a context that names none leaves kubectl alone
+	if got := a.word("kubernetes.context", "", nil); got != "not set" {
+		t.Errorf("a kube context left out is %q", got)
 	}
 }

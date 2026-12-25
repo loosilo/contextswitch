@@ -136,3 +136,70 @@ func TestBuildUsesNothingUnderYourHome(t *testing.T) {
 		}
 	}
 }
+
+// A failing sandbox.sh must stop the run before any script starts; otherwise the tests can fall
+// back to a coswitch already installed on PATH instead of the one sandbox.sh was to build.
+func TestFailingSandboxStopsSuite(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "e2e", "testdata"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The subprocess builds the e2e package as it is now, with a failing sandbox and one trivial script.
+	for _, name := range []string{"go.mod", "go.sum"} {
+		data, err := os.ReadFile(filepath.Join("..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+			continue
+		}
+		data, err := os.ReadFile(entry.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "e2e", entry.Name()), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Its own lock, so the subprocess does not wait on the suite running this test.
+	lockDir := filepath.Join(root, "e2e", "internal", "flocilock")
+	if err := os.MkdirAll(lockDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir, "lock.go"), []byte("package flocilock\n\nimport \"os\"\n\nfunc Acquire() (*os.File, error) { return os.Open(os.DevNull) }\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "e2e", "sandbox.sh"), []byte("#!/bin/sh\necho 'build failed' >&2\nexit 3\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "e2e", "testdata", "only.txtar"), []byte("exec true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "test", "-v", "-count=1", "-run", "^TestScripts$/^only$", "./e2e")
+	cmd.Dir = root
+	out, code, err := bounded(cmd, 2*time.Minute)
+	if err != nil {
+		t.Fatalf("go test: %v\n%s", err, out)
+	}
+	if code == 0 {
+		t.Fatalf("go test succeeded with a failing sandbox.sh\n%s", out)
+	}
+	if !strings.Contains(string(out), "sandbox: exit status 3") {
+		t.Errorf("go test did not report the sandbox failure\n%s", out)
+	}
+	if !strings.Contains(string(out), "sandbox: exit status 3\nbuild failed\n") {
+		t.Errorf("go test did not show what sandbox.sh printed\n%s", out)
+	}
+	if strings.Contains(string(out), "=== RUN   TestScripts") {
+		t.Errorf("go test ran scripts after sandbox.sh failed\n%s", out)
+	}
+}

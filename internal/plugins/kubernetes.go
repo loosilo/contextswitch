@@ -19,15 +19,18 @@ func (Kubernetes) Name() string { return "kubernetes" }
 func (Kubernetes) About() string {
 	return "The cluster and namespace kubectl, helm and k9s use, in this terminal only"
 }
+func (Kubernetes) Part() Part {
+	return Part{Name: "kubectl", Label: "kubectl", Also: []string{"k8s", "kube"}, Main: "context"}
+}
 func (Kubernetes) Keys() []Key {
 	return []Key{
-		{Name: "context", Help: "kube context; none when neither context nor namespace is set",
+		{Name: "context", Empty: true, Ask: "Which kube context?", Then: "namespace", With: []string{"namespace", "kubectl_namespace", "kubectl"}, Help: "kube context; \"\" gives kubectl no cluster in this terminal",
 			Changes: "KUBECONFIG, and this terminal's kubeconfig file", Example: "acme-dev/api"},
-		{Name: "namespace", Help: "the namespace kubectl uses in this terminal; also ${kubernetes.namespace}; the context's own when not set",
+		{Name: "namespace", Label: "namespace", Ask: "Which namespace?", Help: "the namespace kubectl uses in this terminal; also ${kubernetes.namespace}; the context's own when not set",
 			Changes: "this terminal's kubeconfig file, unless kubectl_namespace is set", Example: "payments"},
-		{Name: "kubectl_namespace", Help: "namespace kubectl uses, when it should differ from namespace; ${kubernetes.namespace} to always follow it",
+		{Name: "kubectl_namespace", Label: "kubectl stays in", Ask: "Which namespace does kubectl stay in?", Help: "namespace kubectl uses, when it should differ from namespace; ${kubernetes.namespace} to always follow it",
 			Changes: "this terminal's kubeconfig file", Example: "default"},
-		{Name: "kubectl", Help: "true (the default): kubectl, helm and k9s in this terminal use this context; false: coswitch leaves kubectl alone",
+		{Name: "kubectl", Label: "kubectl moves", Help: "true (the default): kubectl, helm and k9s in this terminal use this context; false: coswitch leaves kubectl alone",
 			Changes: "whether coswitch writes this terminal's kubeconfig and sets KUBECONFIG", Example: "true"},
 	}
 }
@@ -47,11 +50,13 @@ func (k Kubernetes) Apply(in *Input, out *Effect) error {
 	if kns := in.Get("kubernetes", "kubectl_namespace"); kns != "" {
 		ns = kns
 	}
-	if name == "" && ns == "" {
-		if _, written := in.Settings["env.KUBECONFIG"]; written {
-			return nil // an explicitly configured file takes precedence over the empty default
-		}
-		if in.ContextName != "" || len(in.Section("kubernetes")) > 0 {
+	if _, none := in.Settings["kubernetes.context"]; name == "" && (none || ns == "") {
+		// A context that names no cluster leaves kubectl alone. One that says there is none, with
+		// `context: ""`, blocks it, whatever namespace it has.
+		if none {
+			if _, written := in.Settings["env.KUBECONFIG"]; written {
+				return nil // an explicitly configured file takes precedence over the empty default
+			}
 			path := k.Kubeconfig(in)
 			data := []byte("# No cluster in this terminal; written by coswitch.\napiVersion: v1\nkind: Config\nclusters: []\ncontexts: []\nusers: []\ncurrent-context: \"\"\n")
 			describe := func([]byte) string { return "kubectl has no context" }

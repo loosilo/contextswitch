@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/safefile"
 )
@@ -21,6 +22,7 @@ type fileChange struct {
 	plugins.File
 	About            string
 	created, removed bool
+	blocked          bool // it gave kubectl no cluster, on purpose
 }
 
 // fileChanges is what a plan does to the files of terminal id: the files it writes, and the ones
@@ -50,7 +52,12 @@ func (a *app) fileChanges(id string, want []plugins.File) []fileChange {
 	}
 	for _, k := range kept {
 		if k.terminal == id && !wanted[k.path] {
-			out = append(out, fileChange{File: plugins.File{Path: k.path}, removed: true})
+			gone := fileChange{File: plugins.File{Path: k.path}, removed: true}
+			if b, err := os.ReadFile(k.path); err == nil && k.path == own {
+				context, _, ok := kube.CurrentOf(b)
+				gone.blocked = ok && context == ""
+			}
+			out = append(out, gone)
 		}
 	}
 	return out

@@ -2,14 +2,14 @@ env TERMINAL_COLUMNS=60
 cp empty-aws home/.aws/config
 cp empty-kube home/.kube/config
 # Removing the last variable leaves an empty list that can still add a variable.
-terminal -tty zsh remove.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'NAME=value' 'B=two' 'Keep this value secret?' '=n' 'enter fill' '={down}{enter}'
+terminal -tty zsh remove.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'NAME=value' 'B=two' 'enter add' '={down}{enter}'
 stdout '^== removed rc=0 a= b=two$'
 grep 'A: null' home/.config/coswitch/config.yaml
 grep 'env: {A: one}' home/.config/coswitch/config.yaml
 grep 'extends: base # parent' home/.config/coswitch/config.yaml
 
 # Empty profile and cluster sources offer none without adding absent keys.
-terminal -tty zsh none.sh 'edit' '=e' 'enter fill' '={enter}' 'none' '={enter}' 'enter fill' '={enter}' 'none' '={enter}' 'enter fill' '={down}{down}{enter}'
+terminal -tty zsh none.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'What else belongs' 'aws' 'AWS role?' 'mine' 'no AWS profiles on this machine' '={esc}' 'enter add' '={enter}' 'else belongs' 'kubectl' 'kube context?' 'mine' 'no kube context' '={esc}' 'enter add' '={down}{enter}'
 stdout '^== none rc=0$'
 ! grep '^    (aws|kubernetes):' home/.config/coswitch/config.yaml
 

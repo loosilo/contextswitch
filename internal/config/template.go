@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -112,6 +113,18 @@ func nextRef(raw string) (text, ref, rest string) {
 		}
 		return b.String(), raw[i:], ""
 	}
+}
+
+var contextRef = regexp.MustCompile(`\$?\$\{\s*context\s*\}`)
+
+// Named is a value with ${context} filled in, for one that leaves its context.
+func Named(raw, context string) string {
+	return contextRef.ReplaceAllStringFunc(raw, func(ref string) string {
+		if strings.HasPrefix(ref, "$$") {
+			return ref // a literal ${context}
+		}
+		return strings.ReplaceAll(context, "${", "$${")
+	})
 }
 
 func refName(ref string) string {

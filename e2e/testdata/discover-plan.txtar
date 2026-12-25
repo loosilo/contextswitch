@@ -112,7 +112,7 @@ coswitch discover
 echo "exit $?, $([ "$(ls ~/.aws/sso/cache | wc -l)" = "$before" ] && echo no sign-in)"
 -- unused.sh --
 cp ~/.config/coswitch/config.yaml written.yaml
-sed '/^  dev-administratoraccess:$/,/^      context: /d' written.yaml > ~/.config/coswitch/config.yaml
+sed '/^  dev-administratoraccess:$/,/^    kubernetes: /d' written.yaml > ~/.config/coswitch/config.yaml
 coswitch discover --dry-run
 cp written.yaml ~/.config/coswitch/config.yaml
 -- undo-edited.sh --

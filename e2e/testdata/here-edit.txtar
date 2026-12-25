@@ -1,12 +1,12 @@
 # The screen makes a context and switches only after an explicit save.
 env TERMINAL_COLUMNS=60
-terminal -tty zsh new.sh 'new' '=+' 'What do you call it?' 'fresh-desk' 'enter fill' '={down}{down}{enter}' 'Which variable?' 'APP_ENV=staging' 'Keep this value secret?' '=n' 'enter fill' '={down}{enter}'
+terminal -tty zsh new.sh 'new' '=+' 'What do you call it?' 'fresh-desk' 'enter fill' '={enter}' 'Which variable?' 'APP_ENV=staging' 'enter add' '={down}{enter}'
 stdout 'Saved fresh-desk in'
 stdout '^== rc=0 context=fresh-desk app=staging$'
 grep 'APP_ENV: staging' home/.config/coswitch/config.yaml
 
 # An existing file keeps its hand-set content and comments; the form edits one variable.
-terminal -tty zsh edit.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'Which variable?' '={enter}' 'enter next' '=APP_ENV=changed{enter}' 'Keep this value secret?' '=n' 'enter fill' '={down}{enter}' 'Reason (empty to cancel):' 'checking edit'
+terminal -tty zsh edit.sh 'edit' '=e' 'enter fill' '={enter}' 'Which variable?' '={enter}' 'enter next' '=APP_ENV=changed{enter}' 'enter add' '={down}{enter}' 'Reason (empty to cancel):' 'checking edit'
 stdout '^== rc=0 context=desk app=changed keep=hand$'
 grep 'extends: base # parent' home/.config/coswitch/config.yaml
 grep 'confirm: true # guard' home/.config/coswitch/config.yaml
@@ -20,20 +20,20 @@ stdout '^== cancelled rc=2$'
 cmp before.yaml home/.config/coswitch/config.yaml
 
 # A secret variable goes to the isolated real keychain, never the file or the display.
-[keychain] terminal -tty zsh secret.sh 'new' '=+' 'What do you call it?' 'screen-secret' 'enter fill' '={down}{down}{enter}' 'Which variable?' 'SCREEN_TOKEN=unique-screen-value' 'Keep this value secret?' '=y' 'enter fill' '={down}{enter}'
+[keychain] terminal -tty zsh secret.sh 'new' '=+' 'What do you call it?' 'screen-secret' 'enter fill' '={enter}' 'Which variable?' 'SCREEN_TOKEN=unique-screen-value' 'Keep this value secret?' '=y' 'enter add' '={down}{enter}'
 [keychain] stdout '^== rc=0 context=screen-secret secret-ok=yes$'
 [keychain] ! stdout 'unique-screen-value'
 [keychain] grep 'SCREEN_TOKEN: screen-secret/SCREEN_TOKEN/' home/.config/coswitch/config.yaml
 [keychain] ! grep 'unique-screen-value' home/.config/coswitch/config.yaml
 
 # Removing the saved secret prunes its exclusive keychain item after saving.
-[keychain] terminal -tty zsh remove-secret.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '=' 'add variable' '={esc}' 'esc cancel' '={down}{down}{enter}'
+[keychain] terminal -tty zsh remove-secret.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '=' 'add variable' '={esc}' 'esc cancel' '={down}{down}{down}{enter}'
 [keychain] stdout '(?s)Saved screen-secret in .*Deleted from the (keychain coswitch.keychain-db|Secret Service):\n  screen-secret/SCREEN_TOKEN/'
 [keychain] ! grep SCREEN_TOKEN home/.config/coswitch/config.yaml
 
 # An unavailable keychain leaves the existing file unchanged and the form open.
 [keychain] cp home/.config/coswitch/config.yaml before-secret.yaml
-[keychain] terminal -tty zsh unavailable.sh 'new' '=+' 'What do you call it?' 'refused-secret' 'enter fill' '={down}{down}{enter}' 'Which variable?' 'SCREEN_TOKEN=must-not-be-saved' 'Keep this value secret?' '=y' 'enter fill' '={down}{enter}' 'could not store SCREEN_TOKEN' '={esc}' 'new' '=q'
+[keychain] terminal -tty zsh unavailable.sh 'new' '=+' 'What do you call it?' 'refused-secret' 'enter fill' '={enter}' 'Which variable?' 'SCREEN_TOKEN=must-not-be-saved' 'Keep this value secret?' '=y' 'enter add' '={down}{enter}' 'could not store SCREEN_TOKEN' '={esc}' 'new' '=q'
 [keychain] stdout '^== refused rc=2$'
 [keychain] ! stdout 'must-not-be-saved'
 [keychain] cmp before-secret.yaml home/.config/coswitch/config.yaml

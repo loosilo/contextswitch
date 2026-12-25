@@ -25,9 +25,10 @@ func (a *app) editCmd() *cobra.Command {
 		Long: `Open the config file in $VISUAL or $EDITOR, at the context if you name one. You
 edit a copy: it replaces the file only when it reads correctly, and coswitch
 then prints what changed. With no config yet, it starts from one that explains
-every key. With --dry-run, edit a temporary copy and preview changes without
-saving the config. In a terminal, ask before replacing the config; --yes skips
-that question.`,
+every key, and so it does from the empty one init writes, which stays as it was
+if you change nothing. With --dry-run, edit a temporary copy and preview changes
+without saving the config. In a terminal, ask before replacing the config; --yes
+skips that question.`,
 		Example:           "  coswitch edit",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeContexts,
@@ -55,8 +56,12 @@ that question.`,
 
 func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes bool) error {
 	orig, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || err == nil && blank(orig) {
 		orig = []byte(a.defaultConfig())
+		// On the last line of the example, so that all of it is on the screen.
+		if before, _, found := strings.Cut(string(orig), "  #\n"+everyKey); found {
+			line = 1 + strings.Count(before, "\n") - 1
+		}
 	} else if err != nil {
 		return err
 	}
@@ -114,6 +119,9 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 				return err
 			}
 			a.printConfigChanges(old, next, false)
+			if old != nil && len(old.Order) == 0 && len(next.Order) > 0 {
+				fmt.Fprintf(a.stderr, "Switch to it with `coswitch use %s`\n", shellWord(next.Order[0]))
+			}
 			if old != nil {
 				a.pruneRemovedSecrets(old.Contexts, next.Contexts)
 			}
@@ -124,6 +132,12 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 			return fmt.Errorf("%s is unchanged; your edit is in %s", a.short(path), a.short(tmp))
 		}
 	}
+}
+
+// blank says whether a config file holds nothing of the person's: it is empty, or as init wrote it.
+func blank(b []byte) bool {
+	s := strings.TrimSpace(string(b))
+	return s == "" || s == "contexts: {}"
 }
 
 // checkNewNames checks the names of the contexts an edit adds; those the file has already stay.
@@ -204,7 +218,7 @@ func (a *app) printConfigChanges(old, next *config.Config, preview bool) {
 			case !nOK:
 				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, a.shown(before, k))
 			case ov != nv:
-				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, a.shown(before, k), a.shown(after, k))
+				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, a.reg.Said(k), a.shown(before, k), a.shown(after, k))
 			default:
 				continue
 			}
@@ -238,27 +252,21 @@ func union(x, y map[string]string) map[string]string {
 // does. It is written from the plugins' own descriptions, so it cannot fall behind them.
 func (a *app) defaultConfig() string {
 	var b strings.Builder
-	b.WriteString(`# coswitch config. Each context sets what one terminal points at; each part of a context is
-# a plugin with its own keys. Uncomment what you need.
+	b.WriteString(`# Your contexts. A context is everything one piece of work needs in a terminal, and
+# ` + "`coswitch use NAME`" + ` switches to it.
 #
-#   coswitch set              lists every key and what it changes
 #   coswitch show NAME        prints what switching to a context would change
-#   coswitch use NAME         switches this terminal
+#   coswitch plugin           lists the lanes a context can have, and adds tools of your own
+#   coswitch set              lists every key and what it changes
 #
-# A value can use another setting, ${kubernetes.namespace} (or ${namespace} when the short
-# name is unique), the context's name, ${context}, or a variable, ${HOME}.
-
-# What ` + "`coswitch discover`" + ` reads.
-#   regions: where it looks for EKS clusters. Default: the region of each SSO session.
-#   sessions: the [sso-session]s of ~/.aws/config it reads, saved when it asks which. Default: the
-#             only one; with several, it asks in a terminal and stops in a script.
-#   offered:  written by discover: each account and the roles it has shown. Deleted contexts
-#             stay absent; remove an account's entry to import its missing roles again.
-# discover:
-#   regions: [eu-west-1]
-#   sessions: [acme]
+# A name in capitals is a variable. A lane takes one value (docker: colima), or a map when you
+# set more of it (git: {name: Ada, email: ada@work.example}). A value can use another setting,
+# ${git.email}, the context's name, ${context}, or a variable, ${HOME}.
 
 contexts:
+`)
+	b.WriteString(a.starterExample())
+	b.WriteString(everyKey + `  #
   # example:
   #   description: day to day            # shown in lists
   #   extends: other-context             # start from another context's settings
@@ -278,5 +286,16 @@ contexts:
 			fmt.Fprintf(&b, "  #     %s: %s\n", k.Name, k.Example)
 		}
 	}
+	b.WriteString(`
+# What ` + "`coswitch discover`" + ` reads, for those who use AWS SSO.
+#   regions: where it looks for EKS clusters. Default: the region of each SSO session.
+#   sessions: the [sso-session]s of ~/.aws/config it reads, saved when it asks which. Default: the
+#             only one; with several, it asks in a terminal and stops in a script.
+#   offered:  written by discover: each account and the roles it has shown. Deleted contexts
+#             stay absent; remove an account's entry to import its missing roles again.
+# discover:
+#   regions: [eu-west-1]
+#   sessions: [acme]
+`)
 	return b.String()
 }

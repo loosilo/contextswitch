@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -22,12 +23,25 @@ type EditDraft struct {
 	Changes map[string]string
 	Secrets map[string]string
 	Removed map[string]bool
-	// ClearedLanes keeps removal intent when a lane later takes a replacement value.
-	ClearedLanes map[string]bool
+}
+
+// EditSetting is a setting the form can add to a context. A plugin's keys say all of it.
+type EditSetting struct {
+	Key, Label string
+	Ask        string   // the question its list answers
+	Help       string   // what it does
+	Example    string   // for one with no list to choose from
+	Then       string   // the setting asked for right after it, "" for none
+	With       []string // the settings that go when it is removed
+	Secret     bool     // its value is never drawn
+	What       string   // what a value of it is, said when it is asked for
+	Extra      bool     // more of a part, offered after what every part is chosen for
 }
 
 type EditData interface {
 	Names() []string
+	// Settings lists every setting but variables, in the order the form offers them.
+	Settings() []EditSetting
 	Validate(key, value string, values map[string]string) error
 	Shown(key string, values map[string]string) string
 	Suggestion(key, value string, values map[string]string) string
@@ -53,8 +67,8 @@ type editor struct {
 	mode                    string
 	row                     int
 	input, problem, pickKey string
-	pendingKube             string
-	saved                   bool // the field holds the variable's value as it was, which nobody has touched
+	pending                 map[string]string // settings chosen before the one that comes with them
+	saved                   bool              // the field holds the variable's value as it was, which nobody has touched
 	pick                    *picker
 	width, height           int
 	done                    bool
@@ -68,13 +82,68 @@ func newEditor(d EditDraft, data EditData) *editor {
 	d.Changes = map[string]string{}
 	d.Secrets = map[string]string{}
 	d.Removed = map[string]bool{}
-	d.ClearedLanes = map[string]bool{}
 	mode := ""
 	if d.Name == "" {
 		mode = "name"
 	}
 	return &editor{palette: palette{dark: true}, data: data, draft: d, mode: mode, width: 80, height: 24}
 }
+
+// formRow is one line of the form.
+type formRow struct{ kind, key, label string }
+
+const (
+	rowVariables = "variables"
+	rowSetting   = "setting"
+	rowFolder    = "folder"
+	rowAdd       = "add"
+	rowSave      = "save"
+)
+
+// rows are the variables, each setting the context has, the folder, a way to add another, and save.
+func (m *editor) rows() []formRow {
+	out := []formRow{{kind: rowVariables, label: "variables"}}
+	for _, s := range m.settings() {
+		if _, has := m.draft.Values[s.Key]; has { // one set to nothing is there on purpose
+			out = append(out, formRow{rowSetting, s.Key, s.Label})
+		}
+	}
+	return append(out, formRow{rowFolder, "folder", "folder"}, formRow{kind: rowAdd, label: "+ add"}, formRow{kind: rowSave})
+}
+
+func (m *editor) settings() []EditSetting {
+	if m.data == nil {
+		return nil
+	}
+	return m.data.Settings()
+}
+
+func (m *editor) setting(key string) EditSetting {
+	for _, s := range m.settings() {
+		if s.Key == key {
+			return s
+		}
+	}
+	return EditSetting{Key: key, Label: key}
+}
+
+// goTo moves to the row of a kind, and a key when it has one.
+func (m *editor) goTo(kind, key string) {
+	m.row = max(0, slices.IndexFunc(m.rows(), func(r formRow) bool { return r.kind == kind && r.key == key }))
+}
+
+// set takes a value into the draft; remove takes a setting out, with what means nothing without it.
+func (m *editor) set(key, value string) { m.draft.Values[key], m.draft.Changes[key] = value, value }
+
+func (m *editor) remove(key string) {
+	for _, k := range append([]string{key}, m.setting(key).With...) {
+		if _, had := m.draft.Values[k]; had || k == key {
+			delete(m.draft.Values, k)
+			m.draft.Changes[k] = ""
+		}
+	}
+}
+
 func (m *editor) Init() tea.Cmd { return tea.RequestBackgroundColor }
 func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -154,14 +223,17 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if k == "enter" && m.saved {
 				m.mode, m.input = "", ""
-				m.row++
+				m.goTo(rowAdd, "")
 				break
 			}
 			if k == "backspace" && m.saved {
 				m.saved = false
 				break
 			}
-			if k == "enter" {
+			if k == "tab" && m.saved {
+				break // nothing typed yet to keep secret
+			}
+			if k == "enter" || k == "tab" {
 				name, value, ok := strings.Cut(m.input, "=")
 				if !ok || !plugins.IsVariable(name) {
 					m.problem = "Use NAME=value, like APP_ENV=dev"
@@ -169,6 +241,10 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				if value == "" { // nothing to keep secret, and a keychain stores no empty value
 					m.stage(name, "", false)
+					break
+				}
+				if k != "tab" && !holdsSecret(name, value) && m.draft.Values["secrets."+name] == "" {
+					m.stage(name, value, false)
 					break
 				}
 				m.mode = "secret"
@@ -189,8 +265,7 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "pick":
 			if k == "esc" {
 				m.mode = ""
-				m.pick = nil
-				m.pendingKube = ""
+				m.pick, m.pending = nil, nil
 				break
 			}
 			if k == "enter" && m.pick.cursor < 0 {
@@ -199,19 +274,18 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			before := m.pick.filter
 			if m.pick.handle(msg) {
 				value := m.pick.chosen
-				if value == "" {
-					lane, _, _ := strings.Cut(m.pickKey, ".")
-					m.draft.ClearedLanes[lane] = true
-					m.draft.Values[m.pickKey], m.draft.Changes[m.pickKey] = "", ""
-					if m.pickKey == "kubernetes.context" {
-						for key := range m.draft.Values {
-							if strings.HasPrefix(key, "kubernetes.") {
-								delete(m.draft.Values, key)
-							}
+				if m.pickKey == "" { // the list of what can be added
+					for _, s := range m.settings() {
+						if s.Label == value {
+							m.openPick(s.Key)
+							break
 						}
 					}
+					break
+				}
+				if value == "" {
+					m.remove(m.pickKey)
 					m.pick, m.mode = nil, ""
-					m.row++
 					break
 				}
 				if m.data != nil {
@@ -237,20 +311,20 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						break
 					}
 				}
-				if m.pickKey == "kubernetes.context" {
-					m.pendingKube = value
-					m.openPick("kubernetes.namespace")
+				if then := m.setting(m.pickKey).Then; then != "" {
+					m.pending = map[string]string{m.pickKey: value}
+					m.openPick(then)
+					break
+				}
+				for key, chosen := range m.pending {
+					m.set(key, chosen)
+				}
+				m.set(m.pickKey, value)
+				m.pick, m.pending, m.mode = nil, nil, ""
+				if m.pickKey == "folder" {
+					m.goTo(rowSave, "")
 				} else {
-					if m.pickKey == "kubernetes.namespace" {
-						m.draft.Values["kubernetes.context"] = m.pendingKube
-						m.draft.Changes["kubernetes.context"] = m.pendingKube
-						m.pendingKube = ""
-					}
-					m.draft.Values[m.pickKey] = value
-					m.draft.Changes[m.pickKey] = value
-					m.pick = nil
-					m.mode = ""
-					m.row++
+					m.goTo(rowAdd, "") // there may be more to add
 				}
 			}
 			if m.pick != nil && before != m.pick.filter {
@@ -263,9 +337,14 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "up":
 				m.row = max(0, m.row-1)
 			case "down":
-				m.row = min(4, m.row+1)
+				m.row = min(len(m.rows())-1, m.row+1)
+			case "delete", "backspace":
+				if r := m.rows()[m.row]; r.kind == rowSetting || r.kind == rowFolder {
+					m.remove(r.key)
+				}
 			case "enter":
-				if m.row == 4 {
+				switch r := m.rows()[m.row]; r.kind {
+				case rowSave:
 					if m.data != nil {
 						if err := m.data.Save(m.draft); err != nil {
 							m.problem = err.Error()
@@ -274,15 +353,16 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					m.done = true
 					return m, tea.Quit
-				}
-				if m.row == 2 {
+				case rowVariables:
 					m.mode, m.input, m.saved = "variable", "", false
 					if len(m.variableNames()) > 0 {
 						m.mode = "variables"
 						m.pick = &picker{}
 					}
-				} else {
-					m.openPick([]string{"aws.profile", "kubernetes.context", "", "folder"}[m.row])
+				case rowAdd:
+					m.openAdd()
+				default:
+					m.openPick(r.key)
 				}
 			}
 		}
@@ -305,8 +385,38 @@ func (m *editor) stage(name, value string, secret bool) {
 		delete(m.draft.Values, "secrets."+name)
 	}
 	m.mode, m.input = "", ""
-	m.row++
+	m.goTo(rowAdd, "")
 }
+
+// holdsSecret says whether what is typed for a variable may be a secret: it is then not drawn, and asked
+// about. Only what is plainly none is let through: by its name, and a value that reads as an address of the
+// web, words, a path or a number.
+func holdsSecret(name, value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, word := range strings.Split(strings.ToUpper(name), "_") {
+		if slices.Contains(secretWords, word) || strings.Contains(word, "PASS") || strings.Contains(word, "PWD") || strings.Contains(word, "CRED") ||
+			strings.HasSuffix(word, "KEY") || strings.HasPrefix(word, "KEY") || strings.HasSuffix(word, "AUTH") {
+			return true // DBPASS and MASTERKEY as well: to ask about a MONKEY costs one key
+		}
+	}
+	if plugins.LooksSecret(name) || knownKey.MatchString(value) || !plainValue.MatchString(value) {
+		return true
+	}
+	return slices.ContainsFunc(run.FindAllString(value, -1), func(s string) bool {
+		digits := strings.IndexFunc(s, unicode.IsDigit) >= 0
+		letters := strings.IndexFunc(s, unicode.IsLetter) >= 0
+		return len(s) >= 20 || len(s) >= 8 && digits && letters
+	})
+}
+
+var (
+	secretWords = []string{"PW", "PAT", "PIN", "OTP", "SALT", "SEED", "COOKIE", "SESSION", "DSN", "WEBHOOK", "CERT", "SIGNATURE", "JWT", "BEARER"}
+	knownKey    = regexp.MustCompile(`^((sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf|whsec|pypi)[-_]|AKIA|ASIA|eyJ)`)
+	plainValue  = regexp.MustCompile(`^((https?|wss?):/{0,2}|(https?|wss?)://[\w.-]*(:\d{0,5})?(/[\w./-]*)?|[\w ./~,+-]*|[\w.-]+:\d{0,5}(/[\w./-]*)?)$`)
+	run         = regexp.MustCompile(`[A-Za-z0-9]+`)
+)
 
 func (m *editor) typeKey(msg tea.KeyPressMsg) {
 	switch msg.String() {
@@ -326,22 +436,31 @@ func (m *editor) openPick(key string) {
 	if m.data != nil {
 		var err error
 		values := maps.Clone(m.draft.Values)
-		if key == "kubernetes.namespace" {
-			values["kubernetes.context"] = m.pendingKube
-		}
+		maps.Copy(values, m.pending)
 		items, err = m.data.Choices(key, values)
 		if err != nil {
 			m.problem = err.Error()
 		}
 	}
-	if key != "kubernetes.namespace" {
+	if m.draft.Values[key] != "" && m.pending == nil { // there is something to take out
 		items = append(items, Item{Note: "none"})
 	}
 	m.pickKey, m.mode = key, "pick"
-	m.pick = &picker{items: items, custom: true}
+	m.pick = &picker{items: items, custom: true, secret: m.setting(key).Secret}
 	m.pick.refilter()
 	m.safePick()
 }
+
+// openAdd lists the settings the context does not have yet.
+func (m *editor) openAdd() {
+	var items []Item
+	for _, s := range m.missing() {
+		items = append(items, Item{Value: s.Label, Note: s.Help})
+	}
+	m.pickKey, m.mode, m.pick = "", "pick", &picker{items: items}
+	m.pick.refilter()
+}
+
 func (m *editor) View() tea.View {
 	w := max(1, m.width)
 	inner := max(1, w-7)
@@ -350,10 +469,6 @@ func (m *editor) View() tea.View {
 		name = m.input + "▏"
 	}
 	rows := []string{" " + m.grey("━━━") + " " + m.cyan("●"), "     " + m.grey("━━━"), "", "  " + m.cyan("┃") + "  " + bold(clip(name, inner)), "  " + m.cyan("┃")}
-	values := []string{m.shown("aws.profile"), m.shown("kubernetes.context"), "", m.draft.Values["folder"], "save"}
-	if ns := m.shown("kubernetes.namespace"); ns != "" {
-		values[1] += "  " + ns
-	}
 	var vars []string
 	for k := range m.draft.Values {
 		if strings.HasPrefix(k, "env.") || strings.HasPrefix(k, "secrets.") {
@@ -362,26 +477,49 @@ func (m *editor) View() tea.View {
 		}
 	}
 	slices.Sort(vars)
-	values[2] = strings.Join(vars, "  ")
-	if ansi.StringWidth(values[2]) > max(1, inner-13) {
-		values[2] = fmt.Sprintf("%d variables", len(vars))
+	form := m.rows()
+	labelW := 11
+	for _, r := range form {
+		labelW = max(labelW, min(ansi.StringWidth(r.label)+2, 20))
+	}
+	room := max(1, inner-labelW-2)
+	said := strings.Join(vars, "  ")
+	if ansi.StringWidth(said) > room {
+		said = fmt.Sprintf("%d variables", len(vars))
 		if len(vars) == 1 {
-			values[2] = "1 variable"
+			said = "1 variable"
 		}
 	}
-	labels := []string{"AWS", "kubectl", "variables", "folder", ""}
-	for i, v := range values {
+	// With more settings than the screen has lines for, the rows around the current one are shown.
+	most := max(3, m.height-13)
+	first := min(max(0, m.row-most+2), max(0, len(form)-most))
+	for i, r := range form {
+		if i < first || i >= first+most {
+			continue
+		}
+		var v string
+		switch r.kind {
+		case rowVariables:
+			v = said
+		case rowAdd:
+			v = dim(m.canAdd(room))
+		case rowSave:
+			v = "save"
+		case rowFolder:
+			v = m.draft.Values["folder"]
+		default:
+			if v = m.shown(r.key); v == "" {
+				v = dim("none")
+			}
+		}
+		if v == "" {
+			v = dim("━━━━━━━━━━━━")
+		}
 		mark := "  "
 		if i == m.row && m.mode == "" {
 			mark = m.cyan("▸ ")
 		}
-		if v == "" {
-			v = dim("━━━━━━━━━━━━")
-			if i == 1 && m.kubeNone() {
-				v = dim("none")
-			}
-		}
-		rows = append(rows, "  "+m.cyan("┃")+"  "+mark+dim(pad(labels[i], 11))+clip(v, max(1, inner-13)))
+		rows = append(rows, "  "+m.cyan("┃")+"  "+mark+dim(pad(clip(r.label, labelW-1), labelW))+clip(v, room))
 	}
 	for len(rows) < 13 {
 		rows = append(rows, "")
@@ -411,7 +549,7 @@ func (m *editor) View() tea.View {
 		help = "↑↓ choose   enter fill   delete remove   esc back"
 	case "variable":
 		shown := m.input
-		if name, value, ok := strings.Cut(shown, "="); ok && (m.saved || value != "") {
+		if name, value, ok := strings.Cut(shown, "="); ok && (m.saved || holdsSecret(name, value)) {
 			shown = name + "=••••"
 		}
 		if shown == "" {
@@ -421,13 +559,24 @@ func (m *editor) View() tea.View {
 		if m.saved {
 			rows = append(rows, "    enter keeps it; type to replace it, backspace to clear")
 		}
-		help = "enter next   esc back"
+		help = "enter next   tab keep it secret   esc back"
 	case "secret":
 		rows = append(rows, "    Keep this value secret?", "    The value will be stored in the keychain.")
 		help = "y secret   n plain text   esc back"
 	case "pick":
-		title := map[string]string{"aws.profile": "Which AWS role?", "kubernetes.context": "Which kube context?", "kubernetes.namespace": "Which namespace?", "folder": "Which folder?"}[m.pickKey]
-		rows = append(rows, "    "+title, "    › "+clip(m.pick.filter, w-8)+"▏")
+		title := m.setting(m.pickKey).Ask
+		switch {
+		case m.pickKey == "":
+			title = "What else belongs to this context?"
+		case m.pickKey == "folder":
+			title = "Which folder?"
+		case title == "":
+			title = "What should " + m.setting(m.pickKey).Label + " be?"
+		}
+		rows = append(rows, "    "+title, "    › "+clip(m.pick.typed(), w-8)+"▏")
+		if s := m.setting(m.pickKey); m.pickKey != "" && s.Ask == "" && s.What != "" {
+			rows = append(rows, "    "+dim(clip(s.What, w-8)))
+		}
 		rows = append(rows, problems...)
 		start := max(0, m.pick.cursor-4)
 		column := 0
@@ -439,7 +588,7 @@ func (m *editor) View() tea.View {
 			if i == m.pick.cursor {
 				mark = m.cyan("▸ ")
 			}
-			value := "use " + m.pick.filter
+			value := "use " + m.pick.typed()
 			if i < len(m.pick.shown) {
 				it := m.pick.items[m.pick.shown[i]]
 				value = pad(it.Value, column) + dim(it.Note)
@@ -453,12 +602,28 @@ func (m *editor) View() tea.View {
 			rows = append(rows, "    "+mark+clip(value, w-8))
 		}
 		if m.pick.options() == 0 {
-			rows = append(rows, "    No choices yet; type a value")
+			text := "No choices yet; type a value"
+			if example := m.setting(m.pickKey).Example; example != "" {
+				text = "Type it, like " + strings.Trim(example, `"`)
+			}
+			if m.pickKey == "" {
+				text = "Nothing matches"
+			}
+			rows = append(rows, "    "+text)
 		}
 		help = "type to filter   enter choose   esc back"
 	default:
-		if m.row == 4 {
+		switch form[min(m.row, len(form)-1)].kind {
+		case rowSave:
 			help = "↑↓ choose   enter save & switch   esc cancel"
+		case rowSetting:
+			help = "↑↓ choose   enter change   delete remove   esc cancel"
+		case rowFolder:
+			if m.draft.Values["folder"] != "" {
+				help = "↑↓ choose   enter change   delete remove   esc cancel"
+			}
+		case rowAdd:
+			help = "↑↓ choose   enter add   esc cancel"
 		}
 	}
 	if m.mode != "pick" {
@@ -488,11 +653,32 @@ func (m *editor) shown(key string) string {
 	return m.data.Shown(key, m.draft.Values)
 }
 
-// kubeNone says the kubectl row holds nothing on purpose: "none" was chosen, or the context cleared
-// what it inherits. A row nobody has touched stays an empty bar.
-func (m *editor) kubeNone() bool {
-	value, set := m.draft.Values["kubernetes.context"]
-	return set && value == "" || m.draft.ClearedLanes["kubernetes"]
+// missing are the settings the context does not have: each part first, then the rest of the parts.
+func (m *editor) missing() []EditSetting {
+	var parts, rest []EditSetting
+	for _, s := range m.settings() {
+		switch {
+		case m.draft.Values[s.Key] != "":
+		case s.Extra:
+			rest = append(rest, s)
+		default:
+			parts = append(parts, s)
+		}
+	}
+	return append(parts, rest...)
+}
+
+// canAdd names what the context does not have yet, as many as fit.
+func (m *editor) canAdd(room int) string {
+	var out string
+	for _, s := range m.missing() {
+		next := strings.TrimPrefix(out+", "+s.Label, ", ")
+		if ansi.StringWidth(next) > room-3 {
+			return out + ", …"
+		}
+		out = next
+	}
+	return out
 }
 
 func editProduction(value string) bool {
@@ -505,6 +691,10 @@ func editProduction(value string) bool {
 }
 func (m *editor) safePick() {
 	m.pick.cursor = -1
+	if first := m.pick.shown; m.pick.custom && len(first) > 0 && aVersion.MatchString(m.pick.filter) && strings.HasPrefix(m.pick.items[first[0]].Value, m.pick.filter+".") {
+		m.pick.cursor = len(first) // 22 is a version as it is typed, not the 22.12.0 there is today
+		return
+	}
 	for j, i := range m.pick.shown {
 		it := m.pick.items[i]
 		if !editProduction(it.Value + " " + it.Note) {
@@ -516,6 +706,8 @@ func (m *editor) safePick() {
 		m.pick.cursor = len(m.pick.shown)
 	}
 }
+
+var aVersion = regexp.MustCompile(`^\d+(\.\d+)*$`)
 
 func (m *editor) variableNames() []string {
 	names := map[string]bool{}

@@ -38,11 +38,12 @@ type AWS struct{}
 
 func (AWS) Name() string  { return "aws" }
 func (AWS) About() string { return "The AWS account and role, as a profile of ~/.aws/config" }
+func (AWS) Part() Part    { return Part{Name: "aws", Label: "AWS", Main: "profile"} }
 func (AWS) Keys() []Key {
 	return []Key{
-		{Name: "profile", Help: "profile in ~/.aws/config; signs in to AWS SSO first when its token has expired",
+		{Name: "profile", Ask: "Which AWS role?", With: []string{"region"}, Help: "profile in ~/.aws/config; signs in to AWS SSO first when its token has expired",
 			Changes: "AWS_PROFILE; unsets " + strings.Join(overridesProfile, ", "), Example: "acme-dev/AdministratorAccess"},
-		{Name: "region", Help: "region for the AWS CLI and SDKs; the profile's own when not set", Changes: "AWS_REGION, AWS_DEFAULT_REGION", Example: "eu-west-1"},
+		{Name: "region", Label: "AWS region", Help: "region for the AWS CLI and SDKs; the profile's own when not set", Changes: "AWS_REGION, AWS_DEFAULT_REGION", Example: "eu-west-1"},
 	}
 }
 

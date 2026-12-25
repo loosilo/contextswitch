@@ -30,9 +30,14 @@ func TestDoctorReportsMissingSetupWithoutConfig(t *testing.T) {
 	if err := root.Execute(); err == nil {
 		t.Fatal("doctor passed with missing prerequisites")
 	}
-	for _, want := range []string{"binary", "function", "coswitch init", "aws", "aws configure sso", "kubectl"} {
+	for _, want := range []string{"binary", "function", "coswitch init"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("missing %q in %s", want, out.String())
+		}
+	}
+	for _, unused := range []string{"aws", "kubectl"} { // nothing here uses either
+		if strings.Contains(out.String(), unused) {
+			t.Fatalf("doctor speaks of %s: %s", unused, out.String())
 		}
 	}
 	if entries, _ := os.ReadDir(a.home); len(entries) != 0 {
@@ -112,7 +117,7 @@ func TestDoctorRCLineCounts(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("COSWITCH_SHELL", "")
-	a := &app{home: home}
+	a := &app{reg: plugins.NewRegistry(nil), home: home}
 	for _, count := range []int{0, 1, 2} {
 		if err := os.WriteFile(home+"/.bashrc", []byte(strings.Repeat(initLine("bash")+"\r\n", count)), 0600); err != nil {
 			t.Fatal(err)
@@ -130,19 +135,19 @@ func TestDoctorRCLineCounts(t *testing.T) {
 	}
 }
 
-func TestDoctorMissingSSOSaysWhatIsMissing(t *testing.T) {
+func TestDoctorDoesNotAskForSSONobodyUses(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("AWS_CONFIG_FILE", home+"/missing")
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("SHELL", "/bin/bash")
 	var out bytes.Buffer
-	a := &app{home: home, stdout: &out, stderr: &out}
+	a := &app{reg: plugins.NewRegistry(nil), home: home, stdout: &out, stderr: &out}
 	cmd := a.doctorCmd()
 	cmd.SetArgs([]string{})
 	if err := cmd.Execute(); err == nil {
 		t.Fatal("missing setup passed")
 	}
-	if !strings.Contains(out.String(), "!   no AWS SSO sessions configured") {
+	if strings.Contains(out.String(), "SSO session") || strings.Contains(out.String(), "configure sso") {
 		t.Fatal(out.String())
 	}
 }
@@ -296,6 +301,12 @@ func TestDoctorSaysWhenAToolTimesOut(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", bin)
+	// SSO is what needs the AWS CLI, so an aws that hangs is a problem here.
+	config := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(config, []byte("[sso-session acme]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AWS_CONFIG_FILE", config)
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	var out bytes.Buffer

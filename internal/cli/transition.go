@@ -72,6 +72,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		return fmt.Errorf("%w; this terminal is unchanged", err)
 	}
 	files := a.fileChanges(terminalID(), p.effect.Files)
+	p.kubeIs = a.kubeAgain(p, files)
 	applied := a.applyFiles(files)
 	if !switched(applied) {
 		return fmt.Errorf("%v; this terminal is unchanged", applied)
@@ -85,15 +86,11 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 	changes := a.state.Apply(p.vars(), p.dirs(), a.lookup)
 
 	if o.report != nil {
-		// The list was made before any sign-in: say how long the sign-in the terminal has now lasts.
-		for i, l := range o.report.lanes {
-			if l.Label == "AWS" {
-				o.report.lanes[i].Note = a.signedIn(p.settings["aws.profile"])
-			}
+		for _, part := range a.parts() {
+			part.switched(p, o.report.lanes)
 		}
-		notes := p.effect.Conflicts
-		notes = notes[:len(notes):len(notes)]
-		gone := droppedCredentials(changes)
+		notes := append(missing(p, changes), p.effect.Conflicts...)
+		gone := unsetBySettings(changes)
 		if len(gone) > 0 {
 			notes = append(notes, "unset "+strings.Join(gone, ", "))
 		}
@@ -131,18 +128,31 @@ func (a *app) off(header []string) error {
 	}
 	a.state.Frame = terminal.Frame{}
 	a.state.Back = nil
+	files := a.fileChanges(terminalID(), nil)
+	left := &plan{kubeIs: a.kubeAgain(&plan{}, files)}
 	changes := a.state.Apply(nil, nil, a.lookup)
 	a.printLines(header)
-	files := a.fileChanges(terminalID(), nil)
 	applied := a.applyFiles(files)
 	if !switched(applied) {
 		return applied
 	}
-	a.printChanges(&plan{}, changes, made(files, applied))
+	a.printChanges(left, changes, made(files, applied))
 	if err := writeShellChanges(code, changes, nil); err != nil {
 		return err
 	}
 	return applied
+}
+
+// unsetBySettings names the variables a switch unset because of what the context sets, like credentials
+// that would outrank its profile. No lane shows them.
+func unsetBySettings(changes []terminal.Change) []string {
+	var out []string
+	for _, c := range changes {
+		if !c.Internal && c.New == nil && c.From != "" {
+			out = append(out, c.Name)
+		}
+	}
+	return out
 }
 
 func hasVisible(changes []terminal.Change) bool {

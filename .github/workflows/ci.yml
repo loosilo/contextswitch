@@ -15,7 +15,8 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 jobs:
-  # A change to docs only skips the tests. A skipped job reports success, so the tests can still be required.
+  # A change to pictures and notes only skips the tests; one to the README, docs or examples runs them, for
+  # TestDocsAreTrue checks those. A skipped job reports success, so the tests can still be required.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -56,7 +57,7 @@ jobs:
             exit 0
           fi
           printf '%s\n' "$files"
-          if grep -qvE '^(.*\.md|assets/[^/]*\.(svg|png|gif)|LICENSE|\.github/ISSUE_TEMPLATE/.*\.yml)$' <<< "$files"; then
+          if grep -qvE '^((CHANGELOG|CONTRIBUTING|SECURITY)\.md|(e2e|\.github)/.*\.md|assets/[^/]*\.(svg|png|gif)|LICENSE|\.github/ISSUE_TEMPLATE/.*\.yml)$' <<< "$files"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else
             echo code=false >> "$GITHUB_OUTPUT"

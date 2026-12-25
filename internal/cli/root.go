@@ -1,8 +1,9 @@
 // Package cli is coswitch's commands: switch.go (use, set, reset, save, back, off), lanes.go (lane,
-// take), show.go (show, list), history.go, run.go, edit.go, secret.go, init.go, doctor.go and
-// discover.go. here.go is the screen, Here, and here_edit.go its form. plan.go works out what a context
-// changes, transition.go moves the terminal there, terminal_files.go writes and removes the terminal's
-// files, and print.go says what changed.
+// take), show.go (show, list), diff.go, history.go, run.go, edit.go, plugin.go, secret.go, init.go,
+// doctor.go and discover.go. parts.go is how the commands and the screen see a plugin, whichever it is;
+// part_aws.go and part_kubernetes.go are what only those two know. here.go is the screen, Here, and
+// here_edit.go its form. plan.go works out what a context changes, transition.go moves the terminal
+// there, terminal_files.go writes and removes the terminal's files, and print.go says what changed.
 package cli
 
 import (
@@ -30,16 +31,17 @@ var version = "dev"
 type app struct {
 	openSecrets func() (secret.Store, error)
 
-	home   string
-	cfg    *config.Config
-	reg    *plugins.Registry
-	state  *terminal.State
-	world  plugins.World
-	stderr io.Writer // what people read
-	stdout io.Writer // data: --json, lists for scripts
-	lookup func(string) (string, bool)
-	color  bool
-	width  int // columns of the terminal people read; 0 when it is not one
+	home    string
+	cfg     *config.Config
+	reg     *plugins.Registry
+	stopped map[string]error // contexts with settings of a plugin whose name coswitch has taken
+	state   *terminal.State
+	world   plugins.World
+	stderr  io.Writer // what people read
+	stdout  io.Writer // data: --json, lists for scripts
+	lookup  func(string) (string, bool)
+	color   bool
+	width   int // columns of the terminal people read; 0 when it is not one
 }
 
 func newApp() (*app, error) {
@@ -62,9 +64,30 @@ func newApp() (*app, error) {
 			return s, err
 		},
 	}
-	a.reg = plugins.NewRegistry(plugins.FindExternal(filepath.Join(confDir, "plugins")))
+	a.reg = plugins.NewRegistry(plugins.FindUser(filepath.Join(confDir, "plugins")))
+	a.nameParts()
 	a.state = terminal.Load(os.Getenv)
 	return a, nil
+}
+
+// nameParts tells the config which names of a context are whose.
+func (a *app) nameParts() {
+	config.Short, config.Plugin, config.Unknown = a.reg.Short, a.reg.Plugin, a.unknownPart
+}
+
+// unknownPart says what to do about a name in a context that no plugin has, "" for one that is there.
+func (a *app) unknownPart(name string) string {
+	if a.reg.Get(name) != nil {
+		return ""
+	}
+	said := name + " is not a lane coswitch knows"
+	if near := plugins.Closest(name, a.laneNames()); near != "" {
+		said += "; did you mean " + near + "?"
+	}
+	if pluginName.MatchString(name) {
+		said += "\nif it is a tool, `coswitch plugin new " + name + " --sets VARIABLE` adds it"
+	}
+	return said
 }
 
 func stateDir(home string) string {
@@ -91,10 +114,23 @@ func (a *app) load() error {
 }
 
 func (a *app) check(cfg *config.Config) error {
+	a.stopped = map[string]error{}
 	for _, name := range cfg.Order {
 		ctx := cfg.Contexts[name]
 		for key := range ctx.Settings {
 			if full, err := a.reg.Resolve(key); err != nil || full != key {
+				plugin, _, _ := strings.Cut(key, ".")
+				if a.unknownPart(plugin) != "" {
+					err = errors.New(a.unknownPart(plugin))
+				}
+				for _, p := range a.reg.Problems { // a plugin of theirs whose name coswitch has taken since
+					if name, _, _ := strings.Cut(filepath.Base(p.Path), "."); err != nil && p.Rename && a.reg.Plugin(name) == plugin {
+						a.stopped[ctx.Name] = fmt.Errorf("%s:%d: %s: %w\nyour plugin %s is not read: %s, and its name in the contexts that use it", a.short(cfg.Path), ctx.Lines[key], ctx.Name, err, a.short(p.Path), strings.TrimPrefix(p.Err.Error(), "a context has "))
+					}
+				}
+				if a.stopped[ctx.Name] != nil { // the other contexts go on
+					break
+				}
 				if err == nil {
 					err = fmt.Errorf("write it as %s", full)
 				}
@@ -159,19 +195,20 @@ func (a *app) commands() *cobra.Command {
 	root := &cobra.Command{
 		Use:     "coswitch",
 		Version: releaseVersion(version, info),
-		Short:   "Switch what one terminal points at: AWS profile, kube context and namespace, language versions, variables and secrets",
-		Long: `coswitch switches what one terminal points at (AWS profile, kube context and
-namespace, language versions, git identity, Docker context, variables and
-secrets) from named contexts in ~/.config/coswitch/config.yaml. It changes this
-terminal only, never on cd, and says what it changed.
+		Short:   "Switch everything a terminal needs at once: variables, secrets, git, tools, clouds, clusters",
+		Long: `coswitch switches a terminal between named contexts. A context is everything one
+piece of work needs, in lanes: variables, secrets, a git identity, language
+versions, and the workspace, account or cluster each of your tools works on. A
+tool it does not know takes one line to add. It changes this terminal only,
+never on cd, and says what it changed.
 
-Run coswitch alone to open Here: what this terminal points at, checked as it is
-now, and the contexts to switch to. In Here, a and k switch the AWS or kubectl
-lane alone, s saves what you changed as a new context, and ? lists the keys.
+Run coswitch alone to open Here: what this terminal has, checked as it is now,
+and the contexts to switch to. In Here, l switches one lane alone, s saves what
+you changed as a new context, and ? lists the keys.
 
 Exit codes: 0 success, 1 failure, 2 cancelled, 4 sign-in needed.
 Once its command starts, run returns that command's exit code.`,
-		Example:       "  coswitch    # open Here, the screen of what this terminal points at",
+		Example:       "  coswitch    # open Here, the screen of this terminal and your contexts",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -194,11 +231,18 @@ Once its command starts, run returns that command's exit code.`,
 		}
 	}
 	add("switch", a.useCmd(), a.laneCmd(), a.takeCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
-	add("see", a.showCmd(), a.listCmd(), a.historyCmd(), a.doctorCmd())
-	add("config", a.editCmd(), a.discoverCmd(), a.secretCmd(), a.initCmd(), a.completionCmd(root))
+	add("see", a.showCmd(), a.listCmd(), a.diffCmd(), a.historyCmd(), a.doctorCmd())
+	add("config", a.editCmd(), a.secretCmd(), a.pluginCmd(), a.discoverCmd(), a.initCmd(), a.completionCmd(root))
 	root.SetHelpCommand(a.helpCmd(root))
 	root.SetHelpCommandGroupID("see")
 	plainUsageErrors(root)
+	unknown := root.Args
+	root.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) > 0 && a.load() == nil && a.cfg.Contexts[args[0]] != nil {
+			return fmt.Errorf("%s is a context; `coswitch use %s` switches to it", args[0], shellWord(args[0]))
+		}
+		return unknown(cmd, args)
+	}
 	return root
 }
 
@@ -306,8 +350,14 @@ compinit:
 
 // needShell is the error for a command that changes the terminal run without the shell function.
 // The next step depends on the shell file: a terminal opened before `coswitch init` has not read
-// its line yet, and adding that line a second time by hand would put it there twice.
+// its line yet, and adding that line a second time by hand would put it there twice. A script never
+// reads it: run is what works there.
 func (a *app) needShell() error {
+	return fmt.Errorf("%w\nin a script, use `coswitch run CONTEXT -- COMMAND`: it needs no shell function", a.loadShell())
+}
+
+// loadShell says how this terminal gets the shell function.
+func (a *app) loadShell() error {
 	msg := "this terminal has not loaded coswitch's shell function\n"
 	shell, err := shellName()
 	if err != nil {

@@ -5,7 +5,7 @@ env TERMINAL_TIMEOUT=120s
 terminal -tty zsh first.sh '[Y/n]' ''
 stdout 'ReadOnly via dev-reader'
 stdout '^Wrote ~/.config/coswitch/config.yaml: 5 new contexts, discover settings.$'
-grep 'profile: dev-reader' home/.config/coswitch/config.yaml
+grep 'aws: dev-reader' home/.config/coswitch/config.yaml
 
 terminal -tty zsh again.sh
 stdout -count=3 '^Read SSO session acme: 3 accounts with 5 roles; 2 EKS clusters in eu-west-1.$'

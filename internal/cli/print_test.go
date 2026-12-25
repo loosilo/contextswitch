@@ -20,7 +20,7 @@ func TestReportKeepsValuesAtEveryWidth(t *testing.T) {
 	p := &plan{effect: plugins.Effect{}}
 	for _, width := range []int{0, 20, 80, 100} {
 		var out bytes.Buffer
-		a := &app{home: "/home/user", stderr: &out, width: width, color: true}
+		a := &app{reg: plugins.NewRegistry(nil), home: "/home/user", stderr: &out, width: width, color: true}
 		a.printChanges(p, []terminal.Change{{Name: "KUBECONFIG", Old: &old, New: &next, From: "kubernetes.context"}},
 			[]fileChange{{File: plugins.File{Path: "/some/very/long/file.yaml"}, About: "namespace new (was old)"}})
 		plain := ansi.Strip(out.String())
@@ -50,7 +50,7 @@ func TestGroupingKeepsSecretsSeparate(t *testing.T) {
 		{Name: "LINKED", Secret: true, New: &value, Old: &old, From: "plugin.value"},
 	}
 	var out bytes.Buffer
-	a := &app{stderr: &out, width: 100}
+	a := &app{reg: plugins.NewRegistry(nil), stderr: &out, width: 100}
 	a.printChanges(&plan{}, changes, nil)
 	for _, line := range strings.Split(out.String(), "\n") {
 		if strings.Contains(line, "API_TOKEN") || strings.Contains(line, "LINKED") {
@@ -66,7 +66,7 @@ func TestGroupingKeepsSecretsSeparate(t *testing.T) {
 
 func TestColumnsUseDisplayWidth(t *testing.T) {
 	var out bytes.Buffer
-	a := &app{stderr: &out, width: 20, color: true}
+	a := &app{reg: plugins.NewRegistry(nil), stderr: &out, width: 20, color: true}
 	a.columns([][2]string{{"界界界界界界界界界界界", "é context"}})
 	for _, line := range strings.Split(out.String(), "\n") {
 		if ansi.StringWidth(line) > a.width {
@@ -91,7 +91,7 @@ func TestOffAfterTheReadmeDemoPrintsOneColumn(t *testing.T) {
 		changes = append(changes, terminal.Change{Name: v.name, Old: &v.value})
 	}
 	var out bytes.Buffer
-	a := &app{stderr: &out, width: 110}
+	a := &app{reg: plugins.NewRegistry(nil), stderr: &out, width: 110}
 	a.printChanges(&plan{}, changes, nil)
 	column := -1
 	for _, line := range strings.Split(strings.TrimRight(out.String(), "\n"), "\n") {
@@ -107,7 +107,7 @@ func TestGroupingIsOnlyForTerminalsAndEqualChanges(t *testing.T) {
 	value, old, other := "eu-west-1", "eu-west-2", "us-east-1"
 	for _, width := range []int{0, 100} {
 		var out bytes.Buffer
-		a := &app{stderr: &out, width: width}
+		a := &app{reg: plugins.NewRegistry(nil), stderr: &out, width: width}
 		a.printChanges(&plan{}, []terminal.Change{
 			{Name: "AWS_REGION", New: &value, Old: &old, From: "aws.region"},
 			{Name: "AWS_DEFAULT_REGION", New: &value, Old: &old, From: "aws.region"},
@@ -121,7 +121,7 @@ func TestGroupingIsOnlyForTerminalsAndEqualChanges(t *testing.T) {
 }
 
 func TestTipClaimIsExclusive(t *testing.T) {
-	a := &app{world: plugins.World{StateDir: t.TempDir()}}
+	a := &app{reg: plugins.NewRegistry(nil), world: plugins.World{StateDir: t.TempDir()}}
 	var winners atomic.Int32
 	var wg sync.WaitGroup
 	start := make(chan struct{})
@@ -146,7 +146,7 @@ func TestTipClaimIsExclusive(t *testing.T) {
 
 func TestTipDoesNotFollowDanglingSymlink(t *testing.T) {
 	dir := t.TempDir()
-	a := &app{world: plugins.World{StateDir: dir}}
+	a := &app{reg: plugins.NewRegistry(nil), world: plugins.World{StateDir: dir}}
 	if err := os.Mkdir(filepath.Join(dir, "told"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestTipStorageFailureStillShowsTip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "told"), []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{world: plugins.World{StateDir: dir}}
+	a := &app{reg: plugins.NewRegistry(nil), world: plugins.World{StateDir: dir}}
 	if !a.firstTime("kubectl-question") {
 		t.Fatal("tip suppressed without saving its marker")
 	}
@@ -177,7 +177,7 @@ func TestTipStorageFailureStillShowsTip(t *testing.T) {
 
 func TestSwitchReportNotesIgnoreStandaloneDescriptions(t *testing.T) {
 	var out bytes.Buffer
-	a := &app{home: "/home/user", stderr: &out, width: 96}
+	a := &app{reg: plugins.NewRegistry(nil), home: "/home/user", stderr: &out, width: 96}
 	profile, region := "local", "eu-west-1"
 	a.printChanges(&plan{}, []terminal.Change{
 		{Name: "AWS_PROFILE", New: &profile, From: "aws.profile"},

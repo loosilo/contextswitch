@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" role="img" aria-label="contextswitch: one name switches the whole terminal">
+<style>
+text { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 17px; fill: #101418 }
+.soft { fill: #59636e }
+@keyframes move { 0%, 30% { transform: translateX(0) } 36%, 86% { transform: translateX(60px) } 92%, 100% { transform: translateX(0) } }
+@keyframes one { 0%, 31% { opacity: 1 } 34%, 88% { opacity: 0 } 91%, 100% { opacity: 1 } }
+@keyframes two { 0%, 31% { opacity: 0 } 34%, 88% { opacity: 1 } 91%, 100% { opacity: 0 } }
+.dot { animation: move 9s cubic-bezier(.6, 0, .2, 1) infinite }
+.one { animation: one 9s linear infinite } .two { animation: two 9s linear infinite }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none; transform: translateX(60px) } .one { animation: none; opacity: 0 } .two { animation: none; opacity: 1 } }
+</style>
+<g stroke="#c9d1d9" stroke-width="9" stroke-linecap="round"><path d="M44 128h52M100 160h52"/></g>
+<circle cx="126" cy="128" r="12" fill="#0086a8"/>
+<text x="40" y="236" style="font: 700 58px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; letter-spacing: -1.6px">contextswitch</text>
+<text x="42" y="282" class="soft" style="font: 400 24px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">One name switches the whole terminal.</text>
+<rect x="548" y="40" width="612" height="320" rx="14" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="580" y="86"><tspan class="soft">$ </tspan>coswitch use</text>
+<text x="734" y="86" class="one" font-weight="700">shop</text>
+<text x="734" y="86" class="two" font-weight="700" opacity="0">client-a</text>
+<text x="580" y="140" class="soft">API_URL</text>
+<path d="M716 134H776" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="716" cy="134" r="8" fill="#0086a8" style="animation-delay: 0.00s"/>
+<text x="812" y="140" class="one" style="animation-delay: 0.00s">localhost:4000</text>
+<text x="812" y="140" class="two" opacity="0" style="animation-delay: 0.00s">staging.client-a.test</text>
+<text x="580" y="178" class="soft">DB_PASSWORD</text>
+<path d="M716 172H776" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="716" cy="172" r="8" fill="#0086a8" style="animation-delay: 0.09s"/>
+<text x="812" y="178" class="one" style="animation-delay: 0.09s">••••••</text>
+<text x="812" y="178" class="two" opacity="0" style="animation-delay: 0.09s">••••••</text>
+<text x="580" y="216" class="soft">git</text>
+<path d="M716 210H776" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="716" cy="210" r="8" fill="#0086a8" style="animation-delay: 0.18s"/>
+<text x="812" y="216" class="one" style="animation-delay: 0.18s">ada@home.example</text>
+<text x="812" y="216" class="two" opacity="0" style="animation-delay: 0.18s">ada@client-a.example</text>
+<text x="580" y="254" class="soft">node</text>
+<path d="M716 248H776" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="716" cy="248" r="8" fill="#0086a8" style="animation-delay: 0.27s"/>
+<text x="812" y="254" class="one" style="animation-delay: 0.27s">26</text>
+<text x="812" y="254" class="two" opacity="0" style="animation-delay: 0.27s">22</text>
+<text x="580" y="292" class="soft">terraform</text>
+<path d="M716 286H776" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="716" cy="286" r="8" fill="#0086a8" style="animation-delay: 0.36s"/>
+<text x="812" y="292" class="one soft" style="animation-delay: 0.36s">not set</text>
+<text x="812" y="292" class="two" opacity="0" style="animation-delay: 0.36s">staging</text>
+<text x="580" y="330" class="soft">your tool</text>
+<path d="M716 324H776" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="716" cy="324" r="8" fill="#0086a8" style="animation-delay: 0.45s"/>
+<text x="812" y="330" class="one soft" style="animation-delay: 0.45s">not set</text>
+<text x="812" y="330" class="two" opacity="0" style="animation-delay: 0.45s">client-a</text>
+</svg>

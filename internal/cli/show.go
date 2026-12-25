@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -78,20 +79,17 @@ func (a *app) rows(p *plan) []settingRow {
 		}
 		out = append(out, r)
 	}
-	a.reg.Each(p.settings, func(_ plugins.Plugin, _ plugins.Key, full string) {
-		if _, ok := p.settings[full]; ok {
-			add(full)
-		}
-	})
+	for _, key := range a.written(p) {
+		add(key)
+	}
 	return out
 }
 
 func (a *app) printRows(p *plan) {
 	rows := a.rows(p)
-	kubeContext, savedContext := p.settings["kubernetes.context"], p.saved["kubernetes.context"]
 	var cols [][2]string
 	for _, r := range rows {
-		left := fmt.Sprintf("%-22s %s", r.Key, a.word(r.Key, r.Value, kubeContext))
+		left := fmt.Sprintf("%-22s %s", a.reg.Said(r.Key), a.word(r.Key, r.Value, p.settings))
 		var notes []string
 		if r.Written != "" {
 			notes = append(notes, "= "+r.Written)
@@ -101,9 +99,9 @@ func (a *app) printRows(p *plan) {
 		}
 		switch {
 		case r.From != "":
-			notes = append(notes, "from "+r.From+", saved: "+a.word(r.Key, r.Saved, savedContext))
+			notes = append(notes, "from "+r.From+", saved: "+a.word(r.Key, r.Saved, p.saved))
 		case r.Changed:
-			notes = append(notes, "changed here, saved: "+a.word(r.Key, r.Saved, savedContext))
+			notes = append(notes, "changed here, saved: "+a.word(r.Key, r.Saved, p.saved))
 		}
 		cols = append(cols, [2]string{left, strings.Join(notes, ", ")})
 	}
@@ -132,6 +130,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	}
 	drift := a.state.Drift(a.lookup)
 	outranked := a.outranked(p)
+	overrides := a.overridden(p)
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
 		if !c.removed {
@@ -144,9 +143,13 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 			changed[k] = a.shown(p.raw, k)
 		}
 		out := map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
-			"settings": a.rows(p), "lanes": laneRows(f), "drift": append(drift, fileDrift...)}
-		if len(outranked) > 0 {
-			out["outranked"] = outranked
+			"settings": a.rows(p), "lanes": a.laneRows(p), "drift": append(drift, fileDrift...)}
+		if all := slices.Concat(outranked, slices.Concat(slices.Collect(maps.Values(overrides))...)); len(all) > 0 {
+			slices.Sort(all)
+			out["outranked"] = all
+		}
+		if len(p.effect.Missing) > 0 {
+			out["missing"] = p.effect.Missing
 		}
 		return a.json(out)
 	}
@@ -159,7 +162,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	}
 	fmt.Fprintln(a.stderr, head)
 	a.printRows(p)
-	if l := laneSources(f); l != "" {
+	if l := a.laneSources(p); l != "" {
 		fmt.Fprintln(a.stderr, "  lanes: "+l)
 	}
 	if verbose {
@@ -187,7 +190,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		a.columns(rows)
 	}
 	for _, d := range drift {
-		if slices.Contains(outranked, d) && !a.state.Sets(d) {
+		if (slices.Contains(outranked, d) || slices.ContainsFunc(slices.Collect(maps.Values(overrides)), func(names []string) bool { return slices.Contains(names, d) })) && !a.state.Sets(d) {
 			continue // use unsets it rather than setting it again: told below
 		}
 		fmt.Fprintf(a.stderr, "%s %s was changed outside coswitch. `coswitch use %s` sets it again.\n", a.paint("31", "✗"), d, terminal.Quote(f.Context))
@@ -195,7 +198,16 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	for _, d := range fileDrift {
 		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), d)
 	}
+	for _, key := range sortedKeys(p.effect.Missing) {
+		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), p.effect.Missing[key])
+	}
 	a.printOutranked(p, outranked, drift)
+	for _, key := range slices.Sorted(maps.Keys(overrides)) {
+		for _, name := range overrides[key] {
+			fmt.Fprintf(a.stderr, "%s %s can override %s.\n", a.paint("31", "✗"), name, a.reg.Label(key))
+		}
+		fmt.Fprintln(a.stderr, "  To fix: unset "+strings.Join(overrides[key], " "))
+	}
 	return nil
 }
 
@@ -249,6 +261,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	sim.Push(f)
 	changes := sim.Apply(p.vars(), p.dirs(), a.lookup)
 	files := a.fileChanges(terminalID(), p.effect.Files)
+	p.kubeIs = a.kubeAgain(p, files)
 	if asJSON {
 		var vs []map[string]any
 		for _, c := range changes {
@@ -328,11 +341,11 @@ func (a *app) listKeys() error {
 			if a.width > 4 {
 				changes = wrapWords(changes, a.width-4) // a long list breaks between names
 			}
-			rows = append(rows, [2]string{fmt.Sprintf("%-22s %s", full, val), k.Help}, [2]string{"", changes})
+			rows = append(rows, [2]string{fmt.Sprintf("%-22s %s", a.reg.Said(full), val), k.Help}, [2]string{"", changes})
 		}
 		a.columns(rows)
 	}
-	fmt.Fprintln(a.stderr, "\n* changed in this terminal. In values, ${kubernetes.namespace} is another setting and ${HOME} a variable.")
+	fmt.Fprintln(a.stderr, "\n* changed in this terminal. In values, ${git.email} is another setting and ${HOME} a variable.")
 	return nil
 }
 
@@ -364,7 +377,7 @@ func (a *app) listCmd() *cobra.Command {
 				return a.json(out)
 			}
 			if len(a.cfg.Order) == 0 {
-				fmt.Fprintf(a.stderr, "No contexts in %s yet. `coswitch discover` creates them from your AWS accounts; `coswitch edit` opens the file.\n", a.short(a.cfg.Path))
+				fmt.Fprintf(a.stderr, "No contexts in %s yet; %s\n", a.short(a.cfg.Path), a.firstContextHint())
 				return nil
 			}
 			var rows [][2]string

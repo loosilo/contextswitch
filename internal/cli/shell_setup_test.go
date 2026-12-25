@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,7 @@ func TestBashSourceCheckIgnoresNonSourcingText(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, ".bash_profile"), []byte(text+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if (&app{home: home}).bashSourcesRC() {
+			if (&app{reg: plugins.NewRegistry(nil), home: home}).bashSourcesRC() {
 				t.Fatal("non-sourcing text suppressed the warning")
 			}
 		})

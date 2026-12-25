@@ -1,0 +1,66 @@
+# Two plain AWS profiles and no SSO, then only kubectl beside an AWS CLI version 1: init, doctor and
+# edit lead to a first context of one's own, and doctor passes.
+terminal -tty zsh first.sh '[Y/n]' y 'keeps it): ' ''
+stdout '^first context works in zsh$'
+terminal -tty bash first.sh '[Y/n]' y 'keeps it): ' ''
+stdout '^first context works in bash$'
+env ONLY=kubectl
+terminal -tty zsh first.sh '[Y/n]' y 'keeps it): ' ''
+stdout '^first context works in zsh$'
+
+-- first.sh --
+set -e
+if [ -n "$ZSH_VERSION" ]; then shell=zsh; else shell=bash; fi
+export HOME="$WORK/first-$shell$ONLY" ZDOTDIR="$WORK/first-$shell$ONLY" XDG_STATE_HOME="$WORK/first-$shell$ONLY/state" SHELL=/bin/$shell
+mkdir -p "$HOME/.aws" "$HOME/.kube" "$HOME/bin"
+# Stand-ins, so that doctor's answer does not depend on what this machine has installed.
+printf '#!/bin/sh\necho Client Version: v1.37.2\n' > "$HOME/bin/kubectl"
+if [ "$ONLY" = kubectl ]; then
+  printf '#!/bin/sh\necho aws-cli/1.32.0\n' > "$HOME/bin/aws"
+  chmod +x "$HOME/bin/aws"
+else
+  cp "$WORK/aws-config" "$HOME/.aws/config"
+fi
+chmod +x "$HOME/bin/kubectl"
+export PATH="$HOME/bin:$PATH"
+cp "$WORK/kubeconfig" "$HOME/.kube/config"
+coswitch init
+file="$HOME/.config/coswitch/config.yaml"
+
+# set -e: doctor must pass.
+report=$(coswitch doctor)
+printf '%s\n' "$report"
+printf '%s\n' "$report" | grep -Fx 'next: no contexts yet; run `coswitch` and press +, or run `coswitch edit`'
+case $report in *SSO*) exit 8 ;; esac
+if [ "$ONLY" != kubectl ]; then
+  printf '%s\n' "$report" | grep -Fx 'ok  2 AWS profiles in ~/.aws/config'
+fi
+
+# Saved unchanged, the starter file leaves the one init wrote as it was.
+EDITOR=true coswitch edit
+printf 'contexts: {}\n' | cmp - "$file"
+
+EDITOR="sh $WORK/uncomment.sh" coswitch edit --yes
+coswitch use my-context
+if [ "$ONLY" = kubectl ]; then
+  [ -z "$AWS_PROFILE" ]
+else
+  [ "$AWS_PROFILE" = demo-shop ]
+fi
+grep -q 'current-context: demo-shop' "${KUBECONFIG%%:*}"
+echo "first context works in $shell"
+
+-- uncomment.sh --
+sed '/^  # my-context:$/,/^  #$/s/^  # /  /' "$1" > "$1.new" && mv "$1.new" "$1"
+-- aws-config --
+[profile demo-shop]
+[profile demo-data]
+-- kubeconfig --
+apiVersion: v1
+kind: Config
+current-context: demo-shop
+clusters: [{name: demo, cluster: {server: "https://127.0.0.1:6443"}}]
+users: [{name: demo, user: {}}]
+contexts:
+- {name: demo-shop, context: {cluster: demo, user: demo}}
+- {name: demo-data, context: {cluster: demo, user: demo}}

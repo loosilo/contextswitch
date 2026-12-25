@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/config"
-	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
@@ -22,8 +22,10 @@ type plan struct {
 	settings config.Settings // with ${...} filled in
 	effect   plugins.Effect
 	input    *plugins.Input
-	resolve  func(string) (string, error)
-	cd       *folderMove // set by a switch that enters the context's folder
+	reg      *plugins.Registry
+	asIs     func(string) bool // of a quiet plan: whether a value a script was given is in a secret's variable here
+	kubeIs   string            // where kubectl is again, leaving a terminal that had no cluster
+	cd       *folderMove       // set by a switch that enters the context's folder
 }
 
 // folderMove is the terminal going into a context's folder.
@@ -42,6 +44,22 @@ func (a *app) planHere(f terminal.Frame) (*plan, error) {
 	return a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
 }
 
+// inSecretHere says whether a value is in a variable of this terminal that coswitch set and that is named
+// like a secret. When such a variable was changed since, nobody can tell, and the answer is yes.
+func (a *app) inSecretHere(value string) bool {
+	value = strings.TrimSpace(value)
+	drift := a.state.Drift(a.lookup)
+	for name := range a.state.Applied {
+		if !sensitiveVar(name, a.state.HoldsSecret(name)) || !a.state.Sets(name) {
+			continue
+		}
+		if have, _ := a.lookup(name); slices.Contains(drift, name) || strings.Contains(have, value) {
+			return true
+		}
+	}
+	return false
+}
+
 // planQuiet is planHere for saying what the terminal has: it runs no plugin of the person's and reads
 // no secret, either of which may ask for something.
 func (a *app) planQuiet(f terminal.Frame) (*plan, error) {
@@ -53,11 +71,16 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	if err := a.load(); err != nil {
 		return nil, err
 	}
-	p := &plan{frame: f, saved: config.Settings{}, resolve: a.reg.Resolve}
+	p := &plan{frame: f, saved: config.Settings{}, reg: a.reg}
 	if f.Context != "" {
 		ctx, s, err := a.cfg.Resolve(f.Context)
 		if err != nil {
 			return nil, fmt.Errorf("%v (`coswitch list` shows the contexts)", err)
+		}
+		for name := f.Context; name != ""; name = a.cfg.Contexts[name].Extends {
+			if a.stopped[name] != nil {
+				return nil, a.stopped[name]
+			}
 		}
 		p.context, p.saved = ctx, s
 	}
@@ -67,7 +90,11 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		return nil, inContext(f.Context, a.expandError(f, err))
 	}
 	p.settings = s
+	if len(quiet) > 0 && quiet[0] {
+		p.asIs = a.inSecretHere
+	}
 	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input.Quiet = len(quiet) > 0 && quiet[0]
 	p.input.Secret, p.input.Now = p.sensitive, a.inputNow(base)
 	p.input.Owner = func(key string) string { return a.owner(f, key) }
 	p.input.AWSProfileBackup = a.awsProfileBackupSession
@@ -81,23 +108,9 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 			return nil, inContext(f.Context, a.scrub(p, err))
 		}
 	}
-	if context, _, managed := p.plannedKube(); managed && context == "" {
-		owned := (plugins.Kubernetes{}).Kubeconfig(p.input)
-		for _, v := range p.effect.Vars {
-			unsafe := false
-			switch v.Name {
-			case "KUBECONFIG":
-				unsafe = v.Value == nil || *v.Value != owned
-			case "KUBERNETES_MASTER", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT":
-				unsafe = v.Value != nil && *v.Value != ""
-			}
-			if unsafe {
-				repair := "leave it out of what you type"
-				if owner := a.owner(f, v.From); owner != "" {
-					repair = "remove it with `coswitch edit " + shellWord(owner) + "`"
-				}
-				return nil, inContext(f.Context, fmt.Errorf("kubectl is none here, so %s must go: it could select a cluster\n%s", v.From, repair))
-			}
+	for _, part := range a.parts() {
+		if err := part.check(p); err != nil {
+			return nil, inContext(f.Context, err)
 		}
 	}
 	return p, nil
@@ -262,20 +275,4 @@ func (a *app) parseAssignments(args []string) (config.Settings, []string, error)
 		out[full] = v
 	}
 	return out, order, nil
-}
-
-// plannedKube includes an owned empty config: it deliberately blocks shared-file fallback.
-func (p *plan) plannedKube() (context, namespace string, ok bool) {
-	file := (plugins.Kubernetes{}).Kubeconfig(p.input)
-	for _, f := range p.effect.Files {
-		if f.Path == file {
-			if context, namespace, ok = kube.CurrentOf(f.Data); ok {
-				if context != "" && namespace == "" {
-					namespace = "default"
-				}
-				return context, namespace, true
-			}
-		}
-	}
-	return "", "", false
 }

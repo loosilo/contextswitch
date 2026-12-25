@@ -15,7 +15,7 @@ stdout '^== kube-alone aws=staging kube=staging-cluster/payments env=dev prompt=
 stdout '^  staging-cluster, namespace payments → staging-cluster, namespace default$'
 
 # each lane says where its value came from
-stdout '^  lanes: aws by hand; kubectl by hand; variables and folder from acme-dev$'
+stdout '^  lanes: aws by hand; kubectl by hand; variables from acme-dev$'
 
 # put back, one lane and then all
 stdout '^aws is back to dev, as saved in acme-dev \(was staging\).$'
@@ -24,7 +24,7 @@ stdout '^== reset aws=dev kube=dev-cluster/orders env=dev prompt=acme-dev$'
 
 # take a lane from another context
 stdout '^Took kubectl from acme-staging, in this terminal only.\n  dev-cluster, namespace orders → staging-cluster, namespace payments$'
-stdout '^  lanes: kubectl from acme-staging; aws, variables and folder from acme-dev$'
+stdout '^  lanes: kubectl from acme-staging; variables and aws from acme-dev$'
 stdout '^== took aws=dev kube=staging-cluster/payments env=dev prompt=acme-dev\*$'
 
 # a lane from a production context asks why; without an answer nothing changes
@@ -33,7 +33,7 @@ stdout '^== refused exit=1$'
 stdout '^== state aws=dev kube=staging-cluster/payments env=dev prompt=acme-dev\*$'
 stdout '^Took aws from acme-prod, in this terminal only.\n  dev → prod$'
 stdout '^== prod aws=prod kube=staging-cluster/payments env=dev prompt=acme-dev\*!$'
-stdout '^  lanes: aws from acme-prod; kubectl from acme-staging; variables and folder from acme-dev$'
+stdout '^  lanes: aws from acme-prod; kubectl from acme-staging; variables from acme-dev$'
 
 # the mix saves as a new context, guarded because a lane came from production
 stdout '^Created context acme-mix in ~/.config/coswitch/config.yaml:$'
@@ -43,7 +43,7 @@ stdout '^== saved acme-mix acme-mix!$'
 grep '^  acme-mix:$' home/.config/coswitch/config.yaml
 grep '^    confirm: true$' home/.config/coswitch/config.yaml
 grep '^    extends: acme-dev$' home/.config/coswitch/config.yaml
-grep '^      profile: prod$' home/.config/coswitch/config.yaml
+grep '^    aws: prod$' home/.config/coswitch/config.yaml
 # a mix of unguarded contexts is not guarded
 stdout '^== saved acme-ks acme-ks$'
 grep '^    extends: acme-dev$' ks.txt
@@ -52,8 +52,8 @@ grep '"reason":"check a bill"' home/.local/state/coswitch/history.jsonl
 
 # what cannot be done says why, and leaves the terminal as it was
 terminal zsh errors.sh
-stdout '^coswitch: the variables lane comes only with a whole context in this version\n`coswitch list` shows the contexts, and `coswitch use` with one of them brings every lane$'
-stdout '^coswitch: "nothing" is not a lane you can switch alone; the lanes are aws and kubectl\n`coswitch lane --help` says more$'
+stdout '^coswitch: acme-staging sets nothing for variables, so there is nothing to take; `coswitch show acme-staging` lists what it sets$'
+stdout '^coswitch: "nothing" is not a lane; the lanes are variables, git, .*\n`coswitch plugin` lists them$'
 stdout '^coswitch: no context "acme-dve" in ~/.config/coswitch/config.yaml. Did you mean acme-dev\?$'
 stdout '^coswitch: acme-dev: aws.profile: ~/.aws/config has no profile "nope".\n`coswitch set aws.profile` lists the profiles to pick from$'
 stdout '^coswitch: acme-dev: kubernetes.context: no kube context "nope" in ~/.kube/config\n`coswitch set kubernetes.context` lists the kube contexts to pick from$'
@@ -94,7 +94,7 @@ stdout -count=1 '^  kubernetes.namespace: payments-own$'
 grep '^      namespace: payments-own$' own-override.txt
 stdout '^== own-bare kube=own-cluster/payments-own$'
 ! grep namespace own-left-out.txt
-grep '^      context: own-cluster$' own-left-out.txt
+grep '^    kubernetes: own-cluster$' own-left-out.txt
 
 -- lanes.sh --
 cat more-profiles.ini >> ~/.aws/config

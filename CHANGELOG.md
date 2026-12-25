@@ -4,11 +4,75 @@ Every release of coswitch, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.2.0] - 2026-12-25
+
+A context is whatever a piece of work needs, and every tool is a plugin.
+
+### Added
+
+- Any tool can be a lane of a context. `coswitch plugin new heroku --sets HEROKU_APP` is all it takes,
+  and `heroku: acme-staging` in a context then switches it, checked, taken and put back like the rest.
+  `coswitch plugin` lists every lane.
+- Terraform and OpenTofu, gcloud, Azure, the GitHub CLI, Pulumi, Postgres and Claude Code are lanes
+  already.
+- One value needs one line: `docker: colima`, `node: "22"`, `git: ada@work.example`, and
+  `API_URL: https://...` directly in a context.
+- `lane` and `take` work with every lane, variables included: `coswitch take variables acme-staging`.
+- `coswitch diff` shows what differs between two contexts, their folder, `confirm` and `expires` included.
+- A plugin of yours comes before one coswitch brings with the same name. One whose file can't be read is told
+  by `coswitch plugin` and `coswitch doctor`, and stops only the contexts that use it.
+- A context can say `variables:` and `kubectl:`, the names coswitch itself uses for those lanes.
+- `null` on a lane leaves out all that the parent context says about it: `git: null`.
+- `lane`, `take` and `reset` complete lanes, and `lane` the values to pick from, on Tab.
+- A git identity can have its own SSH key, `git.ssh_key`: git then offers that key and no other, whatever
+  `~/.ssh/config` names.
+- A switch to something that isn't on this machine says so: a Docker context, a gcloud configuration, a
+  Postgres service, a tool's folder. `coswitch show`, `doctor` and the screen say it too. `check:` does it for
+  a tool of yours.
+- Variables a tool listens to before its lane, such as `GH_TOKEN`, `DOCKER_HOST` or `ANTHROPIC_API_KEY`, are
+  put aside by the switch and come back with `coswitch off`. `unsets:` does it for a tool of yours.
+- On the screen, a value no context has can be typed for one lane. Nothing is chosen there before you choose it.
+- [Docs](docs/README.md) and [examples](examples), each checked against the program, with
+  [a page](docs/troubleshooting.md) for when something fails and for updating or removing coswitch.
+
+### Changed
+
+- **A context touches only what it names.** One that says nothing about kubectl now leaves kubectl as it
+  was. To ask for no cluster at all, write `kubernetes: ""`: it holds whatever namespace the context has.
+- **A value given to `coswitch lane` is all the lane then has.** `coswitch lane git ada@work.example` no longer
+  keeps the name and SSH key the context had, and says what it cleared.
+- A lane taken from a context with `confirm: true` keeps its mark, and its question when saved, after one of
+  its values is changed.
+- `${context}` in a lane taken from another context is that context's name.
+- A setting is masked when a variable it sets is named like a secret, whatever the setting is called.
+- Run without the shell function, as in a script, `coswitch use` points to `coswitch run`.
+- Here shows your contexts, each a number key away, from the first time you open it.
+- On Here, `l` switches any lane alone, in place of `a` and `k`, and the form can add every lane there is.
+- The form shows what you type and asks nothing when a value is plainly no secret: a web address, a word, a path.
+  It hides and asks about the rest, and Tab keeps any value secret.
+- A value counts as production when every context that uses it has `confirm: true`, or its name says so.
+- `coswitch client-a`, with a context's name, says how to switch to it.
+- Settings are shown in the order the context's file has them.
+- `coswitch doctor` checks a tool only when something here uses it.
+- With no context yet, `coswitch doctor` says how to make the first one. From the empty file `init`
+  writes, `coswitch edit` opens an example made from what your machine has.
+- Profiles that are only in `~/.aws/credentials` can be picked and switched to, like those in
+  `~/.aws/config`.
+- On a Mac, the installer tells bash users which login file has to load `~/.bashrc`.
+
+### Fixed
+
+- The installer no longer refuses a genuine release because the GitHub CLI is too old to check it. Below
+  2.62 it says so, and checks the checksum only.
+- `coswitch discover` reads the errors of newer AWS CLI versions. With 2.34.0 to 2.34.24 a role that
+  may not list clusters was reported as a failure instead of skipped, later versions could show a
+  detail such as `clusterName` as the reason, and a `cli_error_format` setting hid the error.
+
 ## [0.1.0] - 2026-12-25
 
-The first release, for macOS (Intel, Apple silicon) and Linux (x86-64, ARM64), in zsh and bash. Tested
-with [Floci](https://github.com/floci-io/floci), a stand-in for AWS; this version has not been run
-against real AWS.
+The first release, for macOS (Intel, Apple silicon) and Linux (x86-64, ARM64), in zsh and bash.
 
 ### Added
 
@@ -20,4 +84,5 @@ against real AWS.
 - A context can also set a namespace, language versions, a virtualenv, a git identity, a Docker
   context, variables, keychain secrets and a folder, and ask why before you switch to it.
 
+[0.2.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.0
 [0.1.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.1.0

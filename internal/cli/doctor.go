@@ -8,23 +8,28 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/loosilo/contextswitch/internal/aws"
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/kube"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/spf13/cobra"
 )
 
 func (a *app) doctorCmd() *cobra.Command {
 	return &cobra.Command{
-		Use: "doctor", Short: "Check shell setup, AWS CLI v2, SSO sign-ins and kubectl",
-		Long: `Check the binary on PATH, the function in this shell, the rc line, AWS CLI v2,
-SSO token expiry and kubectl. Print the report and repair commands to stdout.
-Nothing is changed or signed in. Exit status is 0 when all checks pass,
-1 when anything is missing.`,
+		Use: "doctor", Short: "Check the shell setup, your plugins and the tools you use",
+		Long: `Check the binary on PATH, the function in this shell, the rc line and your own
+plugins. Check a tool only when something here needs it: the AWS CLI and its
+sign-ins when ~/.aws/config uses SSO, kubectl when a kubeconfig or a context
+does. Print the report and repair commands to stdout, and with no contexts yet,
+how to make the first. Nothing is changed or signed in.
+Exit status is 0 when all checks pass, 1 when anything is missing.`,
 		Example: "  coswitch doctor",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -40,6 +45,9 @@ Nothing is changed or signed in. Exit status is 0 when all checks pass,
 				if fix != "" {
 					fmt.Fprintln(a.stdout, "    run: "+fix)
 				}
+			}
+			if cfg, err := config.Load(config.DefaultPath(a.home)); err == nil && cfg.Exists && len(cfg.Order) == 0 {
+				fmt.Fprintln(a.stdout, "next: no contexts yet; "+a.firstContextHint())
 			}
 			if failed {
 				return exitError(1)
@@ -74,10 +82,63 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		func() (bool, string, string) { exe, err := os.Executable(); return binaryCheck(exe, err) },
 		a.functionCheck,
 		a.rcCheck,
-		func() (bool, string, string) { return toolCheck(ctx, "aws", "--version") },
-		func() (bool, string, string) { return toolCheck(ctx, "kubectl", "version", "--client") },
+	}
+	for _, problem := range a.reg.Problems {
+		checks = append(checks, func() (bool, string, string) {
+			fix := "${EDITOR:-vi} " + terminal.Quote(problem.Path)
+			if problem.Rename {
+				fix = ""
+			}
+			return false, "plugin " + a.shortValue(problem.Error()), fix
+		})
+	}
+	if contexts, err := config.Load(config.DefaultPath(a.home)); err == nil {
+		said := map[string]bool{} // once, not again for each context that extends it
+		for _, name := range contexts.Order {
+			_, s, err := contexts.Resolve(name)
+			if err != nil {
+				continue
+			}
+			in := &plugins.Input{Settings: s, World: a.world, Base: a.state.BaseLookup(a.lookup), Secret: func(key string) bool { return a.sensitive(s, key) }}
+			for _, key := range sortedKeys(s) {
+				plugin, setting, _ := strings.Cut(key, ".")
+				c, ok := a.reg.Get(plugin).(plugins.Checker)
+				if !ok || len(config.Refs(s[key])) > 0 {
+					continue
+				}
+				if why := plugin + ": " + s[key]; !said[why] {
+					said[why] = true
+					if why := c.Missing(in, setting); why != "" {
+						checks = append(checks, func() (bool, string, string) { return false, "context " + name + ": " + why, "" })
+					}
+				}
+			}
+		}
 	}
 	cfg, err := aws.Load(a.home)
+	kubes := a.kubeContexts()
+	// Only what runs the AWS CLI needs it: SSO sign-ins and discover need version 2, and an EKS
+	// cluster's sign-in runs whichever version there is. A profile with keys switches without it.
+	needsV2 := err != nil || usesSSO(cfg)
+	signsIn := awsContext(kubes)
+	needsKubectl := len(kubes.Order) > 0
+	if contexts, err := config.Load(config.DefaultPath(a.home)); err == nil {
+		for _, c := range contexts.Contexts {
+			for key := range c.Settings {
+				needsKubectl = needsKubectl || strings.HasPrefix(key, "kubernetes.")
+			}
+		}
+	}
+	// A tool nothing here needs is not spoken of.
+	switch {
+	case needsV2:
+		checks = append(checks, func() (bool, string, string) { return toolCheck(ctx, "aws", "--version") })
+	case signsIn != "":
+		checks = append(checks, func() (bool, string, string) { return signInCheck(ctx, signsIn) })
+	}
+	if needsKubectl {
+		checks = append(checks, func() (bool, string, string) { return toolCheck(ctx, "kubectl", "version", "--client") })
+	}
 	if err != nil {
 		return append(checks, func() (bool, string, string) {
 			return false, fmt.Sprintf("read AWS config: %v", err), "${EDITOR:-vi} " + terminal.Quote(aws.ConfigPath(a.home))
@@ -98,12 +159,34 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 			}
 		}
 	}
-	checks = append(checks, func() (bool, string, string) {
-		if len(logins) == 0 {
-			return false, "no AWS SSO sessions configured", "aws configure sso"
+	// SSO is only spoken of to someone whose AWS config uses it.
+	broken := false
+	for _, name := range cfg.Order {
+		session := cfg.Profiles[name].Session
+		if session == "" || cfg.Sessions[session] != nil {
+			continue
 		}
-		return true, "AWS SSO sessions configured", ""
-	})
+		broken = true
+		checks = append(checks, func() (bool, string, string) {
+			return false, fmt.Sprintf("AWS profile %s uses SSO session %s, which %s does not define", name, session, a.short(cfg.Path)), "aws configure sso-session"
+		})
+	}
+	switch {
+	case len(logins) > 0:
+		checks = append(checks, func() (bool, string, string) { return true, "AWS SSO sessions configured", "" })
+	case !broken && len(cfg.Order) > 0:
+		checks = append(checks, func() (bool, string, string) {
+			n := len(cfg.Order)
+			var files []string
+			if slices.ContainsFunc(cfg.Order, func(name string) bool { return !cfg.Profiles[name].CredentialsOnly }) {
+				files = append(files, a.short(cfg.Path))
+			}
+			if slices.ContainsFunc(cfg.Order, func(name string) bool { return cfg.Profiles[name].CredentialsOnly }) {
+				files = append(files, a.short(aws.CredentialsPath(a.home)))
+			}
+			return true, fmt.Sprintf("%d AWS %s in %s", n, plural(n, "profile", "profiles"), strings.Join(files, " and ")), ""
+		})
+	}
 	names := make([]string, 0, len(logins))
 	for key := range logins {
 		names = append(names, key)
@@ -113,6 +196,49 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		checks = append(checks, func() (bool, string, string) { return tokenCheck(a.home, key, labels[key], logins[key], time.Now()) })
 	}
 	return checks
+}
+
+func installed(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
+func usesSSO(cfg *aws.Config) bool {
+	for _, p := range cfg.Profiles {
+		if p.Session != "" || p.StartURL != "" {
+			return true
+		}
+	}
+	return len(cfg.Sessions) > 0
+}
+
+// awsContext is the first kube context whose user runs plain `aws`, as an EKS cluster's does, or
+// "". An aws named by path is left to kubectl: doctor starts nothing because a kubeconfig says so.
+func awsContext(files kube.Files) string {
+	for _, name := range files.Order {
+		run, _ := files.Users[files.Contexts[name].User]["exec"].(map[string]any)
+		if run["command"] == "aws" {
+			return name
+		}
+	}
+	return ""
+}
+
+// signInCheck runs the aws that cluster sign-ins run. Any version can sign in.
+func signInCheck(ctx context.Context, kubeContext string) (bool, string, string) {
+	ctx, cancel := context.WithTimeout(ctx, toolLimit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "aws", "--version")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return true, "aws: " + strings.Join(strings.Fields(string(out)), " "), ""
+	}
+	fix := "aws --version"
+	if !installed("aws") {
+		fix = installTool("aws")
+	}
+	return false, "aws: missing or unusable; kube context " + kubeContext + " signs in with it", fix
 }
 
 func binaryCheck(exe string, exeErr error) (bool, string, string) {
@@ -193,9 +319,11 @@ func (a *app) rcCheck() (bool, string, string) {
 	}
 }
 
+// toolLimit is how long doctor waits for a tool to say its version.
+const toolLimit = 5 * time.Second
+
 func toolCheck(ctx context.Context, name string, args ...string) (bool, string, string) {
-	const limit = 5 * time.Second
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeout(ctx, toolLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = time.Second // a child of a killed wrapper keeps the output open
@@ -209,7 +337,7 @@ func toolCheck(ctx context.Context, name string, args ...string) (bool, string, 
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		run := name + " " + strings.Join(args, " ")
-		return false, fmt.Sprintf("%s: `%s` timed out after %.0f seconds; a first start can be slow, so run coswitch doctor again", name, run, limit.Seconds()), "time " + run
+		return false, fmt.Sprintf("%s: `%s` timed out after %.0f seconds; a first start can be slow, so run coswitch doctor again", name, run, toolLimit.Seconds()), "time " + run
 	}
 	description := name + ": missing or unusable"
 	if name == "aws" {

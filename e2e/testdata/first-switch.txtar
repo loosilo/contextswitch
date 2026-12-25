@@ -17,23 +17,18 @@ COSWITCH_PID=00001 exec "$WORLD/bin/coswitch" "$@"
 -- home/.config/coswitch/config.yaml --
 contexts:
   demo:
-    env:
-      APP_ENV: development
+    APP_ENV: development
     git:
       name: Example Developer
       email: developer@example.com
 -- first-switch.out --
 Switched to demo
-  git.name   Example Developer
-  git.email  developer@example.com
   APP_ENV    development
-  AWS        not set
-  kubectl    none  was rancher-desktop
+  git name   Example Developer
+  git        developer@example.com
 coswitch is off in this terminal; every variable is as it was before.
   - APP_ENV (was development)                         as before coswitch
   - GIT_AUTHOR_EMAIL (was developer@example.com)      as before coswitch
   - GIT_AUTHOR_NAME (was Example Developer)           as before coswitch
   - GIT_COMMITTER_EMAIL (was developer@example.com)   as before coswitch
   - GIT_COMMITTER_NAME (was Example Developer)        as before coswitch
-  - KUBECONFIG (was ~/.local/state/coswitch/kube/00001.yaml)   as before coswitch
-  - ~/.local/state/coswitch/kube/00001.yaml           removed, nothing needs it now

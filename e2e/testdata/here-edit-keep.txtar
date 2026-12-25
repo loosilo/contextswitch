@@ -2,23 +2,23 @@
 # clears it.
 env TERMINAL_COLUMNS=60
 cp home/.config/coswitch/config.yaml before.yaml
-terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter add' '={down}{enter}'
 stdout 'API_TOKEN=••••'
 ! stdout 'zz-|Keep this value secret'
 stdout '^== rc=0 token-is-saved=yes token-is-empty=no$'
 cmp home/.config/coswitch/config.yaml before.yaml
 
-terminal -tty bash form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+terminal -tty bash form.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter add' '={down}{enter}'
 stdout '^== rc=0 token-is-saved=yes token-is-empty=no$'
 cmp home/.config/coswitch/config.yaml before.yaml
 
-terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-typed{enter}' 'Keep this value secret?' '=n' 'enter fill' '={down}{enter}'
+terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-typed{enter}' 'Keep this value secret?' '=n' 'enter add' '={down}{enter}'
 ! stdout 'zz-'
 stdout '^== rc=0 token-is-saved=no token-is-empty=no$'
 grep 'API_TOKEN: zz-typed # mine$' home/.config/coswitch/config.yaml
 
 # backspace erases the whole hidden value: there is no telling how much of it is left
-terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter add' '={down}{enter}'
 stdout '^== rc=0 token-is-saved=no token-is-empty=yes$'
 grep 'API_TOKEN: "" # mine$' home/.config/coswitch/config.yaml
 
@@ -26,13 +26,13 @@ grep 'API_TOKEN: "" # mine$' home/.config/coswitch/config.yaml
 [!keychain] stop
 terminal zsh store.sh
 cp home/.config/coswitch/config.yaml before.yaml
-terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter add' '={down}{enter}'
 stdout '^== rc=0 stored=zz-kept$'
 cmp home/.config/coswitch/config.yaml before.yaml
-terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-new{enter}' 'Keep this value secret?' '=y' 'enter fill' '={down}{enter}'
+terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-new{enter}' 'Keep this value secret?' '=y' 'enter add' '={down}{enter}'
 stdout '^== rc=0 stored=zz-new$'
 ! grep 'zz-' home/.config/coswitch/config.yaml
-terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter add' '={down}{enter}'
 stdout 'Deleted from the (keychain coswitch.keychain-db|Secret Service):\n  form-keep/KEPT_TOKEN/'
 stdout '^== rc=0 stored=$'
 grep 'KEPT_TOKEN: ""' home/.config/coswitch/config.yaml

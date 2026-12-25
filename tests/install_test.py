@@ -66,10 +66,11 @@ class InstallTest(unittest.TestCase):
         (self.release / "checksums.txt").write_text(
             digest + "  " + self.asset + "\n")
 
-    def stub_gh(self, signed_in=True, verifies=True, has_attestation=True):
+    def stub_gh(self, signed_in=True, verifies=True, has_attestation=True, version="2.62.0"):
         """Put a gh in the tools directory that logs `gh attestation verify` and answers."""
         (self.tools / "gh").write_text(
             "#!/bin/sh\n"
+            'if [ "$1" = --version ]; then echo "gh version %s (2024-11-14)"; exit 0; fi\n'
             # `auth status` checks the token online and fails when GitHub cannot be reached, or when
             # another configured host is in a bad state: the installer must not rely on it.
             'if [ "$1 $2" = "auth status" ]; then exit 1; fi\n'
@@ -85,7 +86,7 @@ class InstallTest(unittest.TestCase):
             '    echo "%s" >&2\n'
             "    exit %d\n"
             "fi\n"
-            "exit 2\n" % (1 if signed_in else 0, 1 if has_attestation else 0, self.gh_log, self.gh_log,
+            "exit 2\n" % (version, 1 if signed_in else 0, 1 if has_attestation else 0, self.gh_log, self.gh_log,
                            "verified" if verifies else
                            "Error: HTTP 404: Not Found (https://api.github.com/repos/loosilo/contextswitch/attestations/sha256:0ab1)",
                            0 if verifies else 1))
@@ -220,13 +221,34 @@ class InstallTest(unittest.TestCase):
         self.stub_gh(has_attestation=False)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("gh cannot run `gh attestation verify` (it needs gh 2.49 or newer)", result.stderr)
+        self.assertIn("gh cannot run `gh attestation verify` (it needs gh 2.62 or newer)", result.stderr)
         self.assertIn("not who built it", result.stderr)
         self.assertFalse(self.gh_log.exists())
 
+    def test_a_gh_too_old_to_check_the_release_is_not_asked_and_says_so(self):
+        # These have the command, and refuse a genuine release.
+        for version in ["2.49.0", "2.55.0", "2.61.2", "1.14.0"]:
+            with self.subTest(version):
+                self.stub_gh(verifies=False, version=version)
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("gh %s is too old to check the build (it needs 2.62 or newer)." % version, result.stderr)
+                self.assertNotIn("check your connection", result.stderr)
+                self.assertTrue((self.dest / "coswitch").exists())
+                self.assertFalse(self.gh_log.exists())
+
+    def test_a_newer_gh_is_asked(self):
+        for version in ["2.62.0", "2.100.1", "3.0.0", "DEV"]:
+            with self.subTest(version):
+                self.stub_gh(version=version)
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Verified with gh", result.stderr)
+
     def test_the_reason_lines_fit_80_columns_for_every_case_without_verification(self):
         cases = {"no gh": lambda: None,
-                 "gh too old": lambda: self.stub_gh(has_attestation=False),
+                 "gh too old": lambda: self.stub_gh(version="2.55.10"),
+                 "gh without the command": lambda: self.stub_gh(has_attestation=False),
                  "gh signed out": lambda: self.stub_gh(signed_in=False)}
         for name, setup in cases.items():
             with self.subTest(name):
@@ -294,6 +316,55 @@ class InstallTest(unittest.TestCase):
         result = self.install(COSWITCH_REPO="someone/fork")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.gh_log.read_text().splitlines()[3:], ["--repo", "someone/fork"])
+
+    # init needs coswitch on PATH, which the terminal that ran the installer does not have yet.
+    NEW_TERMINAL = "Then open a new terminal, so that the PATH line takes effect."
+
+    def test_says_to_open_a_new_terminal_before_init_only_after_a_path_line(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr.splitlines()[-2], self.NEW_TERMINAL, result.stderr)
+        result = self.install(PATH=str(self.tools) + ":" + str(self.dest))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("new terminal, so that", result.stderr)
+        self.assertNotIn("export PATH=", result.stderr)
+
+    def as_system(self, system):
+        """Make the installer see this system, with a release file for it."""
+        (self.tools / "uname").write_text(
+            '#!/bin/sh\nif [ "$1" = -s ]; then echo %s; else echo x86_64; fi\n' % system)
+        if not (self.tools / "sha256sum").exists():  # a Mac playing Linux
+            (self.tools / "sha256sum").write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
+            (self.tools / "sha256sum").chmod(0o755)
+        asset = "coswitch_%s_x86_64" % system
+        (self.release / asset).write_bytes(self.binary)
+        (self.release / "checksums.txt").write_text(
+            hashlib.sha256(self.binary).hexdigest() + "  " + asset + "\n")
+
+    def test_bash_on_a_mac_is_told_which_login_file_must_load_bashrc(self):
+        self.as_system("Darwin")
+        for existing, named in [([], ".bash_profile"), ([".profile"], ".profile"),
+                                ([".profile", ".bash_login"], ".bash_login")]:
+            with self.subTest(existing):
+                for name in existing:
+                    (Path(self.home.name) / name).touch()
+                result = self.install(SHELL="/bin/bash")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = result.stderr.splitlines()
+                self.assertIn("A Mac's terminal starts bash with ~/%s, not ~/.bashrc." % named, lines)
+                self.assertEqual(lines[-3], "[ -r ~/.bashrc ] && . ~/.bashrc", result.stderr)
+                self.assertEqual(lines[-2], self.NEW_TERMINAL, result.stderr)
+                self.assertTrue(lines[-1].startswith("Run "), result.stderr)
+                self.assertTrue(all(len(line) <= 80 for line in lines[-5:-1]), lines)
+
+    def test_no_login_file_advice_for_zsh_or_on_linux(self):
+        for system, shell in [("Darwin", "/bin/zsh"), ("Linux", "/bin/bash"), ("Darwin", "")]:
+            with self.subTest(system=system, shell=shell):
+                self.as_system(system)
+                result = self.install(SHELL=shell)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("login", result.stderr)
+                self.assertNotIn("terminal starts bash", result.stderr)
 
     def test_second_run_over_an_existing_install_replaces_it(self):
         first = self.install()

@@ -47,7 +47,7 @@ coswitch off >/dev/null 2>&1
 coswitch use base >/dev/null 2>&1
 locked back 500 coswitch back
 coswitch use noctl >/dev/null 2>&1
-coswitch set kubectl=true >/dev/null 2>&1
+coswitch set kubectl=true kubernetes.context= >/dev/null 2>&1
 locked reset 500 coswitch reset
 coswitch off >/dev/null 2>&1
 coswitch use noctl >/dev/null 2>&1
@@ -61,6 +61,7 @@ locked mode-000 000 coswitch off
 -- home/.config/coswitch/config.yaml --
 contexts:
   base:
+    kubernetes: {context: ""}
     env: {VAR: base}
   noctl:
     kubernetes: {kubectl: false}

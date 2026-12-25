@@ -1,7 +1,7 @@
 env TERMINAL_COLUMNS=60
 mkdir home/code
 # Refusals offer selectable rows, without typing the replacement.
-terminal -tty zsh create.sh 'new' '=+' 'What do you call it?' 'repaired' 'enter fill' '={enter}' 'Which AWS role?' 'locla' 'choose a listed profile' '={enter}' 'enter fill' '={down}{down}{enter}' 'Which folder?' 'code' '~/code' '={enter}' 'save & switch' '={enter}'
+terminal -tty zsh create.sh 'new' '=+' 'What do you call it?' 'repaired' 'enter fill' '={down}{down}{enter}' 'What else belongs' 'aws' 'AWS role?' 'locla' 'choose a listed profile' '={enter}' 'enter add' '={up}{enter}' 'Which folder?' 'code' '~/code' '={enter}' 'save & switch' '={enter}'
 stdout '^== rc=0 profile=local folder=yes$'
 grep 'folder: ~/code' home/.config/coswitch/config.yaml
 

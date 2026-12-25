@@ -19,11 +19,12 @@ func (Versions) Name() string { return "versions" }
 func (Versions) About() string {
 	return "Language versions, from what pyenv, uv, mise, nvm, fnm or Homebrew installed"
 }
+func (Versions) Part() Part { return Part{Name: "versions", Label: "versions", Each: true} }
 func (Versions) Keys() []Key {
 	return []Key{
-		{Name: "python", Help: "newest installed Python matching this version", Changes: "PATH", Example: `"3.11"`},
-		{Name: "node", Help: "newest installed Node.js matching this version", Changes: "PATH", Example: `"20"`},
-		{Name: "go", Help: "newest installed Go matching this version", Changes: "PATH", Example: `"1.26"`},
+		{Name: "python", Label: "python", Help: "newest installed Python matching this version", Changes: "PATH", Example: `"3.11"`},
+		{Name: "node", Label: "node", Help: "newest installed Node.js matching this version", Changes: "PATH", Example: `"20"`},
+		{Name: "go", Label: "go", Help: "newest installed Go matching this version", Changes: "PATH", Example: `"1.26"`},
 	}
 }
 
@@ -80,7 +81,7 @@ func (Venv) Apply(in *Input, out *Effect) error {
 	if venv == "" {
 		return nil
 	}
-	dir := expandHome(venv, in.World.Home)
+	dir := ExpandHome(venv, in.World.Home)
 	if _, err := os.Stat(filepath.Join(dir, "bin", "activate")); err != nil {
 		if in.secret("venv.path") {
 			return fmt.Errorf("venv.path: %s is not a virtual environment (no bin/activate)\n%s", Mask, in.repair("venv.path", "`coswitch set venv.path=PATH` takes the folder of one"))
@@ -232,7 +233,8 @@ func newer(a, b string) bool {
 	return len(pa) > len(pb)
 }
 
-func expandHome(p, home string) string {
+// ExpandHome is a path with ~ filled in.
+func ExpandHome(p, home string) string {
 	if p == "~" {
 		return home
 	}

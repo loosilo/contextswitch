@@ -3,8 +3,8 @@
 terminal zsh runs.sh
 stdout '^== bare, plug, bare: describe 3 apply 1$'
 stdout '^== plug twice: describe 2 apply 2$'
-stdout '^  role.value +admin$'
-stdout '^  role.value +not set +was admin$'
+stdout '^  role +admin$'
+stdout '^  role +not set +was admin$'
 
 -- runs.sh --
 chmod +x ~/.config/coswitch/plugins/role

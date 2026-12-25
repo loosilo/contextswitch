@@ -12,22 +12,26 @@ Fixes go into the latest release only. Check that the problem is still there in 
 ## What coswitch touches
 
 The paths below are the defaults. `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `COSWITCH_CONFIG`,
-`AWS_CONFIG_FILE` and `KUBECONFIG` move them.
+`AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` and `KUBECONFIG` move them.
 
 coswitch reads:
 
 - its config, `~/.config/coswitch/config.yaml`
 - `~/.aws/config`, and the AWS CLI's SSO tokens in `~/.aws/sso/cache`
+- `~/.aws/credentials`, for the names of the profiles in it; nothing else in that file is kept, shown or written
 - your kubeconfig files: those in `KUBECONFIG`, or `~/.kube/config`
 - the keychain items your config names, through `security` (macOS) or `secret-tool` (Linux); `secret prune`
   also lists the names of every item coswitch stored
 - your shell's startup files (`~/.zshrc` or `~/.bashrc`, and bash's login file), on `init` and `doctor`, and when
   a command finds the shell function missing
+- `~/.pg_service.conf`, for the names of the services in it, when it lists Postgres services to pick from
 - the folders where pyenv, uv, mise, nvm, fnm, Go and Homebrew install versions
 - the `.env` file you give `coswitch secret import`
 
-It runs the `aws` CLI, `kubectl`, `docker` (to list Docker contexts), your editor on `edit`, the command you
-give `run`, and every plugin in `~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`.
+It runs the `aws` CLI, `kubectl`, your editor on `edit`, the command you give `run`, and every plugin in
+`~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`. To list the values you can pick from, on
+Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`, `pulumi` and `sed`, each for its own lane,
+and the command under `choices` in a plugin file of yours.
 coswitch opens no network connection of its own; the tools and plugins it runs may.
 
 coswitch writes:
@@ -36,6 +40,7 @@ coswitch writes:
   a context in Here, or run `discover` and it writes its plan (see below). `edit` works on a copy,
   `.edit-<number>.yaml` beside it, which stays there if the editor fails, the edit does not parse or you
   do not save it.
+- `~/.config/coswitch/plugins/<name>`, on `plugin new`: a file for you to edit, and never over one that is there
 - on `init`, one line at the end of `~/.zshrc` or `~/.bashrc` once you agree (the file keeps its
   permissions), a note in `~/.local/state/coswitch/` so that `init --uninstall` can put the file back, and,
   the first time, the config file in the folder you name, with a link to it from `~/.config/coswitch/`
@@ -65,7 +70,7 @@ coswitch never writes:
 - the value of a keychain secret to a file: the config names the keychain item
 
 History and output show `••••••` for values from the keychain, for settings named like a secret (`API_TOKEN`,
-`DB_PASSWORD`), and for any setting that refers to one of these with `${...}`. A setting that is only a
+`DB_PASSWORD`) or that set a variable named like one, and for any setting that refers to one of these with `${...}`. A setting that is only a
 reference shows that reference; any other is masked whole. An error from your own plugin or another program can
 repeat a value: coswitch masks it there too, but not one of one to three characters. A secret typed in a flag
 is not masked: the error that refuses the flag can repeat it, and a `--reason` is kept as typed in

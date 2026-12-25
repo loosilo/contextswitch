@@ -34,10 +34,10 @@ INI
 coswitch discover --session acme --json > found.json || { cat found.json; exit 1; }
 grep -A6 '"contexts_added"' found.json | tr -d ' \n' | grep -q '^"contexts_added":\["dev","dev-administratoraccess","prod","prod-administratoraccess","staging"\]'
 ! grep -q '"my-staging-admin"' found.json
-grep -A2 '^  staging:' ~/.config/coswitch/config.yaml | grep -q 'profile: my-staging-admin'
-grep -A3 '^  prod:' ~/.config/coswitch/config.yaml | grep -q 'profile: prod-reader'
+grep -A2 '^  staging:' ~/.config/coswitch/config.yaml | grep -q 'aws: my-staging-admin'
+grep -A3 '^  prod:' ~/.config/coswitch/config.yaml | grep -q 'aws: prod-reader'
 awk '/^  prod:/{inside=1; next} inside && /^  [^ ]/{exit} inside' ~/.config/coswitch/config.yaml | grep -q 'confirm: true'
-grep -q 'profile: prod-admin' ~/.config/coswitch/config.yaml
+grep -q 'aws: prod-admin' ~/.config/coswitch/config.yaml
 grep -q '^  dev:' ~/.config/coswitch/config.yaml
 grep -q '"[0-9]*": \[AdministratorAccess, ReadOnly\] # acme-prod$' ~/.config/coswitch/config.yaml
 aws configure list-profiles | grep -qx my-staging-admin

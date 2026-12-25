@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
 )
@@ -195,15 +196,24 @@ func TestTakingALaneBackFromTheTerminalsOwnProductionContextDoesNotAskWhy(t *tes
 	}
 }
 
+func byHand(t *testing.T, a *app, cur terminal.Frame, lane, value string) terminal.Frame {
+	t.Helper()
+	f, err := a.laneFrame(cur, lane, value, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
 // A terminal with no context can switch a lane by hand and then save the mix: nothing extends, and
 // nothing is looked up under an empty name.
 func TestSavingAMixInATerminalWithNoContextDoesNotLookUpAnEmptyContext(t *testing.T) {
 	w := newHereWorld(t)
-	byHand := laneFrame(terminal.Frame{}, config.Settings{}, "aws", "payments-staging/Developer", "")
-	if note := w.a.guardNote(byHand, "solo", true); note != "" {
+	ordinary := byHand(t, w.a, terminal.Frame{}, "aws", "payments-staging/Developer")
+	if note := w.a.guardNote(ordinary, "solo", true); note != "" {
 		t.Errorf("guardNote = %q for an ordinary profile", note)
 	}
-	prod := laneFrame(terminal.Frame{}, config.Settings{}, "aws", "payments-prod/ReadOnly", "")
+	prod := byHand(t, w.a, terminal.Frame{}, "aws", "payments-prod/ReadOnly")
 	if note := w.a.guardNote(prod, "solo", true); note != "aws is payments-prod/ReadOnly, which looks like production" {
 		t.Errorf("guardNote = %q for a production profile", note)
 	}
@@ -240,7 +250,7 @@ func TestAnUnsetNamespaceIsDefaultInWhatSavePrintsAndIsLeftOutOfWhatItWrites(t *
 	w := newHereWorld(t)
 	w.switchTo(terminal.Frame{Context: "ledger"}) // ledger sets namespace jobs
 	// kubectl switched by hand to a cluster, with no namespace: the cluster's own
-	w.switchTo(laneFrame(w.a.state.Frame, w.a.savedSettings("ledger"), "kubectl", "ledger-dev", ""))
+	w.switchTo(byHand(t, w.a, w.a.state.Frame, "kubectl", "ledger-dev"))
 	if err := w.a.save([]string{"solo"}, true, true); err != nil {
 		t.Fatal(err)
 	}
@@ -342,5 +352,61 @@ func TestAContextIsFoundForALaneByThatLanesOwnValuesNotTheOthers(t *testing.T) {
 	}
 	if s := search("aws", "checkout-staging"); !strings.Contains(s, "harbor") || !strings.Contains(s, "Developer") || strings.Contains(s, "checkout ") {
 		t.Errorf("the aws find matches by %q", s)
+	}
+}
+
+func TestAValueSharedWithAContextThatDoesNotAskIsNotProduction(t *testing.T) {
+	w := newHereWorld(t)
+	cfg, err := config.Parse("f", []byte("contexts:\n  live: {docker: shared, node: '22', confirm: true}\n  dev: {docker: shared}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.a.cfg = cfg
+	for _, c := range []struct {
+		lane, value string
+		want        bool
+	}{{"docker", "shared", false}, {"node", "22", true}, {"docker", "acme-prod", true}, {"docker", "colima", false}} {
+		if got := w.a.productionValue(c.lane, c.value); got != c.want {
+			t.Errorf("%s %s: production %v", c.lane, c.value, got)
+		}
+	}
+}
+
+func TestAVariableIsChangedWhereItIs(t *testing.T) {
+	newHereWorld(t) // the names of the lanes are known once a plugin list is
+	c, err := config.Parse("f", []byte("contexts:\n  a:\n    env:\n      A: old\n    variables:\n      B: old\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Set("a", "env.A", "one")
+	c.Set("a", "env.B", "two")
+	b, err := c.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "contexts:\n  a:\n    env:\n      A: one\n    variables:\n      B: two\n"; string(b) != want {
+		t.Errorf("got:\n%s", b)
+	}
+}
+
+func TestAValueStillBeingTypedStartsNothing(t *testing.T) {
+	w := newHereWorld(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	tool, err := plugins.ParseTool("acme", []byte("sets: ACME\ncheck: echo \"$VALUE\" >> "+ran+"; false\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.a.reg = plugins.NewRegistry([]plugins.Plugin{tool})
+	d := &hereData{a: w.a}
+	c, ok := d.Typed("acme", "pro")
+	if !ok {
+		t.Fatal("no value can be typed")
+	}
+	c.Typed = true
+	if got := lane(t, d.BringLane("acme", c).Lanes, "acme"); got.Value != "pro" {
+		t.Errorf("lane %+v", got)
+	}
+	if b, err := os.ReadFile(ran); err == nil {
+		t.Errorf("the check ran with %q", b)
 	}
 }

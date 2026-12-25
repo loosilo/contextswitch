@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +18,17 @@ func (a *app) paint(code, s string) string {
 		return s
 	}
 	return "\033[" + code + "m" + s + "\033[0m"
+}
+
+// missing is what the settings behind some changes point at that is not on this machine.
+func missing(p *plan, changes []terminal.Change) []string {
+	var out []string
+	for _, key := range sortedKeys(p.effect.Missing) {
+		if slices.ContainsFunc(changes, func(c terminal.Change) bool { return c.From == key }) {
+			out = append(out, p.effect.Missing[key])
+		}
+	}
+	return out
 }
 
 func (a *app) dim(s string) string { return a.paint("2", s) }
@@ -62,6 +71,9 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 				mark = a.paint("31", "-")
 			}
 			line, from = mark+" "+strings.Join(names[i], ", ")+" back to "+to, ""
+		}
+		if c.Name == "KUBECONFIG" && p.kubeIs != "" {
+			line += ": kubectl is on " + p.kubeIs + " again (was none)"
 		}
 		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
 			var first []string
@@ -109,26 +121,12 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		fmt.Fprintln(a.stderr, "  No variable or file changed.")
 	}
 	a.columns(rows)
+	for _, why := range missing(p, changes) {
+		fmt.Fprintln(a.stderr, "  note: "+why)
+	}
 	for _, c := range p.effect.Conflicts {
 		fmt.Fprintln(a.stderr, "  note: "+c)
 	}
-}
-
-// kubeRestore says where kubectl goes back to when c drops this terminal's own kubeconfig from
-// KUBECONFIG: ~/.kube/config, or the value the terminal had before coswitch.
-func (a *app) kubeRestore(p *plan, c terminal.Change) (to string, ok bool) {
-	if c.Name != "KUBECONFIG" || c.From != "" || c.Old == nil || p.input == nil {
-		return "", false
-	}
-	own := (plugins.Kubernetes{}).Kubeconfig(p.input)
-	if *c.Old != own && !strings.HasPrefix(*c.Old, own+string(os.PathListSeparator)) {
-		return "", false
-	}
-	to = a.short(filepath.Join(a.home, ".kube", "config"))
-	if c.New != nil && *c.New != "" {
-		to = a.shortValue(*c.New)
-	}
-	return to, true
 }
 
 // sameAs is the index of the change in shown that c can share a line with: the same setting moving
@@ -183,10 +181,7 @@ func (a *app) source(p *plan, from string) string {
 	if from == "" {
 		return "as before coswitch"
 	}
-	if from == "kubernetes.context" && p.context != nil && !hasSection(p.raw, "kubernetes") {
-		return "this context has no kubectl lane" // nothing in it is called kubernetes.context
-	}
-	s := from
+	s := a.reg.Said(from)
 	if raw := a.shown(p.raw, from); raw != mask && len(config.Refs(raw)) > 0 {
 		s += " = " + raw
 	}
@@ -194,15 +189,6 @@ func (a *app) source(p *plan, from string) string {
 		s += ", " + note
 	}
 	return s
-}
-
-func hasSection(s config.Settings, plugin string) bool {
-	for key := range s {
-		if strings.HasPrefix(key, plugin+".") {
-			return true
-		}
-	}
-	return false
 }
 
 // pathSource names the settings that put directories first on PATH.
@@ -360,9 +346,9 @@ func (a *app) printReport(r *hereReport, notes []string) {
 				below = ansi.Truncate(strings.Repeat(" ", 2+labelW)+was, width, "…")
 			}
 		}
-		// How long the AWS sign-in lasts, as the screen shows it beside the lane.
+		// How long a sign-in lasts, as the screen shows it beside the lane.
 		var left string
-		if l.Label == "AWS" && strings.HasSuffix(l.Note, " left") {
+		if strings.HasSuffix(l.Note, " left") {
 			left = a.dim(l.Note)
 			if roleBelow == "" && below == "" && visible(line)+2+visible(left) <= width {
 				line, left = line+"  "+left, ""

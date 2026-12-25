@@ -1,6 +1,7 @@
-// Package plugins turns settings into changes to one terminal. Each part of a context (aws,
-// kubernetes, versions, ...) is a Plugin; a user's own plugins are executables adapted to the same
-// interface (see external.go).
+// Package plugins turns settings into changes to one terminal. Each part of a context (variables, git,
+// docker, aws, ...) is a Plugin, and the rest of coswitch treats them all alike. Most tools need no
+// code: a few lines of YAML say which variable a setting sets (see tool.go), for the ones coswitch
+// brings and for the user's own. A plugin can also be an executable (see external.go).
 package plugins
 
 import (
@@ -22,6 +23,60 @@ type Plugin interface {
 	About() string // one line: what the plugin is for
 	Keys() []Key
 	Apply(in *Input, out *Effect) error
+}
+
+// Part is what a plugin's settings are called when they are shown and switched as one.
+type Part struct {
+	Name  string   // what `coswitch take`, `lane` and `reset` call it
+	Label string   // what the screen calls it
+	Also  []string // other words for it
+	Main  string   // the key one value stands for, as in `docker: colima`; "" when none leads
+	Each  bool     // each key is a part of its own, called as the key is: node, python and go
+}
+
+// Parter is a plugin that names its part. One that does not is called by its own name, and its first
+// key leads.
+type Parter interface{ Part() Part }
+
+// Outranked is a plugin whose tool listens to other variables before the ones a key sets. They are unset with
+// it, unless the context sets them itself, and told when they turn up in the terminal later.
+type Outranked interface{ Outranking(key string) []string }
+
+func unsetOutranking(in *Input, out *Effect, names []string, from string) {
+	for _, name := range names {
+		_, theirs := in.Settings["env."+name]
+		_, secret := in.Settings["secrets."+name]
+		if _, there := in.Base(name); there && !theirs && !secret {
+			out.Unset(name, from)
+		}
+	}
+}
+
+// Checker is a plugin that can say quickly why a value points at nothing on this machine, "" when it is there
+// or nobody can tell. The terminal still switches: the value is right, what it names is still to be made.
+type Checker interface {
+	Missing(in *Input, key string) string
+}
+
+// noteMissing tells what a plugin's settings point at that is not there.
+func noteMissing(c Checker, in *Input, out *Effect, plugin, key string) {
+	if in.Quiet {
+		return
+	}
+	if why := c.Missing(in, key); why != "" {
+		if !strings.Contains(why, plugin) {
+			why = plugin + ": " + why
+		}
+		if out.Missing == nil {
+			out.Missing = map[string]string{}
+		}
+		out.Missing[plugin+"."+key] = why
+	}
+}
+
+// Reader is a plugin that can say what a terminal has for a key, from its variables; "" for nothing.
+type Reader interface {
+	Now(lookup func(string) (string, bool), key string) string
 }
 
 // Chooser is a plugin that can list what a key may be set to, for pickers.
@@ -50,7 +105,14 @@ const AnyName = "NAME"
 
 // Key describes one setting for `coswitch set`, Here, --help and the default config.
 type Key struct {
-	Name    string
+	Name  string
+	Label string // what the screen calls it: "git email"; "" for the plugin's name and the key's
+	Ask   string // the question the form puts, when "What should <label> be?" will not do
+	Then  string // the key the form asks for after this one
+	// With are the keys that mean nothing without this one: they go when it is removed.
+	With    []string
+	Empty   bool   // "" is a value of its own here, not the same as leaving it out
+	Secret  bool   // its value must not be shown: it sets a variable named like a secret
 	Help    string // what it does
 	Changes string // what it changes in the terminal
 	Example string
@@ -69,6 +131,7 @@ type Input struct {
 	AWSProfileBackup func(path, profile string) string
 	ContextName      string                      // empty without a named context
 	SecretContexts   map[string]string           // saved context that owns each secrets setting
+	Quiet            bool                        // only to say what a terminal has or would have: start nothing
 	Settings         map[string]string           // every setting of this terminal, ${...} already filled in
 	Terminal         string                      // a name for this terminal's own files (see TerminalFile)
 	Base             func(string) (string, bool) // a variable as it was before coswitch changed it
@@ -162,6 +225,7 @@ type Effect struct {
 	Files     []File // files of coswitch's own to write
 	Logins    []Login
 	Notes     map[string]string // setting -> how it stands: "signed in, 7h59m left"
+	Missing   map[string]string // setting -> what it points at that is not on this machine
 	Conflicts []string          // lines told as notes: what one setting replaced, what was left as it was
 }
 

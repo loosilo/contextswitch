@@ -1,6 +1,6 @@
 env TERMINAL_COLUMNS=60
-# Clear the lane, then choose its replacement before saving. The old inherited pin stays cleared.
-terminal -tty zsh replace.sh 'edit' '=e' 'enter fill' '={down}{enter}' 'Which kube context?' 'none' 'enter fill' '={up}{enter}' 'Which kube context?' 'rancher-desktop' 'namespace?' 'payments' 'enter fill' '={down}{down}{enter}'
+# Take the inherited pin out, then add a cluster. The pin stays cleared.
+terminal -tty zsh replace.sh 'edit' '=e' 'enter fill' '={down}{enter}' 'Which namespace does kubectl stay in?' 'none' 'enter fill' '={down}{enter}' 'else belongs' 'kubectl' 'kube context?' 'rancher-desktop' 'namespace?' 'payments' 'enter add' '={down}{enter}'
 stdout '^== rc=0 namespace=payments$'
 grep 'kubectl_namespace: jobs' home/.config/coswitch/config.yaml
 grep 'kubectl_namespace: null' home/.config/coswitch/config.yaml

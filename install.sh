@@ -70,8 +70,12 @@ attested=
 gh_note=
 if ! command -v gh >/dev/null 2>&1; then
     gh_note="gh is not installed (https://cli.github.com)"
+elif old=$(gh --version 2>/dev/null </dev/null |
+    awk '/^gh version [0-9]/ {split($3, v, "."); if (v[1] < 2 || v[1] == 2 && v[2] < 62) print $3; exit}') &&
+    [ -n "$old" ]; then # it refuses a genuine release: 2.49 and 2.55 do
+    gh_note="gh $old is too old to check the build (it needs 2.62 or newer)"
 elif ! gh attestation verify --help >/dev/null 2>&1 </dev/null; then
-    gh_note="gh cannot run \`gh attestation verify\` (it needs gh 2.49 or newer)"
+    gh_note="gh cannot run \`gh attestation verify\` (it needs gh 2.62 or newer)"
 elif ! gh auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
     gh_note="gh is not signed in to github.com (run gh auth login)"
 elif gh attestation verify "$work/$asset" --repo "$repo" >"$work/gh-output" 2>&1 </dev/null; then
@@ -102,9 +106,11 @@ else
     printf '%s.\nThe build was not checked. To check it, run:\n' "$gh_note" >&2
     printf '  gh attestation verify %s --repo %s\n' "$(shell_quote "$destination/coswitch")" "$(shell_quote "$repo")" >&2
 fi
+path_line=
 case ":${PATH-}:" in
     *:"$destination":*) ;;
     *)
+        path_line=1
         printf 'Add this line to ~/.zshrc (or ~/.bashrc), above the coswitch line:\n' >&2
         if [ "$destination" = "$HOME/.local/bin" ]; then
             printf '%s\n' "export PATH=\"\$HOME/.local/bin:\$PATH\"" >&2
@@ -113,6 +119,25 @@ case ":${PATH-}:" in
         fi
         ;;
 esac
+
+# A Mac's terminal starts bash as a login shell, which reads the first of these files and not ~/.bashrc,
+# so neither the PATH line nor coswitch's own would load.
+case "$os/${SHELL-}" in
+    Darwin/*/bash)
+        login=.bash_profile
+        for name in .bash_profile .bash_login .profile; do
+            if [ -f "$HOME/$name" ]; then login=$name; break; fi
+        done
+        printf "A Mac's terminal starts bash with ~/%s, not ~/.bashrc.\n" "$login" >&2
+        printf 'Unless that file already loads ~/.bashrc, add this line to it:\n' >&2
+        printf '%s\n' '[ -r ~/.bashrc ] && . ~/.bashrc' >&2
+        ;;
+esac
+
+# init refuses to run until coswitch is on PATH.
+if [ -n "$path_line" ]; then
+    printf 'Then open a new terminal, so that the PATH line takes effect.\n' >&2
+fi
 
 quoted=$(printf '%s' "$destination/coswitch" | sed "s/'/'\\\\''/g")
 printf "Run '%s' init to set up your shell, then open a new terminal and run coswitch doctor\n" "$quoted" >&2

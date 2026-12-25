@@ -70,8 +70,12 @@ attested=
 gh_note=
 if ! command -v gh >/dev/null 2>&1; then
     gh_note="gh is not installed (https://cli.github.com)"
+elif old=$(gh --version 2>/dev/null </dev/null |
+    awk '/^gh version [0-9]/ {split($3, v, "."); if (v[1] < 2 || v[1] == 2 && v[2] < 62) print $3; exit}') &&
+    [ -n "$old" ]; then # it refuses a genuine release: 2.49 and 2.55 do
+    gh_note="gh $old is too old to check the build (it needs 2.62 or newer)"
 elif ! gh attestation verify --help >/dev/null 2>&1 </dev/null; then
-    gh_note="gh cannot run \`gh attestation verify\` (it needs gh 2.49 or newer)"
+    gh_note="gh cannot run \`gh attestation verify\` (it needs gh 2.62 or newer)"
 elif ! gh auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
     gh_note="gh is not signed in to github.com (run gh auth login)"
 elif gh attestation verify "$work/$asset" --repo "$repo" >"$work/gh-output" 2>&1 </dev/null; then

@@ -66,10 +66,11 @@ class InstallTest(unittest.TestCase):
         (self.release / "checksums.txt").write_text(
             digest + "  " + self.asset + "\n")
 
-    def stub_gh(self, signed_in=True, verifies=True, has_attestation=True):
+    def stub_gh(self, signed_in=True, verifies=True, has_attestation=True, version="2.62.0"):
         """Put a gh in the tools directory that logs `gh attestation verify` and answers."""
         (self.tools / "gh").write_text(
             "#!/bin/sh\n"
+            'if [ "$1" = --version ]; then echo "gh version %s (2024-11-14)"; exit 0; fi\n'
             # `auth status` checks the token online and fails when GitHub cannot be reached, or when
             # another configured host is in a bad state: the installer must not rely on it.
             'if [ "$1 $2" = "auth status" ]; then exit 1; fi\n'
@@ -85,7 +86,7 @@ class InstallTest(unittest.TestCase):
             '    echo "%s" >&2\n'
             "    exit %d\n"
             "fi\n"
-            "exit 2\n" % (1 if signed_in else 0, 1 if has_attestation else 0, self.gh_log, self.gh_log,
+            "exit 2\n" % (version, 1 if signed_in else 0, 1 if has_attestation else 0, self.gh_log, self.gh_log,
                            "verified" if verifies else
                            "Error: HTTP 404: Not Found (https://api.github.com/repos/loosilo/contextswitch/attestations/sha256:0ab1)",
                            0 if verifies else 1))
@@ -220,13 +221,34 @@ class InstallTest(unittest.TestCase):
         self.stub_gh(has_attestation=False)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("gh cannot run `gh attestation verify` (it needs gh 2.49 or newer)", result.stderr)
+        self.assertIn("gh cannot run `gh attestation verify` (it needs gh 2.62 or newer)", result.stderr)
         self.assertIn("not who built it", result.stderr)
         self.assertFalse(self.gh_log.exists())
 
+    def test_a_gh_too_old_to_check_the_release_is_not_asked_and_says_so(self):
+        # These have the command, and refuse a genuine release.
+        for version in ["2.49.0", "2.55.0", "2.61.2", "1.14.0"]:
+            with self.subTest(version):
+                self.stub_gh(verifies=False, version=version)
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("gh %s is too old to check the build (it needs 2.62 or newer)." % version, result.stderr)
+                self.assertNotIn("check your connection", result.stderr)
+                self.assertTrue((self.dest / "coswitch").exists())
+                self.assertFalse(self.gh_log.exists())
+
+    def test_a_newer_gh_is_asked(self):
+        for version in ["2.62.0", "2.100.1", "3.0.0", "DEV"]:
+            with self.subTest(version):
+                self.stub_gh(version=version)
+                result = self.install()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Verified with gh", result.stderr)
+
     def test_the_reason_lines_fit_80_columns_for_every_case_without_verification(self):
         cases = {"no gh": lambda: None,
-                 "gh too old": lambda: self.stub_gh(has_attestation=False),
+                 "gh too old": lambda: self.stub_gh(version="2.55.10"),
+                 "gh without the command": lambda: self.stub_gh(has_attestation=False),
                  "gh signed out": lambda: self.stub_gh(signed_in=False)}
         for name, setup in cases.items():
             with self.subTest(name):

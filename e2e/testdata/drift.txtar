@@ -9,9 +9,12 @@ stdout '^  AWS_PROFILE=local +aws.profile$'
 stdout '^✗ AWS_PROFILE was changed outside coswitch. `coswitch use ''drift''` sets it again.$'
 stdout '^✗ VISIBLE was changed outside coswitch.'
 stdout '^✗ PATH was changed outside coswitch.'
-stdout -count=2 '^  ~ AWS_PROFILE=local \(was someone-else\) '
-stdout -count=2 '^  ~ VISIBLE=plain-value \(was changed\) '
-stdout -count=2 '^  ~ PATH puts ~/.pyenv/versions/3.11.9/bin first again '
+stdout -count=1 '^  ~ AWS_PROFILE=local \(was someone-else\) '
+stdout -count=1 '^  ~ VISIBLE=plain-value \(was changed\) '
+stdout -count=1 '^  ~ PATH puts ~/.pyenv/versions/3.11.9/bin first again '
+stdout '^  AWS +local +was someone-else$'
+stdout '^  VISIBLE +plain-value +was changed$'
+stdout '^  note: set again: AWS_PROFILE, VISIBLE, PATH$'
 stdout '^== now local plain-value ~/.pyenv/versions/3.11.9/bin$'
 
 # A terminal's kubeconfig compares by what it means to kubectl: its context pointed at another
@@ -20,14 +23,16 @@ stdout '^== now local plain-value ~/.pyenv/versions/3.11.9/bin$'
 env CHANGE=--cluster=other-cluster
 terminal zsh kube.sh
 stdout '^✗ ~/.local/state/coswitch/kube/\$\$.yaml was changed outside coswitch. `coswitch use ''kube''` makes it: kubectl uses cluster rancher-desktop \(was other-cluster\)$'
-stdout -count=3 '^  ~ ~/.local/state/coswitch/kube/\$\$.yaml: kubectl uses cluster rancher-desktop \(was other-cluster\)   this terminal''s kubeconfig$'
+stdout -count=2 '^  ~ ~/.local/state/coswitch/kube/\$\$.yaml: kubectl uses cluster rancher-desktop \(was other-cluster\)   this terminal''s kubeconfig$'
+stdout '^  note: ~/.local/state/coswitch/kube/\$\$.yaml: kubectl uses cluster'
 stdout '^kubernetes.namespace is already orders in this terminal.$'
 stdout -count=2 '^rancher-desktop rancher-desktop orders <- kubectl$'
 
 env CHANGE=--user=other-user
 terminal zsh kube.sh
 stdout '^✗ .* makes it: kubectl uses user rancher-desktop \(was other-user\)$'
-stdout -count=3 'kubectl uses user rancher-desktop \(was other-user\)   this terminal''s kubeconfig$'
+stdout -count=2 'kubectl uses user rancher-desktop \(was other-user\)   this terminal''s kubeconfig$'
+stdout '^  note: ~/.local/state/coswitch/kube/\$\$.yaml: kubectl uses user'
 stdout -count=2 '^rancher-desktop rancher-desktop orders <- kubectl$'
 
 -- env.sh --

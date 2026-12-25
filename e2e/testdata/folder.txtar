@@ -1,0 +1,47 @@
+# A context's folder is where its terminal goes: use moves the terminal there and says so on one line,
+# a context that extends it goes there too, and a folder that is not a directory stops the switch
+# before anything changes. show says what use would do, without going there, and reset with no
+# argument brings the terminal back to the folder. A terminal in a subfolder is in the folder already.
+terminal zsh folder.sh
+stdout '^  folder +~/code/ledger\n? +was /.+$'
+stdout '^== '$WORK'/home/code/ledger$'
+stdout '^== '$WORK'/home/code/ledger again$'
+stdout '^  folder +~/code/ledger +was ~$'
+stdout '^coswitch: ledger-lost: folder ~/code/gone is not a directory; this terminal is unchanged\ncreate it, or change it with `coswitch edit ledger-lost`$'
+stdout '^== exit 1 ledger-staging$'
+stdout '^  folder: ~/code/ledger$'
+stdout '^  ~ cd ~/code/ledger \(was ~\) +folder of ledger$'
+stdout '^== stayed ~$'
+stdout '^== reset '$WORK'/home/code/ledger$'
+! stdout 'ledger/api\)|was .*ledger/api'
+stdout -count=3 '^== sub '$WORK'/home/code/ledger/api$'
+
+-- folder.sh --
+coswitch use ledger
+echo "== $PWD"
+coswitch use ledger >/dev/null 2>&1
+echo "== $PWD again"
+cd ~
+coswitch use ledger-staging
+coswitch use ledger-lost
+echo "== exit $? $COSWITCH_CONTEXT"
+cd ~
+coswitch show ledger
+[ "$PWD" = ~ ] && echo "== stayed ~"
+coswitch use ledger >/dev/null 2>&1
+cd ~
+coswitch reset 2>/dev/null
+echo "== reset $PWD"
+cd ~/code/ledger/api
+coswitch use ledger >/dev/null 2>&1
+echo "== sub $PWD"
+coswitch use ledger-staging
+echo "== sub $PWD"
+coswitch reset
+echo "== sub $PWD"
+-- home/code/ledger/api/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  ledger: {folder: ~/code/ledger}
+  ledger-staging: {extends: ledger, env: {STAGE: staging}}
+  ledger-lost: {folder: ~/code/gone}

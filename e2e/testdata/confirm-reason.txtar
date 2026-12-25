@@ -1,0 +1,13 @@
+# A production switch explains where the reason is kept on its own short line.
+terminal -tty zsh reason.sh 'Reason (empty to cancel): ' 'preview check'
+stdout '^Your reason is kept in `coswitch history`\.$'
+stdout '^here:shipping-production:shipping$'
+
+-- reason.sh --
+coswitch use shipping-production
+print "here:$COSWITCH_CONTEXT:$APP"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  shipping-production:
+    confirm: true
+    env: {APP: shipping}

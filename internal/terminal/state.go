@@ -28,13 +28,14 @@ const (
 type Frame struct {
 	Context string            `json:"c,omitempty"`
 	Set     map[string]string `json:"s,omitempty"`
+	Lanes   map[string]string `json:"l,omitempty"` // lane (aws, kubectl) -> the other context it was taken from
 	Reason  string            `json:"r,omitempty"`
 	At      int64             `json:"t,omitempty"`
 	Expires int64             `json:"x,omitempty"`
 	Guarded bool              `json:"g,omitempty"`
 }
 
-func (f Frame) Empty() bool { return f.Context == "" && len(f.Set) == 0 }
+func (f Frame) Empty() bool { return f.Context == "" && len(f.Set) == 0 && len(f.Lanes) == 0 }
 
 // Prompt is the frame as COSWITCH_PROMPT shows it: acme-dev, acme-dev* or acme-prod!.
 func (f Frame) Prompt() string {
@@ -42,7 +43,7 @@ func (f Frame) Prompt() string {
 	if p == "" && len(f.Set) > 0 {
 		p = "-"
 	}
-	if len(f.Set) > 0 {
+	if len(f.Set) > 0 || len(f.Lanes) > 0 {
 		p += "*"
 	}
 	if f.Guarded {
@@ -57,6 +58,13 @@ type State struct {
 	Base    map[string]*string `json:"o,omitempty"` // each variable's value before coswitch changed it
 	Applied map[string]string  `json:"a,omitempty"` // what coswitch set, for drift; secrets hashed
 	Path    []string           `json:"p,omitempty"` // directories coswitch put first on PATH
+	Hidden  []bool             `json:"h,omitempty"` // which of Path must not be shown; nil: none
+}
+
+// Dir is a directory to put first on PATH.
+type Dir struct {
+	Path   string
+	Secret bool
 }
 
 const maxBack = 20
@@ -76,7 +84,7 @@ func Load(getenv func(string) string) *State {
 func (s *State) Copy() *State {
 	c := *s
 	c.Back = append([]Frame(nil), s.Back...)
-	c.Path = append([]string(nil), s.Path...)
+	c.Path, c.Hidden = slices.Clone(s.Path), slices.Clone(s.Hidden)
 	c.Base, c.Applied = maps.Clone(s.Base), maps.Clone(s.Applied)
 	return &c
 }
@@ -98,6 +106,15 @@ func (s *State) Pop() bool {
 	s.Frame = s.Back[len(s.Back)-1]
 	s.Back = s.Back[:len(s.Back)-1]
 	return true
+}
+
+// HoldsSecret says whether coswitch set the variable name from a secret.
+func (s *State) HoldsSecret(name string) bool { return hashed(s.Applied[name]) }
+
+// Sets says whether coswitch gave the variable name a value, rather than unsetting it or leaving it alone.
+func (s *State) Sets(name string) bool {
+	v, ok := s.Applied[name]
+	return ok && v != expect(nil, false)
 }
 
 // BaseLookup returns a variable as it was before coswitch changed it.
@@ -133,12 +150,13 @@ type Change struct {
 	From     string   // the setting behind it; "" when coswitch puts back what was there before
 	Added    []string // for PATH: directories put first
 	Removed  []string // for PATH: directories taken out
+	Hidden   []string // for PATH: directories in it, before or after, that must not be shown
 	Internal bool     // one of coswitch's own variables
 }
 
 // Apply moves the terminal to vars and path and returns what changes. Variables coswitch no longer
 // sets go back to the value they had before coswitch.
-func (s *State) Apply(vars []Var, path []string, lookup func(string) (string, bool)) []Change {
+func (s *State) Apply(vars []Var, path []Dir, lookup func(string) (string, bool)) []Change {
 	if s.Base == nil {
 		s.Base = map[string]*string{}
 	}
@@ -170,21 +188,37 @@ func (s *State) Apply(vars []Var, path []string, lookup func(string) (string, bo
 	}
 	s.Applied = applied
 	if len(s.Path) > 0 || len(path) > 0 {
-		old := cur("PATH")
-		next := PrependPath(RemovePath(deref(old), s.Path), path)
-		c := Change{Name: "PATH", Old: old, New: &next}
+		var dirs, hidden []string
+		var hide []bool
+		for i, d := range s.Path {
+			if i < len(s.Hidden) && s.Hidden[i] {
+				hidden = append(hidden, d)
+			}
+		}
 		for _, d := range path {
+			dirs, hide = append(dirs, d.Path), append(hide, d.Secret)
+			if d.Secret {
+				hidden = append(hidden, d.Path)
+			}
+		}
+		if !slices.Contains(hide, true) {
+			hide = nil
+		}
+		old := cur("PATH")
+		next := PrependPath(RemovePath(deref(old), s.Path), dirs)
+		c := Change{Name: "PATH", Old: old, New: &next, Hidden: hidden}
+		for _, d := range dirs {
 			if !slices.Contains(s.Path, d) {
 				c.Added = append(c.Added, d)
 			}
 		}
 		for _, d := range s.Path {
-			if !slices.Contains(path, d) {
+			if !slices.Contains(dirs, d) {
 				c.Removed = append(c.Removed, d)
 			}
 		}
 		out = append(out, c)
-		s.Path = path
+		s.Path, s.Hidden = dirs, hide
 	}
 	if len(s.Base) == 0 {
 		s.Base = nil

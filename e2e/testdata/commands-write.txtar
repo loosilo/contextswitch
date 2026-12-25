@@ -1,0 +1,40 @@
+terminal -tty zsh decline.sh 'Save these changes?' n 'Save changes to ' n
+stdout 'save status 2'
+stdout 'edit status 2'
+stdout 'your edit is in'
+cmp home/.config/coswitch/config.yaml original.yaml
+terminal -tty bash yes.sh
+stdout 'save status 0'
+stdout 'edit status 0'
+cmp home/.config/coswitch/config.yaml edited.yaml
+
+-- decline.sh --
+chmod +x editor.sh
+coswitch use staging
+coswitch set A=new
+coswitch save
+echo "save status $?"
+VISUAL="$PWD/editor.sh" coswitch edit
+echo "edit status $?"
+-- yes.sh --
+coswitch use staging
+coswitch set A=new
+coswitch save --yes
+echo "save status $?"
+VISUAL="$PWD/editor.sh" coswitch edit --yes
+echo "edit status $?"
+-- editor.sh --
+#!/bin/sh
+cp edited.yaml "$1"
+-- original.yaml --
+contexts:
+  staging:
+    env: {A: old}
+-- edited.yaml --
+contexts:
+  staging:
+    env: {A: edited}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  staging:
+    env: {A: old}

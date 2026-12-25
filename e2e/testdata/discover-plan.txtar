@@ -1,0 +1,165 @@
+# discover asks which SSO sessions to read and signs in only to those, prints its plan, and asks
+# once before writing. A "no" and --dry-run leave every file as it was, a profile is written only
+# for a context that is kept (and the cluster it uses), the answer is remembered, and --undo puts
+# back the files from before.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+env TERMINAL_TIMEOUT=120s
+
+# With two sessions and no terminal, discover reads nothing and says how to choose.
+terminal zsh script.sh
+stdout '^coswitch: ~/.aws/config has 2 SSO sessions \(acme, other\); choose which to read with `coswitch discover --session ''acme''`, or run discover in a terminal to be asked$'
+stdout '^exit 1, no sign-in, files unchanged$'
+
+# Select one session, then decline its complete plan. Nothing is written.
+terminal -tty zsh ask.sh 'signs in only to those' ' ' 'Create 5 contexts, add 5 profiles and 2 clusters? [Y/n]' n
+stdout 'Signing in to AWS SSO acme '
+! stdout 'Signing in to AWS SSO other'
+stdout 'Read SSO session acme: 3 accounts with 5 roles; 2 EKS clusters in eu-west-1.$'
+stdout '^  ! acme-prod:$'
+stdout '^    \+ dev +ReadOnly · cluster api$'
+stdout '^    \+ discover.sessions: \[acme\]  the next discover reads acme without asking$'
+stdout '^    \+ dev-administratoraccess +AdministratorAccess · cluster api$'
+stdout '^    \+ prod-administratoraccess +! confirm · AdministratorAccess · cluster api$'
+stdout '^Nothing was written.$'
+stdout '^exit 0, files unchanged$'
+terminal zsh dry-run.sh
+stdout '^    \+ staging +AdministratorAccess$'
+stdout '^Nothing was written \(--dry-run\).$'
+stdout '^exit 0, files unchanged$'
+# The same plan writes all pairs on one yes; real AWS and kubectl read the files.
+terminal -tty zsh write.sh 'signs in only to those' ' ' 'Create 5 contexts' ''
+stdout '^Wrote ~/.aws/config: 5 profiles added in coswitch''s block.$'
+stdout '^Wrote ~/.config/coswitch/eks.kubeconfig: 2 clusters added.$'
+stdout '^Wrote ~/.config/coswitch/config.yaml: 5 new contexts, discover settings.$'
+stdout '^Backup: ~/.local/state/coswitch/backups/discover-[0-9-]+\nUndo: coswitch discover --undo\nSwitch: coswitch use ''dev''$'
+stdout '^profiles: acme-dev/AdministratorAccess acme-dev/ReadOnly acme-prod/AdministratorAccess acme-prod/ReadOnly acme-staging/AdministratorAccess default local mine$'
+stdout '^clusters: acme-dev/api acme-prod/api$'
+grep '^  sessions: \[acme\]$' home/.config/coswitch/config.yaml
+grep '^    "[0-9]+": \[AdministratorAccess, ReadOnly\] # acme-prod$' home/.config/coswitch/config.yaml
+terminal zsh again.sh
+stdout '^Reading SSO session acme \(discover.sessions in ~/.config/coswitch/config.yaml\).$'
+stdout '^Nothing to write: each file already holds what discover found.$'
+stdout '^exit 0, no sign-in$'
+
+# A deleted imported context leaves an unused managed profile; show removal, no backup on dry-run.
+terminal zsh unused.sh
+stdout '^~/.aws/config: 1 profile removed in coswitch''s block \(3 of yours kept\):'
+stdout '^  - acme-dev/AdministratorAccess  no context uses it$'
+! stdout 'Copies go to'
+stdout '^Nothing was written \(--dry-run\).$'
+
+# Undo explains how to clear a profile that would disappear, then restores the files on retry.
+terminal zsh undo-active.sh
+stdout '^active undo exit 1, files kept$'
+stdout 'run `coswitch off`, then `coswitch discover --undo`'
+stdout '^  ~ ~/.aws/config +put back as it was$'
+stdout '^  - ~/.config/coswitch/eks.kubeconfig +removed: discover had created it$'
+stdout '^  ~ ~/.config/coswitch/config.yaml +put back as it was$'
+stdout '^exit 0, files as before discover$'
+
+# Undo names a changed file and says how to put back its copy before retrying.
+terminal zsh undo-edited.sh
+stdout 'config.yaml .*kept: it changed after discover wrote it'
+stdout '5 AWS profiles are still in use'
+stdout -count=3 'is needed by context'
+stdout '^edited undo exit 1, files kept$'
+stdout '^  = ~/.config/coswitch/config.yaml +already as it was before$'
+stdout '^exit 0, files as before discover$'
+
+-- setup.zsh --
+# Once: a second organisation's session, and a profile of the person's own.
+[ -d before ] || {
+cat >> ~/.aws/config <<'INI'
+
+[sso-session other]
+sso_start_url = https://other.awsapps.com/start
+sso_region = eu-west-1
+sso_registration_scopes = sso:account:access
+
+[profile mine]
+region = eu-west-1
+INI
+prod_id=$(AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query "Accounts[?Name=='acme-prod'].Id | [0]" --output text)
+printf '\ndiscover:\n  offered: ["%s/api"]\n' "$prod_id" >> ~/.config/coswitch/config.yaml
+mkdir before
+cp ~/.aws/config before/aws-config
+cp ~/.config/coswitch/config.yaml before/config.yaml
+}
+unchanged() {
+	cmp -s ~/.aws/config before/aws-config && cmp -s ~/.config/coswitch/config.yaml before/config.yaml &&
+		[ ! -e ~/.config/coswitch/eks.kubeconfig ] && [ ! -e ~/.local/state/coswitch/backups ] && echo 'files unchanged'
+}
+-- script.sh --
+. ./setup.zsh
+coswitch discover < /dev/null
+echo "exit $?, $([ -e ~/.aws/sso/cache ] && echo signed in || echo no sign-in), $(unchanged)"
+-- ask.sh --
+. ./setup.zsh
+coswitch discover
+echo "exit $?, $(unchanged)"
+-- dry-run.sh --
+. ./setup.zsh
+coswitch discover --session acme --dry-run
+echo "exit $?, $(unchanged)"
+-- write.sh --
+. ./setup.zsh
+coswitch discover
+echo "profiles: $(aws configure list-profiles | sort | tr '\n' ' ' | sed 's/ $//')"
+echo "clusters: $(kubectl config get-contexts --kubeconfig ~/.config/coswitch/eks.kubeconfig -o name | tr '\n' ' ' | sed 's/ $//')"
+-- again.sh --
+before=$(ls ~/.aws/sso/cache | wc -l)
+coswitch discover
+echo "exit $?, $([ "$(ls ~/.aws/sso/cache | wc -l)" = "$before" ] && echo no sign-in)"
+-- unused.sh --
+cp ~/.config/coswitch/config.yaml written.yaml
+sed '/^  dev-administratoraccess:$/,/^      context: /d' written.yaml > ~/.config/coswitch/config.yaml
+coswitch discover --dry-run
+cp written.yaml ~/.config/coswitch/config.yaml
+-- undo-edited.sh --
+set -e
+printf '\n# My notes\n' >> ~/.config/coswitch/config.yaml
+cp ~/.config/coswitch/config.yaml contexts-edited.yaml
+rc=0
+out=$(coswitch discover --undo 2>&1) || rc=$?
+printf '%s\n' "$out"
+cmp ~/.aws/config aws-written.ini
+cmp ~/.config/coswitch/eks.kubeconfig eks-written.yaml
+cmp ~/.config/coswitch/config.yaml contexts-edited.yaml
+echo "edited undo exit $rc, files kept"
+repair=$(printf '%s\n' "$out" | sed -n 's/.*Put the copy back with `\(cp [^`]*\)`.*/\1/p')
+test -n "$repair"
+eval "$repair"
+cmp ~/.config/coswitch/config.yaml before/config.yaml
+coswitch discover --undo
+. ./undo-check.sh
+-- undo-active.sh --
+set -e
+cp ~/.aws/config aws-written.ini
+cp ~/.config/coswitch/eks.kubeconfig eks-written.yaml
+coswitch use dev
+rc=0
+out=$(coswitch discover --undo 2>&1) || rc=$?
+printf '%s\n' "$out"
+cmp ~/.aws/config aws-written.ini
+cmp ~/.config/coswitch/eks.kubeconfig eks-written.yaml
+cmp ~/.config/coswitch/config.yaml written.yaml
+echo "active undo exit $rc, files kept"
+repair=$(printf '%s\n' "$out" | sed -n 's/^run `\([^`]*\)`, then `\([^`]*\)`$/\1; \2/p')
+test -n "$repair"
+eval "$repair"
+test -z "$AWS_PROFILE"
+. ./undo-check.sh
+# Replay discover's files for the changed-file scenario using the same backup.
+cp aws-written.ini ~/.aws/config
+cp written.yaml ~/.config/coswitch/config.yaml
+cp eks-written.yaml ~/.config/coswitch/eks.kubeconfig
+-- undo-check.sh --
+cmp ~/.aws/config before/aws-config
+cmp ~/.config/coswitch/config.yaml before/config.yaml
+test ! -e ~/.config/coswitch/eks.kubeconfig
+echo 'exit 0, files as before discover'
+-- home/.config/coswitch/config.yaml --
+# my own context
+contexts:
+  local:
+    aws: {profile: local}

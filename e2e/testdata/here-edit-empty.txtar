@@ -1,0 +1,37 @@
+env TERMINAL_COLUMNS=60
+cp empty-aws home/.aws/config
+cp empty-kube home/.kube/config
+# Removing the last variable leaves an empty list that can still add a variable.
+terminal -tty zsh remove.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'NAME=value' 'B=two' 'Keep this value secret?' '=n' 'enter fill' '={down}{enter}'
+stdout '^== removed rc=0 a= b=two$'
+grep 'A: null' home/.config/coswitch/config.yaml
+grep 'env: {A: one}' home/.config/coswitch/config.yaml
+grep 'extends: base # parent' home/.config/coswitch/config.yaml
+
+# Empty profile and cluster sources offer none without adding absent keys.
+terminal -tty zsh none.sh 'edit' '=e' 'enter fill' '={enter}' 'none' '={enter}' 'enter fill' '={enter}' 'none' '={enter}' 'enter fill' '={down}{down}{enter}'
+stdout '^== none rc=0$'
+! grep '^    (aws|kubernetes):' home/.config/coswitch/config.yaml
+
+-- remove.sh --
+coswitch use desk >/dev/null 2>&1
+coswitch; rc=$?
+echo; echo "== removed rc=$rc a=$A b=$B"
+-- none.sh --
+coswitch use desk >/dev/null 2>&1
+coswitch; rc=$?
+echo; echo "== none rc=$rc"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  base:
+    env: {A: one}
+  desk:
+    extends: base # parent
+-- empty-aws --
+# no profiles
+-- empty-kube --
+apiVersion: v1
+kind: Config
+contexts: []
+clusters: []
+users: []

@@ -1,0 +1,202 @@
+# In Here, a on the AWS lane and k on the kubectl lane open a find over what that lane can take: the contexts
+# that set it, then its roles or kube contexts. Choosing switches that lane alone and shows where each lane
+# comes from. A production choice asks why and is never preselected, s saves the mix as a new context, and
+# the main screen's keys line says nothing new.
+[!kubectl] skip 'needs kubectl (set $KUBECTL)'
+env NO_COLOR=
+
+# a lane is taken from a context: what Enter brings, with the old value, is shown before it is pressed
+terminal -tty zsh take.sh 'find' '=a' 'aws ›' '=stag' 'from acme-staging' '={enter}'
+stdout 'was dev'
+stdout 'Took aws from acme-staging$'
+stdout '^  AWS +staging +was dev$'
+stdout '^== aws=staging kube=dev-cluster env=dev prompt=acme-dev\*$'
+! stdout 'aws.profile'
+
+# a role is chosen for the lane by hand: nothing else changes, and the context in the file stays as it is
+terminal -tty zsh hand.sh 'find' '=a' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
+stdout 'Switched aws alone$'
+stdout '^== aws=staging kube=dev-cluster env=dev prompt=acme-dev\*$'
+cmp home/.config/coswitch/config.yaml config.before
+
+# the same for kubectl, with its cluster
+terminal -tty zsh cluster.sh 'find' '=k' 'kubectl ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
+stdout 'Switched kubectl alone$'
+stdout '^== aws=dev kube=staging-cluster env=dev prompt=acme-dev\*$'
+
+# a production context is not preselected and asks why; so does a production cluster typed by hand,
+# and the terminal then shows the production mark
+terminal -tty zsh prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' 'checking a rollout'
+stdout 'Took kubectl from acme-prod  production$'
+stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
+grep '"command":"take".*"reason":"checking a rollout"' home/.local/state/coswitch/history.jsonl
+terminal -tty zsh cluster-prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'second look'
+stdout 'Switched kubectl alone  production$'
+stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
+grep '"command":"lane".*"reason":"second look"' home/.local/state/coswitch/history.jsonl
+
+# Without colour the redraw can move the selection marker without rewriting the row.
+env NO_COLOR=1
+terminal -tty zsh cluster-prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'no-colour look'
+stdout 'Switched kubectl alone  production$'
+stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
+grep '"command":"lane".*"reason":"no-colour look"' home/.local/state/coswitch/history.jsonl
+env NO_COLOR=
+
+# Escape leaves the find and the confirm without changing the terminal
+terminal -tty zsh leave.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' '={esc}' '▸ acme-prod' '={esc}' 'find' '=q'
+stdout '^== left rc=2 aws=dev kube=dev-cluster prompt=acme-dev$'
+! stdout 'Took|Switched'
+
+# the main screen says where a lane comes from only when it is not the heading's own context, and its keys
+# line gains `s save` beside `r put back`; a and k are on ?, not on the main screen
+terminal -tty zsh sources.sh 'from acme-prod' '=?' 'switch AWS alone' '={esc}' 'find' '=q'
+stdout 'from acme-prod'
+! stdout 'from acme-dev'
+stdout 'r put back   s save   e edit'
+stdout 'a  switch AWS alone'
+stdout 'k  switch kubectl alone'
+stdout 's  save this mix as a new context'
+stdout '^== left rc=2 prompt=acme-dev\*!$'
+
+# s asks for a name, refuses one that is taken, and saves the mix as a new context that asks why, because
+# one lane came from production
+terminal -tty zsh save.sh 'from acme-prod' '=s' 'Name of the new context' 'acme-dev' 'is already a context' '={esc}' 'find' '=s' 'Name of the new context' 'acme mix' 'cannot have a space; try acme-mix' '={esc}' 'find' '=s' 'Name of the new context' 'acme-mix'
+stdout 'Created context acme-mix in ~/.config/coswitch/config.yaml:$'
+stdout '^  confirm: true \(aws comes from acme-prod, which asks why\)$'
+stdout '^== acme-mix prompt=acme-mix!$'
+grep '^    extends: acme-dev$' home/.config/coswitch/config.yaml
+grep '^      profile: prod$' home/.config/coswitch/config.yaml
+grep -count=2 '^    confirm: true$' home/.config/coswitch/config.yaml
+
+# r puts every lane back
+terminal -tty zsh back.sh 'from acme-prod' '=r'
+stdout 'Put back acme-dev$'
+stdout '^== aws=dev kube=dev-cluster env=dev prompt=acme-dev$'
+
+# discover's clusters (in eks.kubeconfig, which ~/.kube/config does not hold) are offered by the kubectl find: an
+# ordinary one is chosen by hand, a production one is not preselected and asks why
+terminal -tty zsh eks.sh 'find' '=k' 'kubectl ›' '=harbor-dev' 'by hand' '={enter}'
+stdout 'Switched kubectl alone$'
+stdout '^== aws=dev kube=harbor-dev/orders env=dev prompt=acme-dev\*$'
+terminal -tty zsh eks-prod.sh 'find' '=k' 'kubectl ›' '=harbor-prod' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you switching?' 'checking eks'
+stdout 'Switched kubectl alone  production$'
+stdout '^== aws=dev kube=harbor-prod/orders env=dev prompt=acme-dev\*!$'
+grep '"command":"lane".*"reason":"checking eks"' home/.local/state/coswitch/history.jsonl
+
+# a terminal with no context can switch a lane by hand and save the mix: no crash, and a context that extends nothing
+terminal -tty zsh solo.sh 'find' '=a' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}' 'by hand' '=s' 'Name of the new context' 'solo'
+stdout 'Created context solo in ~/.config/coswitch/config.yaml:$'
+stdout '^  aws.profile: staging$'
+stdout '^== solo prompt=solo$'
+! stdout 'panic|goroutine'
+grep -count=1 '^  solo:$' home/.config/coswitch/config.yaml
+! grep extends solo.txt
+grep '^      profile: staging$' solo.txt
+
+-- setup.sh --
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+coswitch use acme-dev >/dev/null 2>&1
+-- solo.sh --
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+coswitch
+coswitch
+echo; echo "== $COSWITCH_CONTEXT prompt=$COSWITCH_PROMPT"
+awk '/^  solo:/{f=1;next} /^  [a-z]/{f=0} f' ~/.config/coswitch/config.yaml > solo.txt
+-- eks.sh --
+. ./setup.sh
+coswitch
+. ./state.sh
+-- eks-prod.sh --
+. ./setup.sh
+coswitch
+. ./state.sh
+-- state.sh --
+echo; echo "== aws=$AWS_PROFILE kube=$(kubectl config current-context) env=$APP_ENV prompt=$COSWITCH_PROMPT"
+-- take.sh --
+. ./setup.sh
+coswitch
+. ./state.sh
+-- hand.sh --
+. ./setup.sh
+cp ~/.config/coswitch/config.yaml config.before
+coswitch
+. ./state.sh
+-- cluster.sh --
+. ./setup.sh
+coswitch
+. ./state.sh
+-- prod.sh --
+. ./setup.sh
+coswitch
+. ./state.sh
+-- cluster-prod.sh --
+. ./setup.sh
+coswitch
+. ./state.sh
+-- leave.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc aws=$AWS_PROFILE kube=$(kubectl config current-context) prompt=$COSWITCH_PROMPT"
+-- sources.sh --
+. ./setup.sh
+coswitch take aws acme-prod --reason drill >/dev/null 2>&1
+coswitch; rc=$?
+echo; echo "== left rc=$rc prompt=$COSWITCH_PROMPT"
+-- save.sh --
+. ./setup.sh
+coswitch take aws acme-prod --reason drill >/dev/null 2>&1
+coswitch
+echo; echo "== $COSWITCH_CONTEXT prompt=$COSWITCH_PROMPT"
+-- back.sh --
+. ./setup.sh
+coswitch take aws acme-prod --reason drill >/dev/null 2>&1
+coswitch
+. ./state.sh
+-- more-profiles.ini --
+[profile dev]
+region = eu-west-1
+[profile staging]
+region = eu-west-1
+[profile prod]
+region = eu-west-1
+-- kube.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-cluster
+clusters:
+- {name: dev-cluster, cluster: {server: "https://127.0.0.1:6443"}}
+- {name: staging-cluster, cluster: {server: "https://127.0.0.1:6444"}}
+- {name: prod-cluster, cluster: {server: "https://127.0.0.1:6445"}}
+contexts:
+- {name: dev-cluster, context: {cluster: dev-cluster, user: u}}
+- {name: staging-cluster, context: {cluster: staging-cluster, user: u}}
+- {name: prod-cluster, context: {cluster: prod-cluster, user: u}}
+users:
+- {name: u, user: {}}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  acme-dev:
+    aws: {profile: dev}
+    kubernetes: {context: dev-cluster, namespace: orders}
+    env: {APP_ENV: dev}
+  acme-staging:
+    aws: {profile: staging}
+    kubernetes: {context: staging-cluster, namespace: payments}
+  acme-prod:
+    confirm: true
+    aws: {profile: prod}
+    kubernetes: {context: prod-cluster, namespace: checkout}
+-- home/.config/coswitch/eks.kubeconfig --
+apiVersion: v1
+kind: Config
+clusters:
+- {name: harbor-dev/orders, cluster: {server: "https://127.0.0.1:6447"}}
+- {name: harbor-prod/orders, cluster: {server: "https://127.0.0.1:6448"}}
+contexts:
+- {name: harbor-dev/orders, context: {cluster: harbor-dev/orders, user: u}}
+- {name: harbor-prod/orders, context: {cluster: harbor-prod/orders, user: u}}
+users:
+- {name: u, user: {}}

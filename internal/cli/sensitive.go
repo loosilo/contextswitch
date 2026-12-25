@@ -1,65 +1,243 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
-// One rule decides what coswitch never shows: in change lines, setting lists, headers, previews,
-// JSON, the panel and history. A variable is sensitive when its value came from the keychain or its
-// name looks like a secret's (AWS_SECRET_ACCESS_KEY, API_TOKEN, DB_PASSWORD). A setting is sensitive
-// when its key does (env.API_TOKEN, vault.token); the values under secrets: are only item names.
+// One decision, sensitive, says which settings coswitch never shows. Everything that prints a setting
+// asks it about that setting: shown for a value as written, plan.shown for one with its ${...} filled
+// in, plan.vars and plan.dirs for the variables and PATH folders a plan sets, and plugins.Input.Shown
+// for what a plugin says. A plugin's error is searched for values too (scrub), since another program may
+// have written it.
 
-const mask = "••••••"
+const mask = plugins.Mask
 
-// sensitiveVar says whether a variable is sensitive. secret is whether it is already known to be:
-// a keychain value, or one the terminal's state keeps only a hash of.
-func sensitiveVar(name string, secret bool) bool {
-	return secret || plugins.LooksSecret(name)
+// sensitive says whether setting key of s is sensitive: its own name looks like a secret's
+// (env.API_TOKEN, vault.token), or its value refers, directly or through other settings, to a
+// setting or variable whose name does, or to a keychain secret. The values under secrets: are only
+// the names of items.
+func sensitive(s config.Settings, key string, resolve func(string) (string, error)) bool {
+	seen := map[string]bool{}
+	var leads func(string) bool
+	leads = func(key string) bool {
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
+		for _, name := range config.Names(s[key]) {
+			if plugins.IsVariable(name) {
+				if plugins.LooksSecret(name) {
+					return true
+				}
+				continue
+			}
+			full, err := resolve(name)
+			if err == nil && (strings.HasPrefix(full, "secrets.") || sensitiveName(full) || leads(full)) {
+				return true
+			}
+		}
+		return false
+	}
+	return sensitiveName(key) || leads(key)
 }
 
-func sensitiveSetting(key string) bool {
+func sensitiveName(key string) bool {
 	plugin, name, _ := strings.Cut(key, ".")
 	return plugin != "secrets" && plugins.LooksSecret(name)
 }
 
-// hidden says whether a setting of the plan is sensitive: by its own key, or because its value
-// uses a sensitive setting, a keychain secret or a sensitive variable through ${...}.
-func (p *plan) hidden(key string) bool {
-	if p.hide == nil {
-		p.hide = map[string]bool{}
+// sensitiveVar says whether a variable is sensitive. secret is whether it is already known to be:
+// a keychain value, one a sensitive setting gave, or one the terminal's state keeps only a hash of.
+func sensitiveVar(name string, secret bool) bool {
+	return secret || plugins.LooksSecret(name)
+}
+
+func (a *app) sensitive(s config.Settings, key string) bool {
+	return sensitive(s, key, a.reg.Resolve)
+}
+
+func (p *plan) sensitive(key string) bool { return sensitive(p.raw, key, p.resolve) }
+
+// shown is setting key of the plan, with its ${...} filled in, as coswitch may show it.
+func (p *plan) shown(key string) string {
+	if value := p.settings[key]; value == "" || !p.sensitive(key) {
+		return value
 	}
-	if h, ok := p.hide[key]; ok {
-		return h
+	return mask
+}
+
+// shown is setting key of s as written, as coswitch may show it. A sensitive one may keep its ${...}
+// references, which hold no value: it is masked when it has any text of its own, or does not expand,
+// since a password can look like a reference.
+func (a *app) shown(s config.Settings, key string) string {
+	raw := s[key]
+	if raw == "" || !a.sensitive(s, key) {
+		return raw
 	}
-	p.hide[key] = false // a cycle cannot make itself sensitive
-	h := sensitiveSetting(key) || strings.HasPrefix(key, "secrets.")
-	for _, ref := range config.Refs(p.raw[key]) {
-		name := strings.TrimSpace(ref[2 : len(ref)-1])
-		if plugins.IsVariable(name) {
-			h = h || plugins.LooksSecret(name)
-		} else if full, err := p.resolve(name); err == nil {
-			h = h || p.hidden(full)
+	own := raw
+	for _, ref := range config.Refs(raw) {
+		own = strings.Replace(own, ref, "", 1)
+	}
+	if own != "" || !config.Resolves(s, key, "", a.reg.Resolve, a.state.BaseLookup(a.lookup)) {
+		return mask
+	}
+	return raw
+}
+
+// shownDir is a directory of PATH as coswitch may show it.
+func shownDir(d terminal.Dir) string {
+	if d.Secret {
+		return mask
+	}
+	return d.Path
+}
+
+// shownPath masks the hidden directories in a value of PATH.
+func shownPath(value *string, hidden []string) *string {
+	if value == nil || len(hidden) == 0 {
+		return value
+	}
+	parts := strings.Split(*value, ":")
+	for i, d := range parts {
+		parts[i] = shownDir(terminal.Dir{Path: d, Secret: slices.Contains(hidden, d)})
+	}
+	shown := strings.Join(parts, ":")
+	return &shown
+}
+
+// secretArg says whether a typed argument is NAME=value with a sensitive value, in this terminal or in
+// any context: an error does not say which one the argument was for.
+func (a *app) secretArg(arg string) bool {
+	name, value, ok := strings.Cut(arg, "=")
+	if !ok || plugins.LooksSecret(name) {
+		return ok
+	}
+	key, err := a.reg.Resolve(strings.TrimSpace(name))
+	if err != nil {
+		key = name
+	}
+	typed := map[string]string{key: value}
+	if len(config.Refs(value)) == 0 || a.sensitive(typed, key) {
+		return a.sensitive(typed, key)
+	}
+	if a.load() != nil {
+		return false
+	}
+	here := a.state.Frame
+	here.Set = maps.Clone(here.Set)
+	if here.Set == nil {
+		here.Set = map[string]string{}
+	}
+	here.Set[key] = value
+	return a.sensitive(a.rawSettings(here), key) || slices.ContainsFunc(a.cfg.Order, func(name string) bool {
+		return a.sensitive(a.rawSettings(terminal.Frame{Context: name, Set: typed}), key)
+	})
+}
+
+// redact takes the value of every secret argument out of a message: an error may repeat what was
+// typed.
+func (a *app) redact(message string, args []string) string {
+	for _, arg := range args {
+		name, value, _ := strings.Cut(arg, "=")
+		// A value typed on its own, where a name belongs, can have an = in it.
+		if !settingName.MatchString(name) && a.secretArg("value="+arg) {
+			start, _, _ := strings.Cut(name, ".") // what reads as the plugin of a setting's name
+			message = hideValues(message, []string{arg, name, start})
+		}
+		if value == "" || !a.secretArg(arg) {
+			continue
+		}
+		start, _, _ := strings.Cut(value, ".")
+		for _, typed := range []string{arg, name + "=" + start} {
+			quoted := strconv.Quote(typed) // as %q writes it: the name is escaped too
+			for _, form := range []string{typed, quoted[1 : len(quoted)-1]} {
+				if name, value, _ := strings.Cut(form, "="); value != "" {
+					message = strings.ReplaceAll(message, form, name+"="+mask)
+				}
+			}
 		}
 	}
-	p.hide[key] = h
-	return h
+	return message
 }
 
-// shown is a setting's value as the plan may show it.
-func (p *plan) shown(key, value string) string {
-	if value != "" && p.hidden(key) && !strings.HasPrefix(key, "secrets.") {
-		return mask
+var settingName = regexp.MustCompile(`^\s*[A-Za-z0-9_.-]*\s*$`)
+
+// scrub takes sensitive values out of a plugin's error. A plugin quotes the setting it refuses, and
+// a plugin of the person's may print anything it was given, its environment included. A value of
+// fewer than four characters stays: it protects nothing, and masking it would break the commands the
+// error says to run. This is for free text only: what show masks, it masks at any length.
+func (a *app) scrub(p *plan, err error) error {
+	var values []string
+	for key, v := range p.settings {
+		if p.sensitive(key) {
+			values = append(values, v)
+		}
 	}
-	return value
+	for _, v := range p.effect.Vars {
+		if v.Value != nil && sensitiveVar(v.Name, v.Secret) {
+			values = append(values, *v.Value)
+		}
+	}
+	// A ${...} reads the terminal as it was before coswitch, which the environment may no longer show.
+	for _, raw := range p.raw {
+		for _, name := range config.Names(raw) {
+			if plugins.LooksSecret(name) {
+				v, _ := p.input.Base(name)
+				values = append(values, v)
+			}
+		}
+	}
+	for _, entry := range os.Environ() {
+		if name, v, _ := strings.Cut(entry, "="); sensitiveVar(name, a.state.HoldsSecret(name)) {
+			values = append(values, v)
+		}
+	}
+	message := hideValues(err.Error(), values)
+	if message == err.Error() {
+		return err
+	}
+	return errors.New(message)
 }
 
-// shownSetting is a setting's value as coswitch may show it, without a plan.
-func shownSetting(key, value string) string {
-	if value != "" && sensitiveSetting(key) {
-		return mask
+// hideValues masks each value of four characters or more wherever it is in a text.
+func hideValues(text string, values []string) string {
+	// Longest first, so a value inside another one leaves none of the longer one behind.
+	slices.SortFunc(values, func(x, y string) int { return len(y) - len(x) })
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if utf8.RuneCountInString(v) < 4 {
+			continue
+		}
+		quoted, word := strconv.Quote(v), terminal.Quote(v) // as %q writes it, and as a shell takes it
+		text = strings.ReplaceAll(text, v, mask)
+		text = strings.ReplaceAll(text, quoted[1:len(quoted)-1], mask)
+		text = strings.ReplaceAll(text, word, mask)
 	}
-	return value
+	return text
+}
+
+// expandError keeps a secret out of the error of its ${...}: a password with ${ in it would
+// otherwise have that part quoted back as the name of a setting.
+func (a *app) expandError(f terminal.Frame, err error) error {
+	key, rest, _ := strings.Cut(err.Error(), " ")
+	if !strings.HasPrefix(rest, "uses ${") || !a.sensitive(a.rawSettings(f), key) {
+		return err
+	}
+	repair := "type it with $${ for a literal ${"
+	if owner := a.owner(f, key); owner != "" {
+		repair = "write a literal ${ as $${ with `coswitch edit " + shellWord(owner) + "`"
+	}
+	return fmt.Errorf("%s has a ${...} that names no setting\n%s", key, repair)
 }

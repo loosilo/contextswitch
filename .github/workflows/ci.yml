@@ -1,14 +1,71 @@
 name: ci
+# Pull requests into next run the Linux jobs only. Pushes to next, the pull request from next into main and
+# each release also run macOS, whose minute costs about ten Linux minutes.
 on:
   push:
-    branches: [main]
+    branches: [next]
+  # edited: a pull request moved to another base runs again, so it never keeps checks skipped for the old one.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
+  workflow_call:
+permissions:
+  contents: read
+# A newer push to a pull request cancels its older run. Pushes and releases each run to the end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
-  test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  # A change to docs only skips the tests. A skipped job reports success, so the tests can still be required.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # GitHub reads a skip directive on any commit of a push but only on a pull request's last commit, so one
+      # in an earlier commit would pass here and then skip the run on next once rebased there.
+      - name: Refuse skip directives in the pull request's commits
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          messages=$(git log --format=%B "$PR_BASE..$PR_HEAD")
+          if grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: *true' <<< "$messages"; then
+            echo "::error::a commit of this pull request has a skip directive ([skip ci] or the like), which would skip CI once merged. Reword it and push again."
+            exit 1
+          fi
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # next is compared with main, not with its previous push, so it is all tested before it reaches main.
+          # A release, or anything else, tests everything.
+          case "$EVENT:$REF" in
+            pull_request:*) base=$PR_BASE ;;
+            push:refs/heads/next) base=$(git merge-base origin/main HEAD) ;;
+            *) base= ;;
+          esac
+          if [ -z "$base" ] || ! files=$(git -c core.quotePath=false diff --no-renames --name-only "$base" HEAD); then
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$files"
+          if grep -qvE '^(.*\.md|assets/[^/]*\.(svg|png|gif)|LICENSE|\.github/ISSUE_TEMPLATE/.*\.yml)$' <<< "$files"; then
+            echo code=true >> "$GITHUB_OUTPUT"
+          else
+            echo code=false >> "$GITHUB_OUTPUT"
+          fi
+  linux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -16,23 +73,25 @@ jobs:
           go-version-file: go.mod
       - name: Check installer
         run: |
-          if [ "${{ runner.os }}" = Linux ]; then
-            sudo apt-get update && sudo apt-get install -y shellcheck
-          else
-            brew install shellcheck
-          fi
+          sudo apt-get update && sudo apt-get install -y shellcheck
           shellcheck install.sh
           python3 tests/install_test.py
       - run: go vet ./...
       - run: test -z "$(gofmt -l .)"
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       # Floci needs Docker, so the end-to-end tests that need AWS run on Linux only.
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y zsh && e2e/floci/start.sh
-      - run: go test -v -timeout 2m ./...
+      - run: sudo apt-get update && sudo apt-get install -y zsh && e2e/floci/start.sh
+      # The scripts that start Floci clusters take 20 to 80 s each, so the whole suite runs from one to four
+      # minutes. The job's limit leaves room for this to end first, with the name of the script it stopped in.
+      - run: go test -v -timeout 8m ./...
         env:
-          COSWITCH_REQUIRE_FLOCI: ${{ runner.os == 'Linux' && '1' || '0' }}
+          COSWITCH_REQUIRE_FLOCI: '1'
   linux-secrets:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -41,3 +100,46 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y zsh dbus-x11 gnome-keyring libsecret-tools
       - name: Test secrets with GNOME Keyring in a private D-Bus session
         run: dbus-run-session -- bash e2e/secret-service.sh
+  # It waits for the other jobs, so a change refused there spends no macOS minutes. shellcheck and gofmt read
+  # the same files on both systems, so they run on Linux only.
+  macos:
+    needs: [changes, linux, linux-secrets, from-next]
+    if: >-
+      !cancelled() && needs.changes.outputs.code == 'true' && needs.linux.result == 'success'
+      && needs.linux-secrets.result == 'success' && needs.from-next.result != 'failure'
+      && (github.event_name != 'pull_request' || github.base_ref == 'main')
+    runs-on: macos-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install kubectl
+        run: |
+          cd "$RUNNER_TEMP"
+          url="https://dl.k8s.io/release/v1.37.2/bin/darwin/$(go env GOARCH)/kubectl"
+          curl -fsSLo kubectl "$url"
+          curl -fsSLo kubectl.sha256 "$url.sha256"
+          printf '%s  kubectl\n' "$(cat kubectl.sha256)" | shasum -a 256 -c -
+          chmod +x kubectl
+          echo "KUBECTL=$RUNNER_TEMP/kubectl" >> "$GITHUB_ENV"
+      - run: python3 tests/install_test.py
+      - run: go vet ./...
+      - run: go test -v -timeout 8m ./...
+        env:
+          COSWITCH_REQUIRE_FLOCI: '0'
+  # Every change reaches main through next, so main takes a pull request from next only.
+  from-next:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$HEAD_REF" != next ] || [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::main takes pull requests from next only, and this one is from $HEAD_REPO:$HEAD_REF. Open it against next."
+            exit 1
+          fi

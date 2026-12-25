@@ -1,0 +1,195 @@
+# A config an earlier build's discover wrote, then edited by hand, means the same in this build: each
+# context switches whole, no kubectl lane blocks shared-cluster fallback, a namespace set by hand still applies, a context extending another
+# gets its settings, production asks why (and so does what extends it, and taking one of its lanes),
+# and the file is never written nor backed up, on the first run or the second. Its old timestamp shows
+# that no write happened, not even one of the same bytes.
+[!kubectl] skip 'needs kubectl (set $KUBECTL)'
+cp home/.config/coswitch/config.yaml before.yaml
+terminal zsh setup.sh
+terminal zsh use.sh
+stdout '^dev\ndev-administratoraccess\nprod\nstaging\norders\nprod-orders\n'
+stdout '^== dev aws=acme-dev/ReadOnly kube=acme-dev/api/payments env= prompt=dev$'
+stdout '^== orders aws=acme-dev/ReadOnly kube=acme-dev/api/orders env= prompt=orders$'
+stdout '^Switched to staging$'
+stdout '^== staging no-context-exit=1$'
+stdout '^== staging aws=acme-staging/AdministratorAccess kube=/ env=staging prompt=staging$'
+stdout '^coswitch: prod asks why before switching \(confirm: true\); add --reason "\.\.\."\n== refused exit=1 prompt=staging$'
+stdout '^== prod aws=acme-prod/ReadOnly kube=acme-prod/api/ env= prompt=prod!$'
+stdout '^coswitch: prod-orders asks why before switching \(confirm: true\); add --reason "\.\.\."\n== refused exit=1 prompt=dev$'
+stdout '^coswitch: prod asks why before taking its aws lane \(confirm: true\); add --reason "\.\.\."\n== refused exit=1 prompt=dev$'
+stdout '^== took aws=acme-dev/ReadOnly kube=acme-dev/api/orders env= prompt=dev\*$'
+stdout '^prod-orders \(extends prod\)\n  aws.profile +acme-prod/ReadOnly .*\n  kubernetes.context +acme-prod/api .*\n  kubernetes.namespace +orders\n  confirm: asks why before switching'
+! stdout '[Bb]ackup|[Rr]ewr|[Mm]igrat'
+cmp home/.config/coswitch/config.yaml before.yaml
+terminal zsh written.sh
+stdout '^== config not written$'
+! exists home/.local/state/coswitch/backups
+
+# A second run, in a new terminal, means the same and still writes nothing.
+terminal zsh use.sh
+stdout '^== dev aws=acme-dev/ReadOnly kube=acme-dev/api/payments env= prompt=dev$'
+stdout '^== orders aws=acme-dev/ReadOnly kube=acme-dev/api/orders env= prompt=orders$'
+stdout '^== prod aws=acme-prod/ReadOnly kube=acme-prod/api/ env= prompt=prod!$'
+stdout -count=3 '^== refused exit=1 '
+! stdout '[Bb]ackup|[Rr]ewr|[Mm]igrat'
+cmp home/.config/coswitch/config.yaml before.yaml
+terminal zsh written.sh
+stdout '^== config not written$'
+! exists home/.local/state/coswitch/backups
+
+-- setup.sh --
+cat earlier.ini >> ~/.aws/config
+touch -t 200001010000 ~/.config/coswitch/config.yaml
+touch -t 200001020000 ~/config.marker
+# A synthetic cached sign-in, checked only for its expiry; it is never sent to AWS.
+mkdir -p ~/.aws/sso/cache
+printf '%s' '{"accessToken":"test-only","expiresAt":"2099-01-01T00:00:00Z"}' > ~/.aws/sso/cache/$(printf acme | shasum | cut -c1-40).json
+-- written.sh --
+# find -newer behaves the same on macOS and Linux; stat's flags do not.
+if [ -z "$(find ~/.config/coswitch/config.yaml -newer ~/config.marker)" ]; then echo '== config not written'; else echo '== config written'; fi
+-- use.sh --
+show() { echo "== $1 aws=$AWS_PROFILE kube=$(kubectl config current-context)/$(kubectl config view --minify -o 'jsonpath={..namespace}') env=$APP_ENV prompt=$COSWITCH_PROMPT"; }
+refused() { echo "== refused exit=$1 prompt=$COSWITCH_PROMPT"; }
+coswitch list
+coswitch use dev >/dev/null 2>&1
+show dev
+coswitch use orders >/dev/null 2>&1
+show orders
+coswitch use staging
+kubectl config current-context >/dev/null 2>&1
+echo "== staging no-context-exit=$?"
+show staging
+coswitch use prod; refused $?
+coswitch use prod --reason "read a log" >/dev/null 2>&1
+show prod
+coswitch use dev >/dev/null 2>&1
+coswitch use prod-orders; refused $?
+coswitch take aws prod; refused $?
+coswitch take kubectl orders >/dev/null 2>&1
+show took
+coswitch show prod-orders
+coswitch off >/dev/null 2>&1
+-- earlier.ini --
+
+# BEGIN coswitch
+# Written by `coswitch discover`, which replaces this block each time it runs.
+
+[profile acme-dev/AdministratorAccess]
+# account: acme-dev
+sso_session = acme
+sso_account_id = 111111111111
+sso_role_name = AdministratorAccess
+region = eu-west-1
+
+[profile acme-dev/ReadOnly]
+# account: acme-dev
+sso_session = acme
+sso_account_id = 111111111111
+sso_role_name = ReadOnly
+region = eu-west-1
+
+[profile acme-prod/ReadOnly]
+# account: acme-prod
+sso_session = acme
+sso_account_id = 333333333333
+sso_role_name = ReadOnly
+region = eu-west-1
+
+[profile acme-staging/AdministratorAccess]
+# account: acme-staging
+sso_session = acme
+sso_account_id = 222222222222
+sso_role_name = AdministratorAccess
+region = eu-west-1
+# END coswitch
+-- home/.config/coswitch/eks.kubeconfig --
+# EKS clusters found by `coswitch discover`, which rewrites this file each time it runs.
+apiVersion: v1
+kind: Config
+clusters:
+    - name: acme-dev/api
+      cluster:
+        server: https://localhost:6500
+    - name: acme-prod/api
+      cluster:
+        server: https://localhost:6501
+contexts:
+    - name: acme-dev/api
+      context:
+        cluster: acme-dev/api
+        user: coswitch:eks:111111111111:eu-west-1:api
+    - name: acme-prod/api
+      context:
+        cluster: acme-prod/api
+        user: coswitch:eks:333333333333:eu-west-1:api
+users:
+    - name: coswitch:eks:111111111111:eu-west-1:api
+      user:
+        exec:
+            apiVersion: client.authentication.k8s.io/v1beta1
+            args:
+                - eks
+                - get-token
+                - --cluster-name
+                - api
+                - --region
+                - eu-west-1
+                - --output
+                - json
+            command: aws
+            env:
+                - name: AWS_PROFILE
+                  value: acme-dev/ReadOnly
+    - name: coswitch:eks:333333333333:eu-west-1:api
+      user:
+        exec:
+            apiVersion: client.authentication.k8s.io/v1beta1
+            args:
+                - eks
+                - get-token
+                - --cluster-name
+                - api
+                - --region
+                - eu-west-1
+                - --output
+                - json
+            command: aws
+            env:
+                - name: AWS_PROFILE
+                  value: acme-prod/ReadOnly
+-- home/.config/coswitch/config.yaml --
+contexts:
+  dev:
+    aws:
+      profile: acme-dev/ReadOnly
+    kubernetes:
+      context: acme-dev/api
+      namespace: payments # mine, added by hand
+  dev-administratoraccess:
+    aws:
+      profile: acme-dev/AdministratorAccess
+    kubernetes:
+      context: acme-dev/api
+  prod:
+    aws:
+      profile: acme-prod/ReadOnly
+    kubernetes:
+      context: acme-prod/api
+    confirm: true
+  staging:
+    # the account the whole team shares
+    description: shared by the team
+    aws:
+      profile: acme-staging/AdministratorAccess
+    env: {APP_ENV: staging}
+  orders:
+    extends: dev
+    kubernetes: {namespace: orders}
+  prod-orders:
+    extends: prod
+    kubernetes: {namespace: orders}
+discover:
+  offered:
+    "111111111111": [AdministratorAccess, ReadOnly] # acme-dev
+    "333333333333": [AdministratorAccess, ReadOnly] # acme-prod
+    "222222222222": [AdministratorAccess] # acme-staging

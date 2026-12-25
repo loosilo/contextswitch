@@ -1,0 +1,31 @@
+# When the accounts of a session cannot be listed, discover says so and stops: no plan, nothing
+# written, not even the answer to which sessions to read, and the exit status is 4. Here the
+# cached sign-in for acme has not expired, but AWS refuses it.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+terminal -tty zsh refused.sh 'signs in only to those' ' '
+stdout 'coswitch: couldn''t list acme''s accounts: aws sso list-accounts: .*expired\.$'
+stdout 'Nothing was changed. `aws sso login --sso-session acme` signs in again; then run discover again$'
+! stdout 'Read SSO session'
+! stdout 'Signing in'
+stdout '^exit 4, files unchanged$'
+
+-- refused.sh --
+cat >> ~/.aws/config <<'INI'
+
+[sso-session other]
+sso_start_url = https://other.awsapps.com/start
+sso_region = eu-west-1
+sso_registration_scopes = sso:account:access
+INI
+cp ~/.aws/config aws-config.before
+cp ~/.config/coswitch/config.yaml config.before
+mkdir -p ~/.aws/sso/cache
+printf '{"accessToken": "refused", "expiresAt": "2099-01-01T00:00:00Z", "region": "eu-west-1", "startUrl": "https://acme.awsapps.com/start"}' \
+	> ~/.aws/sso/cache/$(printf acme | shasum | cut -c1-40).json
+coswitch discover
+echo "exit $?, $(cmp -s ~/.aws/config aws-config.before && cmp -s ~/.config/coswitch/config.yaml config.before &&
+	[ ! -e ~/.config/coswitch/eks.kubeconfig ] && [ ! -e ~/.local/state/coswitch/backups ] && echo files unchanged)"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  local:
+    aws: {profile: local}

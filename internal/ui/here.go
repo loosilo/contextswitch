@@ -1,0 +1,814 @@
+package ui
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// HereData is what Here shows. The cli package provides it.
+type HereData interface {
+	// Terminal is what this terminal points at now, each lane checked against the terminal itself.
+	Terminal() HereTerminal
+	// Contexts lists the contexts used last (this terminal's own left out, at most five) and then
+	// every context.
+	Contexts() (recent, all []HereContext)
+	// Bring is what switching to a context would bring, with what the terminal has now in Was.
+	Bring(context string) HereTerminal
+	// LaneChoices lists what a lane ("aws" or "kubectl") can take: the contexts that set it, then
+	// its roles or kube contexts. With none, the key of the lane does nothing.
+	LaneChoices(lane string) []HereContext
+	// BringLane is this terminal with the lane taken from the choice, with its old value in Was.
+	BringLane(lane string, c HereContext) HereTerminal
+	// CheckName says why a name cannot be a new context, "" when it can.
+	CheckName(name string) string
+}
+
+// HereTerminal is a column of lanes under a context's name.
+type HereTerminal struct {
+	Name       string // "" when the terminal has no context
+	Production bool   // the context asks why before it is switched to
+	Lanes      []HereLane
+	Problem    string // why the lanes could not be worked out
+	Putback    bool   // a lane differs from the context's, so `r` has something to put back
+	Mix        bool   // a lane was switched or taken here, so `s` has something to save
+}
+
+// HereLane is one thing a context sets: AWS, kubectl, a namespace, a variable, a folder.
+type HereLane struct {
+	Label string
+	Value string // "" is not set
+	Role  string // dim, after the value: an AWS role
+	Was   string // dim, what the terminal has now, when switching would change it
+	Off   bool   // changed outside coswitch: the value is amber and has no check
+	Check bool   // the terminal is as the context says
+	Note  string // dim, at the right: "should be X", "7h41m left"
+	// Source is where a switched lane's value comes from, dim, before the note: "from acme-prod" or
+	// "by hand". It is empty while the terminal is as its context has it.
+	Source string
+	// Outranked names the variables in the terminal that can make AWS tools ignore this lane's profile,
+	// and what puts that right is Fix, a coswitch command when one is needed first, then unsetting Unset.
+	Outranked []string
+	Fix       string
+	Unset     []string
+}
+
+// Unset is the commands that unset names, each at most width cells wide when a name alone fits.
+func Unset(names []string, width int) []string {
+	var out []string
+	for _, name := range names {
+		if n := len(out) - 1; n >= 0 && (width <= 0 || len(out[n])+1+len(name) <= width) {
+			out[n] += " " + name
+		} else {
+			out = append(out, "unset "+name)
+		}
+	}
+	return out
+}
+
+// HereContext is a context as the lists show it.
+type HereContext struct {
+	Name       string
+	Production bool
+	Search     string // more words to find it by: its profile, account, role, cluster
+	// Kind is "" for a context, and for a value of a lane itself ("role", "cluster") what it is.
+	Kind string
+}
+
+const (
+	HereActionUse      HereAction = "use"
+	HereActionTake     HereAction = "take"
+	HereActionLane     HereAction = "lane"
+	HereActionReset    HereAction = "reset"
+	HereActionSave     HereAction = "save"
+	HereActionNew      HereAction = "new"
+	HereActionEdit     HereAction = "edit"
+	HereActionDiscover HereAction = "discover"
+)
+
+// HereAction is the operation chosen in Here. Its zero value means quit.
+type HereAction string
+
+// HereResult is what the person asked for on leaving Here.
+type HereResult struct {
+	Action  HereAction
+	Context string // the context to use, edit or take a lane from; the name of a mix to save
+	Lane    string // "aws" or "kubectl", for take and lane
+	Value   string // the role or kube context a lane is switched to by hand
+	Reason  string // why, for a production context or value
+}
+
+// Here runs the screen until the person leaves it. A reason given already (coswitch use --reason)
+// is offered for a production context, so it is not asked for twice.
+func Here(d HereData, reason string) (HereResult, error) {
+	m := newHere(d, reason)
+	if _, err := tea.NewProgram(m, tea.WithOutput(os.Stderr)).Run(); err != nil {
+		return HereResult{}, err
+	}
+	return m.result, nil
+}
+
+type hereMode uint8
+
+const (
+	hereMain hereMode = iota
+	hereFind
+	hereWhy
+	hereName
+	hereHelp
+)
+
+const (
+	hereRecents  = 5  // number keys
+	hereWindow   = 5  // rows of a list
+	hereLowerRow = 13 // where recents and lists start, so the lanes above can change without the screen jumping
+	hereIndent   = 5  // "  ┃  "
+)
+
+type here struct {
+	palette
+	data          HereData
+	term          HereTerminal
+	recent, all   []HereContext
+	width, height int
+	mode, from    hereMode // from is where the reason came from, to go back to
+	query         string
+	options       []HereContext // what find lists: every context, or what a lane can take
+	lane          string        // the lane find is for, "" for a whole context
+	found         []int         // indexes into options
+	sel           int           // index into found; -1 when nothing is selected
+	top           int           // the first lane line shown, when the lanes do not fit
+	picked        HereContext   // what asks why, or is previewed
+	why           string
+	problem       string // why the name asked for cannot be used
+	given         string
+	bring         map[string]HereTerminal
+	result        HereResult
+}
+
+func newHere(d HereData, reason string) *here {
+	m := &here{data: d, width: 80, height: 24, given: reason, bring: map[string]HereTerminal{}}
+	m.dark = true
+	m.term = d.Terminal()
+	m.recent, m.all = d.Contexts()
+	return m
+}
+
+func (m *here) Init() tea.Cmd { return tea.RequestBackgroundColor }
+
+func (m *here) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		m.dark = msg.IsDark()
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "ctrl+c":
+			return m, tea.Quit
+		case "pgdown": // lanes that do not fit are paged, in every mode
+			m.top += hereWindow
+			return m, nil
+		case "pgup":
+			m.top = max(0, m.top-hereWindow)
+			return m, nil
+		}
+		m.top = 0
+		var done bool
+		switch m.mode {
+		case hereFind:
+			done = m.findKey(msg)
+		case hereWhy:
+			done = m.whyKey(msg)
+		case hereName:
+			done = m.nameKey(msg)
+		case hereHelp:
+			if k := msg.String(); k == "esc" || k == "?" || k == "q" || k == "enter" {
+				m.mode = hereMain
+			}
+		default:
+			done = m.mainKey(msg.String())
+		}
+		if done {
+			return m, tea.Quit
+		}
+	}
+	return m, nil
+}
+
+// mainKey takes a key on the main screen, where a letter is a command. It says whether Here is done.
+func (m *here) mainKey(k string) bool {
+	switch {
+	case k == "q" || k == "esc":
+		return true
+	case k == "/" && len(m.all) > 0:
+		m.openFind("", m.all)
+	case k == "a" || k == "k":
+		m.openLane(map[string]string{"a": "aws", "k": "kubectl"}[k])
+	case k == "?":
+		m.mode = hereHelp
+	case k == "s" && m.term.Mix:
+		m.mode, m.query, m.problem = hereName, "", ""
+	case k == "+":
+		m.result = HereResult{Action: HereActionNew}
+		return true
+	case k == "e" && m.term.Name != "":
+		m.result = HereResult{Action: HereActionEdit, Context: m.term.Name}
+		return true
+	case k == "r" && m.term.Putback:
+		m.result = HereResult{Action: HereActionReset, Context: m.term.Name}
+		return true
+	case k == "d" && len(m.all) == 0:
+		m.result = HereResult{Action: HereActionDiscover}
+		return true
+	default:
+		if n, err := strconv.Atoi(k); err == nil && n >= 1 && n <= len(m.recent) {
+			return m.choose(m.recent[n-1])
+		}
+	}
+	return false
+}
+
+// findKey takes a key in the find list, where every character types into the query and only the
+// named keys do anything else.
+func (m *here) findKey(msg tea.KeyPressMsg) bool {
+	switch k := msg.String(); k {
+	case "esc":
+		m.mode, m.lane = hereMain, ""
+	case "enter":
+		if m.sel >= 0 {
+			return m.choose(m.options[m.found[m.sel]])
+		}
+	case "up", "ctrl+p":
+		if m.sel > 0 { // from nothing selected, up stays there
+			m.sel--
+		}
+	case "down", "ctrl+n":
+		if m.sel < len(m.found)-1 {
+			m.sel++
+		}
+	case "backspace":
+		if m.query != "" {
+			_, n := utf8.DecodeLastRuneInString(m.query)
+			m.query = m.query[:len(m.query)-n]
+			m.refind()
+		}
+	case "ctrl+u":
+		m.query = ""
+		m.refind()
+	default:
+		if text := printable(msg.Text); text != "" {
+			m.query += text
+			m.refind()
+		}
+	}
+	return false
+}
+
+// whyKey takes a key in the reason field of a production context.
+func (m *here) whyKey(msg tea.KeyPressMsg) bool {
+	switch k := msg.String(); k {
+	case "esc":
+		m.mode = m.from
+	case "enter":
+		if reason := strings.TrimSpace(m.why); reason != "" {
+			m.result = m.resultOf(m.picked, reason)
+			return true
+		}
+	case "backspace":
+		if m.why != "" {
+			_, n := utf8.DecodeLastRuneInString(m.why)
+			m.why = m.why[:len(m.why)-n]
+		}
+	case "ctrl+u":
+		m.why = ""
+	default:
+		m.why += printable(msg.Text)
+	}
+	return false
+}
+
+// choose switches to a context, or asks why first when it is production: no key switches to
+// production without the reason.
+func (m *here) choose(c HereContext) bool {
+	if !c.Production {
+		m.result = m.resultOf(c, "")
+		return true
+	}
+	m.from, m.mode, m.picked, m.why = m.mode, hereWhy, c, m.given
+	return false
+}
+
+// refind lists the contexts that match the query, best first, and selects the first one that is
+// not production: a list never opens or filters with production selected.
+func (m *here) refind() {
+	words := strings.Fields(strings.ToLower(m.query))
+	type hit struct{ i, rank int }
+	var hits []hit
+	for i, c := range m.options {
+		if rank, ok := hereRank(words, c.Name+" "+c.Search+" "+c.Kind); ok {
+			hits = append(hits, hit{i, rank})
+		}
+	}
+	slices.SortStableFunc(hits, func(a, b hit) int { return a.rank - b.rank })
+	m.found = m.found[:0]
+	for _, h := range hits {
+		m.found = append(m.found, h.i)
+	}
+	m.sel = -1
+	for j, i := range m.found {
+		if !m.options[i].Production {
+			m.sel = j
+			break
+		}
+	}
+}
+
+// hereRank says whether every word of the query is in the text, and how well: a whole word beats
+// the start of a word, which beats the middle of one ("prod" is inside "nonprod").
+func hereRank(words []string, text string) (int, bool) {
+	text = strings.ToLower(text)
+	parts := strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	total := 0
+	for _, w := range words {
+		best := 3
+		for _, p := range parts {
+			switch {
+			case p == w:
+				best = 0
+			case strings.HasPrefix(p, w):
+				best = min(best, 1)
+			case strings.Contains(p, w):
+				best = min(best, 2)
+			}
+		}
+		if best == 3 && !strings.Contains(text, w) {
+			return 0, false
+		}
+		total += min(best, 2)
+	}
+	return total, true
+}
+
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+func (m *here) View() tea.View {
+	v := tea.NewView(strings.Join(m.lines(), "\n"))
+	v.AltScreen = true
+	return v
+}
+
+// lines is the whole screen, none of them wider than the terminal.
+func (m *here) lines() []string {
+	w := hereWidth(m.width)
+	rows := m.header(w)
+
+	// The lanes of the context the screen is about: the terminal's own, or, while one is being
+	// chosen, what choosing it would bring.
+	shown := m.term
+	switch {
+	case m.mode == hereFind && m.sel >= 0:
+		shown = m.bringing(m.options[m.found[m.sel]])
+	case m.mode == hereWhy:
+		shown = m.bringing(m.picked)
+	}
+	colour := m.barColour(shown)
+	for _, r := range m.block(shown, w, max(3, m.height-11)) {
+		rows = append(rows, "  "+colour("┃")+"  "+r)
+	}
+	for top := max(hereLowerRow, len(rows)+1); len(rows) < top; {
+		rows = append(rows, "")
+	}
+	for _, r := range m.lower(w, max(2, min(hereWindow, m.height-len(rows)-4))) {
+		rows = append(rows, "    "+r)
+	}
+
+	keys := m.keys()
+	if m.height > 1 && len(rows) > m.height-1 {
+		rows = rows[:m.height-1]
+	}
+	for len(rows) < m.height-1 {
+		rows = append(rows, "")
+	}
+	rows = append(rows, keys)
+	if m.width > 0 {
+		w = min(w, m.width)
+	}
+	for i, r := range rows {
+		rows[i] = clip(r, w)
+	}
+	return rows
+}
+
+// hereWidth is the width Here is drawn at: the terminal's, at most 72 cells so that a wide terminal does
+// not spread the lanes away from their values, and at least 30 so that a very narrow one still draws.
+func hereWidth(terminal int) int { return max(30, min(terminal, 72)) }
+
+func (m *here) barColour(t HereTerminal) func(string) string {
+	switch {
+	case t.Production:
+		return m.red
+	case t.Name == "":
+		return m.grey
+	case t.Putback:
+		return m.yellow
+	}
+	return m.cyan
+}
+
+func (m *here) header(w int) []string {
+	n := ""
+	if len(m.all) > 0 {
+		n = dim(fmt.Sprintf("%d contexts", len(m.all)))
+	}
+	top := " " + m.grey("━━━") + " " + m.cyan("●")
+	gap := strings.Repeat(" ", max(1, w-2-ansi.StringWidth(top)-ansi.StringWidth(n)))
+	return []string{top + gap + n, "     " + m.grey("━━━"), ""}
+}
+
+// bringing is what choosing c would bring, asked once.
+func (m *here) bringing(c HereContext) HereTerminal {
+	id := m.lane + "\x00" + c.Kind + "\x00" + c.Name
+	t, ok := m.bring[id]
+	if !ok {
+		if m.lane == "" {
+			t = m.data.Bring(c.Name)
+		} else {
+			t = m.data.BringLane(m.lane, c)
+		}
+		m.bring[id] = t
+	}
+	return t
+}
+
+// block is a context's name and its lanes, at most limit lines of lanes.
+func (m *here) block(t HereTerminal, w, limit int) []string {
+	inner := w - hereIndent - 2
+	if t.Name == "" && len(t.Lanes) == 0 && t.Problem == "" {
+		return []string{dim("No context in this terminal")}
+	}
+	var rows []string
+	switch {
+	case t.Name == "":
+		rows = []string{dim("No context in this terminal"), "", ""}
+	case t.Production:
+		rows = []string{m.red(bold(t.Name)), m.red("production"), ""}
+	default:
+		rows = []string{bold(t.Name), "", ""}
+	}
+	if t.Problem != "" {
+		wrapped := strings.Split(ansi.Wrap(t.Problem, inner, ""), "\n")
+		for _, line := range wrapped[:min(3, len(wrapped))] {
+			rows = append(rows, m.yellow(line))
+		}
+		return rows
+	}
+	labelW := 11
+	for _, l := range t.Lanes {
+		labelW = max(labelW, min(len(l.Label)+2, 18))
+	}
+	// "was ..." has a column of its own, after the widest value of the lanes that can show it beside
+	// their value. A lane that cannot puts its "was" on the line below.
+	wasAt := 0
+	for _, l := range t.Lanes {
+		if end := hereValueEnd(l, labelW) + 3; l.Was != "" && end+ansi.StringWidth("was "+l.Was) <= inner {
+			wasAt = max(wasAt, end)
+		}
+	}
+	var lanes []string
+	for _, l := range t.Lanes {
+		lanes = append(lanes, m.laneLines(l, labelW, wasAt, inner)...)
+	}
+	if len(lanes) > limit {
+		window := limit - 1
+		m.top = min(m.top, len(lanes)-window)
+		hint := "pgup pgdn"
+		switch {
+		case m.top == 0:
+			hint = "pgdn"
+		case m.top == len(lanes)-window:
+			hint = "pgup"
+		}
+		more := fmt.Sprintf("+%d more  %s", len(lanes)-window, hint)
+		lanes = append(append([]string{}, lanes[m.top:m.top+window]...), dim(more))
+	}
+	return append(rows, lanes...)
+}
+
+// laneLines is one lane: its label, value and a check at the right, and when the value is going to
+// change, what the terminal has now ("was ...", in a column of its own). A note that does not fit
+// beside the value goes under it. Nothing wraps: what still does not fit is cut.
+func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
+	value := l.Value
+	switch {
+	case value == "":
+		value = dim(l.DisplayValue())
+	case l.Off:
+		value = m.yellow(value)
+	}
+	avail := inner - labelW
+	check := ""
+	if l.Check {
+		check = m.green("✓")
+	}
+	var below []string
+	indent := strings.Repeat(" ", labelW)
+	if l.Role != "" {
+		role := dim(l.Role)
+		if m.mode == hereWhy && ansi.StringWidth(value+"  "+role)+ansi.StringWidth(check)+1 > avail {
+			below = append(below, indent+clip(role, avail))
+		} else {
+			value += "  " + role
+		}
+	}
+	fits := func(r string) bool { return ansi.StringWidth(value)+2+ansi.StringWidth(r) <= avail }
+	note := dim(l.Note)
+	right := check
+	if l.Note != "" {
+		right = strings.TrimSpace(check + " " + note)
+		// "7h41m left" loses its "left" before it leaves the row; only a value that leaves no room for
+		// even "7h41m" sends it under the value.
+		if short, ok := strings.CutSuffix(l.Note, " left"); ok && !fits(right) && fits(strings.TrimSpace(check+" "+dim(short))) {
+			note = dim(short)
+			right = strings.TrimSpace(check + " " + note)
+		}
+		if !fits(right) {
+			below = append(below, indent+clip(dim(l.Note), avail))
+			right, note = check, ""
+		}
+	}
+	// The source is shortened before the value or the note is: "from acme-prod", then "acme-prod". When
+	// even that does not fit beside the value, it goes under it, whole. The value is never cut for it.
+	if l.Source != "" {
+		compose := func(src string) string {
+			out := check
+			if src != "" {
+				out = strings.TrimSpace(out + " " + dim(src))
+			}
+			if note != "" {
+				sep := " "
+				if src != "" {
+					sep = "  "
+				}
+				out = strings.TrimSpace(out + sep + note)
+			}
+			return out
+		}
+		short := strings.TrimPrefix(l.Source, "from ")
+		shown := ""
+		for _, cand := range []string{l.Source, short} {
+			if shown == "" && fits(compose(cand)) {
+				shown = cand
+			}
+		}
+		if shown == "" {
+			below = append(below, indent+clip(dim(l.Source), avail))
+		}
+		right = compose(shown)
+	}
+	inline := false // right is the "was" column, not the edge
+	if l.Was != "" {
+		was := dim("was " + l.Was)
+		if right == "" && hereValueEnd(l, labelW)+3 <= wasAt && wasAt+ansi.StringWidth(was) <= inner {
+			right, inline = strings.Repeat(" ", wasAt-labelW-ansi.StringWidth(value))+was, true
+		} else {
+			below = append(below, indent+clip(was, avail))
+		}
+	}
+	value = clip(value, avail-ansi.StringWidth(right)-1)
+	line := dim(pad(clip(l.Label, labelW-1), labelW)) + value
+	if inline {
+		line += right
+	} else if right != "" {
+		line += strings.Repeat(" ", max(1, inner-ansi.StringWidth(line)-ansi.StringWidth(right))) + right
+	}
+	return append(append([]string{line}, below...), m.outrankedLines(l, labelW, inner)...)
+}
+
+// outrankedLines says under a lane that variables outrank it and what to run. Each command is one line,
+// since a command broken over two cannot be run as copied: they start under the lane's value, or at its
+// label when that is too narrow, and one too long even there is left to `coswitch show` to print.
+func (m *here) outrankedLines(l HereLane, labelW, inner int) []string {
+	if len(l.Outranked) == 0 {
+		return nil
+	}
+	commands := func(avail int) []string {
+		if l.Fix != "" {
+			return append([]string{l.Fix}, Unset(l.Unset, avail)...)
+		}
+		return Unset(l.Unset, avail)
+	}
+	tooWide := func(lines []string, avail int) bool {
+		return slices.ContainsFunc(lines, func(c string) bool { return ansi.StringWidth(c) > avail })
+	}
+	said := "AWS tools may not use this profile; run:"
+	indent, avail := strings.Repeat(" ", labelW), inner-labelW
+	run := commands(avail)
+	// Start at the label rather than split a command that fits whole from there.
+	if ansi.StringWidth(said) > avail || tooWide(run, avail) || len(commands(inner)) < len(run) {
+		indent, avail, run = "", inner, commands(inner)
+	}
+	if l.Fix != "" { // the names are not all in the commands
+		said = strings.Join(l.Outranked, ", ") + " can override this profile; run:"
+	}
+	if tooWide(run, avail) {
+		said = strings.Join(l.Outranked, ", ") + " can override this profile; for the command, run:"
+		run = []string{"coswitch show"}
+	}
+	var out []string
+	for _, line := range strings.Split(ansi.Wrap(said, avail, ""), "\n") {
+		out = append(out, indent+m.yellow(line))
+	}
+	for _, command := range run {
+		out = append(out, indent+command)
+	}
+	return out
+}
+
+// DisplayValue shows "none" for an empty kubectl lane and "not set" for other empty lanes.
+func (l HereLane) DisplayValue() string {
+	if l.Value != "" {
+		return l.Value
+	}
+	switch l.Label {
+	case "kubectl":
+		return "none"
+	case "namespace": // the one kubectl uses when none is named, as `set` says it
+		return "default"
+	}
+	return "not set"
+}
+
+// hereValueEnd measures where the lane's displayed value and optional role end, in terminal cells.
+func hereValueEnd(l HereLane, labelW int) int {
+	end := labelW + ansi.StringWidth(l.DisplayValue())
+	if l.Role != "" {
+		end += 2 + ansi.StringWidth(l.Role)
+	}
+	return end
+}
+
+// lower is what sits under the lanes: the recent contexts, the find list, or the reason field.
+func (m *here) lower(w, window int) []string {
+	switch m.mode {
+	case hereFind:
+		return m.findLines(window)
+	case hereWhy:
+		question := "Why are you switching?"
+		if m.lane != "" && m.picked.Kind == "" { // a lane taken from a context: say so before it is taken
+			question = "Why are you taking " + m.lane + " from " + m.picked.Name + "?"
+		}
+		return []string{dim(clip(question, w-4)), m.cyan(bold("› ")) + clip(m.why, w-8) + m.cyan("▏")}
+	case hereHelp:
+		rows := []string{
+			m.cyan(bold("a")) + "  " + dim("switch AWS alone"),
+			m.cyan(bold("k")) + "  " + dim("switch kubectl alone"),
+		}
+		if m.term.Mix {
+			rows = append(rows, m.cyan(bold("s"))+"  "+dim("save this mix as a new context"))
+		}
+		if m.term.Putback {
+			rows = append(rows, m.cyan(bold("r"))+"  "+dim("put every lane back"))
+		}
+		return append(rows, m.cyan(bold("q esc"))+"  "+dim("leave, from the main screen"))
+	case hereName:
+		rows := []string{dim("Name of the new context"), m.cyan(bold("› ")) + clip(m.query, w-8) + m.cyan("▏")}
+		if m.problem != "" {
+			rows = append(rows, m.yellow(clip(m.problem, w-6)))
+		}
+		return rows
+	}
+	if len(m.all) == 0 {
+		return []string{"A context is what this terminal points at:", "an AWS role, a kube context, variables,",
+			"a folder. Switch to one and the terminal", "gets all of it at once."}
+	}
+	var cells []string
+	width := 0
+	for i, c := range m.recent {
+		cell := m.cyan(bold(strconv.Itoa(i+1))) + " " + m.contextName(c, false)
+		cells = append(cells, cell)
+		width = max(width, ansi.StringWidth(cell)+4)
+	}
+	per := max(1, (w-6)/max(1, width))
+	var rows []string
+	for i := 0; i < len(cells); i += per {
+		var row string
+		for _, c := range cells[i:min(i+per, len(cells))] {
+			row += pad(c, width)
+		}
+		rows = append(rows, strings.TrimRight(row, " "))
+	}
+	return rows
+}
+
+func (m *here) contextName(c HereContext, selected bool) string {
+	name := c.Name
+	if selected {
+		name = bold(name)
+	}
+	if c.Production {
+		name = m.red(name) + m.red(bold(" !"))
+	}
+	if c.Kind != "" {
+		name += "  " + dim(c.Kind)
+	}
+	return name
+}
+
+func (m *here) findLines(window int) []string {
+	prompt := m.cyan(bold("› "))
+	if m.lane != "" {
+		prompt = dim(m.lane+" ") + prompt
+	}
+	rows := []string{prompt + m.query + m.cyan("▏") + "  " + dim(fmt.Sprintf("%d of %d", len(m.found), len(m.options))), ""}
+	if len(m.found) == 0 {
+		return append(rows, dim("nothing matches"))
+	}
+	start := max(0, m.sel-window+1)
+	for j := start; j < min(start+window, len(m.found)); j++ {
+		c := m.options[m.found[j]]
+		mark := "  "
+		if j == m.sel {
+			mark = m.cyan(bold("▸ "))
+		}
+		rows = append(rows, mark+m.contextName(c, j == m.sel))
+	}
+	return rows
+}
+
+// keys is the line of keys at the bottom, for what can be done now.
+func (m *here) keys() string {
+	var pairs [][2]string
+	switch m.mode {
+	case hereFind:
+		switch {
+		case m.sel < 0 && len(m.found) > 0:
+			pairs = [][2]string{{"↓", "choose"}, {"esc", "back"}}
+		case m.sel < 0:
+			pairs = [][2]string{{"esc", "back"}}
+		case m.options[m.found[m.sel]].Production:
+			pairs = [][2]string{{"enter", "confirm"}, {"↑↓", "move"}, {"esc", "back"}}
+		default:
+			pairs = [][2]string{{"enter", "switch"}, {"↑↓", "move"}, {"esc", "back"}}
+		}
+	case hereWhy:
+		verb := "switch"
+		if m.lane != "" && m.picked.Kind == "" {
+			verb = "take"
+		}
+		pairs = [][2]string{{"enter", verb}, {"esc", "back"}}
+	case hereName:
+		pairs = [][2]string{{"enter", "save"}, {"esc", "back"}}
+	case hereHelp:
+		pairs = [][2]string{{"esc", "back"}}
+	default:
+		switch {
+		case len(m.all) == 0:
+			pairs = [][2]string{{"+", "new context"}, {"d", "discover"}, {"q", "quit"}}
+		default:
+			if n := len(m.recent); n > 1 {
+				pairs = append(pairs, [2]string{"1–" + strconv.Itoa(n), "switch"})
+			} else if n == 1 {
+				pairs = append(pairs, [2]string{"1", "switch"})
+			}
+			pairs = append(pairs, [2]string{"/", "find"}, [2]string{"+", "new"})
+			if m.term.Putback {
+				pairs = append(pairs, [2]string{"r", "put back"})
+			}
+			if m.term.Mix {
+				pairs = append(pairs, [2]string{"s", "save"})
+			}
+			if m.term.Name != "" {
+				pairs = append(pairs, [2]string{"e", "edit"})
+			}
+			pairs = append(pairs, [2]string{"?", "keys"})
+		}
+	}
+	line := func(pairs [][2]string) string {
+		var parts []string
+		for _, p := range pairs {
+			parts = append(parts, m.cyan(bold(p[0]))+" "+dim(p[1]))
+		}
+		return "  " + strings.Join(parts, "   ")
+	}
+	// Where the line is wider than the terminal, the hint for the number keys goes: the numbers are drawn
+	// beside their contexts, and `? keys` at the end must not be the part that is cut.
+	if m.mode == hereMain && len(pairs) > 0 && strings.HasPrefix(pairs[0][0], "1") && ansi.StringWidth(line(pairs)) > hereWidth(m.width) {
+		return line(pairs[1:])
+	}
+	return line(pairs)
+}

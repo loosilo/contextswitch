@@ -1,10 +1,19 @@
 #!/bin/sh
-# COSWITCH_INSTALL_DIR changes the destination; COSWITCH_RELEASE_URL selects a release mirror.
+# COSWITCH_INSTALL_DIR changes the destination; COSWITCH_RELEASE_URL selects a release mirror;
+# COSWITCH_REPO (owner/name) selects the repository whose release is downloaded and whose build is verified.
 set -eu
 
 fail() {
     printf 'coswitch: %s\n' "$*" >&2
     exit 1
+}
+
+# Quote for a shell, so a printed command also works with spaces and apostrophes.
+shell_quote() {
+    case "$1" in
+        *[!A-Za-z0-9_./-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+        *) printf '%s' "$1" ;;
+    esac
 }
 
 os=$(uname -s)
@@ -27,7 +36,8 @@ case "$destination" in
     /*) ;;
     *) fail "COSWITCH_INSTALL_DIR must be an absolute path" ;;
 esac
-url=${COSWITCH_RELEASE_URL:-https://github.com/loosilo/contextswitch/releases/latest/download}
+repo=${COSWITCH_REPO:-loosilo/contextswitch}
+url=${COSWITCH_RELEASE_URL:-https://github.com/$repo/releases/latest/download}
 asset="coswitch_${os}_${arch}"
 work=$(mktemp -d)
 staged=
@@ -51,6 +61,31 @@ awk -v asset="$asset" '$2 == asset {print; found++} END {if (found != 1) exit 1}
     esac
 ) >/dev/null 2>&1 || fail "checksum verification failed for $asset; nothing installed"
 
+# Only a signed-in gh can fetch the attestation, so that is the only case where we claim more than the checksum.
+# `gh auth token` only looks for a token. `gh auth status` also checks it online, so it fails when GitHub cannot
+# be reached, which would turn verification off for anyone who can block the API but not the download.
+# The release is on github.com whichever host gh defaults to. Under `curl | sh` stdin is this script, so gh gets none.
+export GH_HOST=github.com
+attested=
+gh_note=
+if ! command -v gh >/dev/null 2>&1; then
+    gh_note="gh is not installed (https://cli.github.com)"
+elif ! gh attestation verify --help >/dev/null 2>&1 </dev/null; then
+    gh_note="gh cannot run \`gh attestation verify\` (it needs gh 2.49 or newer)"
+elif ! gh auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
+    gh_note="gh is not signed in to github.com (run gh auth login)"
+elif gh attestation verify "$work/$asset" --repo "$repo" >"$work/gh-output" 2>&1 </dev/null; then
+    attested=1
+else
+    printf 'coswitch: gh could not verify %s:\n' "$asset" >&2
+    sed -e '/^$/d' -e 's/^/  /' "$work/gh-output" >&2
+    printf 'coswitch: nothing installed.\n' >&2
+    printf 'If gh said "HTTP 404" or "no attestations found", GitHub has no record that\n' >&2
+    printf '%s built this file: do not use it.\n' "$repo" >&2
+    printf 'For any other error, check your connection and run the installer again.\n' >&2
+    exit 1
+fi
+
 mkdir -p "$destination" || fail "could not create $destination"
 [ ! -d "$destination/coswitch" ] || fail "$destination/coswitch is a directory"
 staged=$(mktemp "$destination/.coswitch.XXXXXX") || fail "could not write to $destination"
@@ -59,7 +94,14 @@ if cp "$work/$asset" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$desti
 else
     fail "could not install $destination/coswitch"
 fi
-printf 'Installed coswitch to %s/coswitch (checksum verified)\n' "$destination" >&2
+printf 'Installed coswitch to %s/coswitch\n' "$destination" >&2
+if [ -n "$attested" ]; then
+    printf 'Verified with gh: a GitHub attestation shows it was built by %s.\n' "$repo" >&2
+else
+    printf 'Checked only that it matches the release'"'"'s checksums.txt, not who built it.\n' >&2
+    printf '%s.\nThe build was not checked. To check it, run:\n' "$gh_note" >&2
+    printf '  gh attestation verify %s --repo %s\n' "$(shell_quote "$destination/coswitch")" "$(shell_quote "$repo")" >&2
+fi
 case ":${PATH-}:" in
     *:"$destination":*) ;;
     *)
@@ -67,9 +109,10 @@ case ":${PATH-}:" in
         if [ "$destination" = "$HOME/.local/bin" ]; then
             printf '%s\n' "export PATH=\"\$HOME/.local/bin:\$PATH\"" >&2
         else
-            # Quote the literal directory so the hint also works with spaces and apostrophes.
-            quoted=$(printf '%s' "$destination" | sed "s/'/'\\\\''/g")
-            printf "export PATH='%s':\$PATH\n" "$quoted" >&2
+            printf "export PATH=%s:\$PATH\n" "$(shell_quote "$destination")" >&2
         fi
         ;;
 esac
+
+quoted=$(printf '%s' "$destination/coswitch" | sed "s/'/'\\\\''/g")
+printf "Run '%s' init to set up your shell, then open a new terminal and run coswitch doctor\n" "$quoted" >&2

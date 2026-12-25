@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -171,5 +172,49 @@ func TestTipStorageFailureStillShowsTip(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "told"))
 	if err != nil || string(data) != "keep" {
 		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+}
+
+func TestSwitchReportNotesIgnoreStandaloneDescriptions(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{home: "/home/user", stderr: &out, width: 96}
+	profile, region := "local", "eu-west-1"
+	a.printChanges(&plan{}, []terminal.Change{
+		{Name: "AWS_PROFILE", New: &profile, From: "aws.profile"},
+		{Name: "AWS_REGION", New: &region, From: "aws.region"},
+		{Name: "AWS_DEFAULT_REGION", New: &region, From: "aws.region"},
+	}, []fileChange{{File: plugins.File{
+		Path: "/home/user/.local/state/coswitch/kube/12345.yaml",
+		From: "this terminal's kubeconfig",
+	}, About: "kubectl uses context rancher-desktop, namespace orders", created: true}})
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "AWS_PROFILE=local") {
+			want := "  + AWS_PROFILE=local" + strings.Repeat(" ", 26) + "aws.profile"
+			if line != want {
+				t.Fatalf("notes are pushed beyond the widest value:\nwant %q\ngot  %q", want, line)
+			}
+			return
+		}
+	}
+	t.Fatal("missing AWS_PROFILE change")
+}
+
+// What a profile unsets is a long list: `coswitch set` breaks it between names, not inside one.
+func TestListKeysKeepsVariableNamesWhole(t *testing.T) {
+	var out bytes.Buffer
+	a := &app{stderr: &out, width: 80, reg: plugins.NewRegistry(nil), state: &terminal.State{}}
+	if err := a.listKeys(); err != nil {
+		t.Fatal(err)
+	}
+	words := strings.Fields(strings.ReplaceAll(out.String(), ",", " "))
+	for _, name := range strings.Fields(strings.ReplaceAll((plugins.AWS{}).Keys()[0].Changes, ",", " ")) {
+		if !slices.Contains(words, name) {
+			t.Errorf("%s was cut:\n%s", name, out.String())
+		}
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "AWS_") && ansi.StringWidth(line) > a.width {
+			t.Errorf("line overflowed: %q", line)
+		}
 	}
 }

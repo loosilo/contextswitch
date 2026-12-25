@@ -2,13 +2,17 @@ package plugins
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 // External is a plugin the user wrote: an executable in ~/.config/coswitch/plugins, or coswitch-<name>
@@ -38,26 +42,39 @@ func (e *External) Apply(in *Input, out *Effect) error {
 	}
 	cmd := exec.Command(e.path, "apply")
 	cmd.Env = os.Environ()
-	for _, kv := range settings {
-		cmd.Env = append(cmd.Env, "COSWITCH_"+envKey(kv[0])+"="+kv[1])
+	for _, setting := range settings {
+		cmd.Env = append(cmd.Env, "COSWITCH_"+envKey(setting.Key)+"="+setting.Value)
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	b, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("plugin %s (%s) failed: %s", e.name, e.path, strings.TrimSpace(stderr.String()+" "+err.Error()))
+		why := strings.TrimSpace(stderr.String())
+		var exited *exec.ExitError
+		var path *fs.PathError
+		switch {
+		case why != "":
+		case errors.As(err, &exited) && exited.ExitCode() >= 0:
+			why = "it said nothing"
+		case errors.As(err, &path): // it could not start
+			why = path.Err.Error()
+		default:
+			why = err.Error()
+		}
+		return fmt.Errorf("plugin %s (%s) failed: %s", e.name, e.path, why)
 	}
 	from := e.name
 	if len(settings) == 1 {
-		from += "." + settings[0][0]
+		from += "." + settings[0].Key
 	}
-	for _, line := range strings.Split(string(b), "\n") {
+	for i, line := range strings.Split(string(b), "\n") {
 		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok || !IsVariable(k) {
-			return fmt.Errorf("plugin %s printed %q; each line must be NAME=value", e.name, line)
+			// The line is not quoted: what a plugin prints is often a secret.
+			return fmt.Errorf("plugin %s printed a line that is not NAME=value (line %d of its output)\nrun `%s apply` to see what it prints", e.name, i+1, terminal.Quote(e.path))
 		}
 		out.Set(k, v, from)
 	}
@@ -107,7 +124,7 @@ func FindExternal(dir string) []Plugin {
 	return out
 }
 
-// describe asks a plugin for its keys. One that does not answer takes any key.
+// describe asks a plugin for its keys. A plugin whose describe command fails takes one key, value.
 func describe(path string) []Key {
 	b, err := exec.Command(path, "describe").Output()
 	if err != nil {

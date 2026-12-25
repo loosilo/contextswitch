@@ -1,0 +1,64 @@
+# A context that pins kubectl's namespace (kubectl_namespace) must not override the namespace of a lane that is
+# switched or taken and then saved: a terminal that uses the saved mix has the namespace the lane had.
+[!kubectl] skip 'needs kubectl (set $KUBECTL)'
+terminal zsh pinned-parent.sh
+stdout '^== pin kube=dev-cluster/ops$'
+stdout '^== pin-lane kube=staging-cluster/payments$'
+stdout '^== pin-lane-saved kube=staging-cluster/payments$'
+stdout '^== pin-own kube=own-cluster/payments-own$'
+stdout '^== pin-own-saved kube=own-cluster/payments-own$'
+stdout '^== pin-take kube=staging-cluster/payments$'
+stdout '^== pin-take-saved kube=staging-cluster/payments$'
+stdout '^== pin-none kube=staging-cluster/$'
+stdout '^== pin-none-saved kube=staging-cluster/default$'
+
+-- pinned-parent.sh --
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+show() { echo "== $1 kube=$(kubectl config current-context)/$(kubectl config view --minify -o 'jsonpath={..namespace}')"; }
+# save the mix as NAME, then see what a new switch to it gives
+saved() { coswitch save "$2" --yes >/dev/null 2>&1; coswitch use "$2" >/dev/null 2>&1; show "$1"; }
+coswitch use acme-pin >/dev/null 2>&1
+show pin
+coswitch lane kubectl staging-cluster payments
+show pin-lane
+saved pin-lane-saved mix-lane
+coswitch use acme-pin >/dev/null 2>&1
+coswitch lane kubectl own-cluster
+show pin-own
+saved pin-own-saved mix-own
+coswitch use acme-pin >/dev/null 2>&1
+coswitch take kubectl acme-staging
+show pin-take
+saved pin-take-saved mix-take
+coswitch use acme-pin >/dev/null 2>&1
+coswitch lane kubectl staging-cluster
+show pin-none
+saved pin-none-saved mix-none
+-- more-profiles.ini --
+[profile dev]
+region = eu-west-1
+[profile staging]
+region = eu-west-1
+-- kube.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-cluster
+clusters:
+- {name: dev-cluster, cluster: {server: "https://127.0.0.1:6443"}}
+- {name: staging-cluster, cluster: {server: "https://127.0.0.1:6444"}}
+- {name: own-cluster, cluster: {server: "https://127.0.0.1:6446"}}
+contexts:
+- {name: dev-cluster, context: {cluster: dev-cluster, user: u}}
+- {name: staging-cluster, context: {cluster: staging-cluster, user: u}}
+- {name: own-cluster, context: {cluster: own-cluster, user: u, namespace: payments-own}}
+users:
+- {name: u, user: {}}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  acme-pin:
+    aws: {profile: dev}
+    kubernetes: {context: dev-cluster, namespace: orders, kubectl_namespace: ops}
+  acme-staging:
+    aws: {profile: staging}
+    kubernetes: {context: staging-cluster, namespace: payments}

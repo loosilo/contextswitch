@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,19 +15,22 @@ import (
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
 )
 
 func (a *app) showCmd() *cobra.Command {
 	var asJSON, verbose bool
 	cmd := &cobra.Command{
-		Use:   "show [context] [key=value...]",
-		Short: "Show this terminal, or what switching to a context would change",
-		Long: `With no context, show what this terminal has: each setting with where it comes from, what
-changed here, and anything changed behind coswitch's back.
+		Use:     "show [context] [key=value...]",
+		Aliases: []string{"status"},
+		Short:   "Show this terminal, or what switching to a context would change",
+		Long: `With no context, show what this terminal has: each setting with where it comes
+from, what changed here, and anything changed behind coswitch's back. -v adds
+every variable it sets.
 
-With a context, show its settings and every variable and file switching to it would change,
-without switching.`,
-		Example:           "  coswitch show\n  coswitch show -v           # and every variable, in full\n  coswitch show acme-prod\n  coswitch show acme-prod namespace=payments",
+With a context, show its settings and every variable and file switching to it
+would change, without switching.`,
+		Example:           "  coswitch show    # what this terminal points at",
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -46,7 +51,7 @@ without switching.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON on stdout (secrets masked)")
-	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show values in full, and the variables coswitch sets in this terminal")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "show full values, and the variables coswitch sets here")
 	return cmd
 }
 
@@ -58,17 +63,18 @@ type settingRow struct {
 	Note    string `json:"note,omitempty"`
 	Changed bool   `json:"changed_here,omitempty"`
 	Saved   string `json:"saved,omitempty"`
+	From    string `json:"from,omitempty"` // the other context a lane's setting was taken from
 }
 
 func (a *app) rows(p *plan) []settingRow {
 	var out []settingRow
 	add := func(k string) {
-		r := settingRow{Key: k, Value: p.shown(k, p.settings[k]), Note: p.effect.Notes[k]}
-		if len(config.Refs(p.raw[k])) > 0 {
-			r.Written = p.raw[k] // as written, ${...} shows no value
+		r := settingRow{Key: k, Value: p.shown(k), Note: p.effect.Notes[k]}
+		if w := a.shown(p.raw, k); w != mask && len(config.Refs(w)) > 0 {
+			r.Written = w
 		}
 		if _, ok := p.frame.Set[k]; ok {
-			r.Changed, r.Saved = true, p.shown(k, p.saved[k])
+			r.Changed, r.Saved, r.From = true, a.shown(p.saved, k), p.frame.Lanes[terminal.LaneOfSetting(k)]
 		}
 		out = append(out, r)
 	}
@@ -80,10 +86,12 @@ func (a *app) rows(p *plan) []settingRow {
 	return out
 }
 
-func (a *app) printRows(rows []settingRow) {
+func (a *app) printRows(p *plan) {
+	rows := a.rows(p)
+	kubeContext, savedContext := p.settings["kubernetes.context"], p.saved["kubernetes.context"]
 	var cols [][2]string
 	for _, r := range rows {
-		left := fmt.Sprintf("%-22s %s", r.Key, orEmpty(r.Value))
+		left := fmt.Sprintf("%-22s %s", r.Key, a.word(r.Key, r.Value, kubeContext))
 		var notes []string
 		if r.Written != "" {
 			notes = append(notes, "= "+r.Written)
@@ -91,8 +99,11 @@ func (a *app) printRows(rows []settingRow) {
 		if r.Note != "" {
 			notes = append(notes, r.Note)
 		}
-		if r.Changed {
-			notes = append(notes, "changed here, saved: "+orNone(r.Saved))
+		switch {
+		case r.From != "":
+			notes = append(notes, "from "+r.From+", saved: "+a.word(r.Key, r.Saved, savedContext))
+		case r.Changed:
+			notes = append(notes, "changed here, saved: "+a.word(r.Key, r.Saved, savedContext))
 		}
 		cols = append(cols, [2]string{left, strings.Join(notes, ", ")})
 	}
@@ -101,6 +112,12 @@ func (a *app) printRows(rows []settingRow) {
 
 // showTerminal prints this terminal's settings; verbose adds every variable coswitch sets in it.
 func (a *app) showTerminal(asJSON, verbose bool) error {
+	if err := a.checkContextsLink(); err != nil {
+		return err
+	}
+	if !asJSON {
+		fmt.Fprintf(a.stderr, "Contexts read from %s\n", a.short(config.DefaultPath(a.home)))
+	}
 	f := a.state.Frame
 	if f.Empty() {
 		if asJSON {
@@ -114,6 +131,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		return fmt.Errorf("this terminal is %s, but %v", describe(f), err)
 	}
 	drift := a.state.Drift(a.lookup)
+	outranked := a.outranked(p)
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
 		if !c.removed {
@@ -122,11 +140,15 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	}
 	if asJSON {
 		changed := map[string]string{}
-		for k, v := range f.Set {
-			changed[k] = shownSetting(k, v)
+		for k := range f.Set {
+			changed[k] = a.shown(p.raw, k)
 		}
-		return a.json(map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
-			"settings": a.rows(p), "drift": append(drift, fileDrift...)})
+		out := map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
+			"settings": a.rows(p), "lanes": laneRows(f), "drift": append(drift, fileDrift...)}
+		if len(outranked) > 0 {
+			out["outranked"] = outranked
+		}
+		return a.json(out)
 	}
 	head := "This terminal: " + describe(f)
 	if f.At > 0 {
@@ -136,7 +158,10 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		head += ", switches back in " + human(time.Until(time.Unix(f.Expires, 0)))
 	}
 	fmt.Fprintln(a.stderr, head)
-	a.printRows(a.rows(p))
+	a.printRows(p)
+	if l := laneSources(f); l != "" {
+		fmt.Fprintln(a.stderr, "  lanes: "+l)
+	}
 	if verbose {
 		fmt.Fprintln(a.stderr, "\nVariables coswitch sets here:")
 		var rows [][2]string
@@ -152,18 +177,65 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		}
 		if len(p.effect.Path) > 0 {
 			base, _ := a.state.BaseLookup(a.lookup)("PATH")
-			path := terminal.PrependPath(base, dirs(p.effect))
+			var first []string
+			for _, d := range p.dirs() {
+				first = append(first, shownDir(d))
+			}
+			path := terminal.PrependPath(base, first)
 			rows = append(rows, [2]string{"PATH=" + a.shortValue(path), a.pathSource(p)})
 		}
 		a.columns(rows)
 	}
 	for _, d := range drift {
+		if slices.Contains(outranked, d) && !a.state.Sets(d) {
+			continue // use unsets it rather than setting it again: told below
+		}
 		fmt.Fprintf(a.stderr, "%s %s was changed outside coswitch. `coswitch use %s` sets it again.\n", a.paint("31", "✗"), d, terminal.Quote(f.Context))
 	}
 	for _, d := range fileDrift {
 		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), d)
 	}
+	a.printOutranked(p, outranked, drift)
 	return nil
+}
+
+// printOutranked warns of each variable that can override the profile, then says what to run.
+func (a *app) printOutranked(p *plan, names, changed []string) {
+	if len(names) == 0 {
+		return
+	}
+	for _, name := range names {
+		if !a.state.Sets(name) || !slices.Contains(changed, name) { // else told as changed outside coswitch
+			fmt.Fprintf(a.stderr, "%s %s can override aws.profile.\n", a.paint("31", "✗"), name)
+		}
+	}
+	command, unset := a.outrankedFix(p, names)
+	if command != "" {
+		fmt.Fprintln(a.stderr, "  To fix: "+command)
+	}
+	width := 0
+	if a.width > 0 {
+		width = a.width - len("  To fix: ")
+	}
+	for _, line := range ui.Unset(unset, width) {
+		fmt.Fprintln(a.stderr, "  To fix: "+line)
+	}
+	// Unsetting what the context sets lasts until the next switch to it.
+	var owners []string
+	sets := map[string][]string{}
+	for _, v := range p.vars() {
+		if owner := a.owner(p.frame, v.From); owner != "" && v.Value != nil && slices.Contains(names, v.Name) {
+			if sets[owner] == nil {
+				owners = append(owners, owner)
+			}
+			sets[owner] = append(sets[owner], v.Name)
+		}
+	}
+	for _, owner := range owners {
+		said := a.fit(fmt.Sprintf("%s sets %s; to stop that:", owner, strings.Join(sets[owner], ", ")))
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(said, "\n", "\n  "))
+		fmt.Fprintln(a.stderr, "    coswitch edit "+shellWord(owner)) // whole, to be copied
+	}
 }
 
 // showContext prints what switching to f would do, from this terminal, without doing it.
@@ -172,9 +244,10 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	if err != nil {
 		return err
 	}
+	p.cd, _ = a.folderMove(p) // a folder that is missing is told by use, which stops there
 	sim := a.state.Copy()
 	sim.Push(f)
-	changes := sim.Apply(p.vars(), dirs(p.effect), a.lookup)
+	changes := sim.Apply(p.vars(), p.dirs(), a.lookup)
 	files := a.fileChanges(terminalID(), p.effect.Files)
 	if asJSON {
 		var vs []map[string]any
@@ -182,7 +255,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 			if c.Internal {
 				continue
 			}
-			v := map[string]any{"name": c.Name, "from": c.From, "value": c.New, "was": c.Old}
+			v := map[string]any{"name": c.Name, "from": c.From, "value": shownPath(c.New, c.Hidden), "was": shownPath(c.Old, c.Hidden)}
 			if sensitiveVar(c.Name, c.Secret) {
 				v["value"], v["was"] = mask, mask
 			}
@@ -202,7 +275,10 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 		head += " (extends " + p.context.Extends + ")"
 	}
 	fmt.Fprintln(a.stderr, head)
-	a.printRows(a.rows(p))
+	a.printRows(p)
+	if p.context.Folder != "" {
+		fmt.Fprintf(a.stderr, "  folder: %s\n", p.context.Folder)
+	}
 	if p.context.Confirm {
 		fmt.Fprintln(a.stderr, "  confirm: asks why before switching, and keeps the reason in history")
 	}
@@ -232,8 +308,8 @@ func (a *app) listKeys() error {
 			if k.Name == plugins.AnyName {
 				var have []string
 				if p != nil {
-					for _, kv := range p.input.Section(pl.Name()) {
-						have = append(have, kv[0])
+					for _, setting := range p.input.Section(pl.Name()) {
+						have = append(have, setting.Key)
 					}
 				}
 				val := strings.Join(have, " ")
@@ -243,12 +319,16 @@ func (a *app) listKeys() error {
 			full := pl.Name() + "." + k.Name
 			val := "-"
 			if p != nil && p.settings[full] != "" {
-				val = p.shown(full, p.settings[full])
+				val = p.shown(full)
 				if _, changed := p.frame.Set[full]; changed {
 					val += "*"
 				}
 			}
-			rows = append(rows, [2]string{fmt.Sprintf("%-22s %s", full, val), k.Help}, [2]string{"", "changes " + k.Changes})
+			changes := "changes " + k.Changes
+			if a.width > 4 {
+				changes = wrapWords(changes, a.width-4) // a long list breaks between names
+			}
+			rows = append(rows, [2]string{fmt.Sprintf("%-22s %s", full, val), k.Help}, [2]string{"", changes})
 		}
 		a.columns(rows)
 	}
@@ -259,10 +339,14 @@ func (a *app) listKeys() error {
 func (a *app) listCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "list",
-		Short: "List the contexts",
-		Args:  cobra.NoArgs,
+		Use:     "list",
+		Short:   "List the contexts",
+		Example: "  coswitch list",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.checkContextsLink(); err != nil {
+				return err
+			}
 			if err := a.load(); err != nil {
 				return err
 			}
@@ -270,8 +354,12 @@ func (a *app) listCmd() *cobra.Command {
 				var out []map[string]any
 				for _, n := range a.cfg.Order {
 					ctx, s, _ := a.cfg.Resolve(n)
+					shown := config.Settings{}
+					for k := range s {
+						shown[k] = a.shown(s, k)
+					}
 					out = append(out, map[string]any{"name": n, "description": ctx.Description, "extends": ctx.Extends,
-						"confirm": ctx.Confirm, "settings": s, "current": n == a.state.Context})
+						"confirm": ctx.Confirm, "settings": shown, "current": n == a.state.Context})
 				}
 				return a.json(out)
 			}
@@ -311,4 +399,20 @@ func (a *app) json(v any) error {
 	enc := json.NewEncoder(a.stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+func (a *app) checkContextsLink() error {
+	if os.Getenv("COSWITCH_CONFIG") != "" {
+		return nil
+	}
+	if _, err := os.Readlink(filepath.Join(config.Dir(a.home), "config.yaml")); err != nil {
+		return nil
+	}
+	path := config.DefaultPath(a.home)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return fmt.Errorf("contexts file %s (saved link target) is missing; run coswitch doctor", a.short(path))
+	} else if err != nil {
+		return fmt.Errorf("read contexts file %s: %s", a.short(path), a.shortValue(err.Error()))
+	}
+	return nil
 }

@@ -97,6 +97,22 @@ func (r *Registry) Each(have map[string]string, fn func(p Plugin, k Key, full st
 	}
 }
 
+// EachSet is Each over the settings in have, without asking a plugin of the person's what its keys
+// are: that would run it.
+func (r *Registry) EachSet(have map[string]string, fn func(p Plugin, k Key, full string)) {
+	for _, p := range r.List {
+		if _, theirs := p.(*External); !theirs {
+			(&Registry{List: []Plugin{p}}).Each(have, fn)
+			continue
+		}
+		for _, full := range slices.Sorted(maps.Keys(have)) {
+			if name, ok := strings.CutPrefix(full, p.Name()+"."); ok {
+				fn(p, Key{Name: name}, full)
+			}
+		}
+	}
+}
+
 func hasKey(p Plugin, key string) bool {
 	for _, k := range p.Keys() {
 		if k.Name == key || (k.Name == AnyName && IsVariable(key)) {
@@ -140,28 +156,33 @@ func suggest(typed string, candidates []string) string {
 func Closest(typed string, candidates []string) string {
 	best, bestD := "", len(typed)/2+1
 	for _, c := range candidates {
-		if d := distance(typed, c); d < bestD {
+		if d := editDistance([]byte(typed), []byte(c)); d < bestD {
 			best, bestD = c, d
 		}
 	}
 	return best
 }
 
-func distance(a, b string) int {
-	prev := make([]int, len(b)+1)
+// EditDistance counts single-character insertions, deletions and substitutions.
+func EditDistance(a, b string) int {
+	return editDistance([]rune(a), []rune(b))
+}
+
+func editDistance[T comparable](left, right []T) int {
+	prev := make([]int, len(right)+1)
 	for j := range prev {
 		prev[j] = j
 	}
-	for i := 1; i <= len(a); i++ {
+	for i := 1; i <= len(left); i++ {
 		cur := []int{i}
-		for j := 1; j <= len(b); j++ {
+		for j := 1; j <= len(right); j++ {
 			cost := 1
-			if a[i-1] == b[j-1] {
+			if left[i-1] == right[j-1] {
 				cost = 0
 			}
 			cur = append(cur, min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost))
 		}
 		prev = cur
 	}
-	return prev[len(b)]
+	return prev[len(right)]
 }

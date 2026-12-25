@@ -1,5 +1,8 @@
-// Package cli is coswitch's commands, one file per group: switch.go (use, set, reset, back, off,
-// save), show.go (show, list, history), run.go, edit.go, secret.go, discover.go, panel.go.
+// Package cli is coswitch's commands: switch.go (use, set, reset, save, back, off), lanes.go (lane,
+// take), show.go (show, list), history.go, run.go, edit.go, secret.go, init.go, doctor.go and
+// discover.go. here.go is the screen, Here, and here_edit.go its form. plan.go works out what a context
+// changes, transition.go moves the terminal there, terminal_files.go writes and removes the terminal's
+// files, and print.go says what changed.
 package cli
 
 import (
@@ -25,6 +28,8 @@ var version = "dev"
 
 // app is what every command works with.
 type app struct {
+	openSecrets func() (secret.Store, error)
+
 	home   string
 	cfg    *config.Config
 	reg    *plugins.Registry
@@ -76,7 +81,7 @@ func (a *app) load() error {
 	}
 	cfg, err := config.Load(config.DefaultPath(a.home))
 	if err != nil {
-		return errors.New(a.shortValue(err.Error()))
+		return errors.New(a.shortValue(err.Error()) + "\nrun `coswitch edit` to fix it")
 	}
 	if err := a.check(cfg); err != nil {
 		return err
@@ -102,6 +107,9 @@ func (a *app) check(cfg *config.Config) error {
 
 // short shows a path with ~ for the home directory.
 func (a *app) short(p string) string {
+	if p == a.home {
+		return "~"
+	}
 	if rest, ok := strings.CutPrefix(p, a.home+"/"); ok {
 		return "~/" + rest
 	}
@@ -121,7 +129,11 @@ func Main(args []string) int {
 	case errors.As(err, &exit):
 		return int(exit)
 	case err != nil:
-		fmt.Fprintln(os.Stderr, "coswitch: "+err.Error())
+		message := err.Error()
+		if a != nil {
+			message = a.redact(message, args)
+		}
+		fmt.Fprintln(os.Stderr, "coswitch: "+message)
 		return 1
 	}
 	return 0
@@ -147,24 +159,24 @@ func (a *app) commands() *cobra.Command {
 	root := &cobra.Command{
 		Use:     "coswitch",
 		Version: releaseVersion(version, info),
-		Short:   "Switch what one terminal points at: AWS profile, Kubernetes context and namespace, language versions, variables and secrets",
-		Long: `coswitch switches what one terminal points at (AWS profile, Kubernetes context and namespace,
-language versions, git identity, Docker context, variables and secrets) from named contexts in
-~/.config/coswitch/config.yaml. It changes this terminal only, never on cd, and prints every
-variable and file it changes.
+		Short:   "Switch what one terminal points at: AWS profile, kube context and namespace, language versions, variables and secrets",
+		Long: `coswitch switches what one terminal points at (AWS profile, kube context and
+namespace, language versions, git identity, Docker context, variables and
+secrets) from named contexts in ~/.config/coswitch/config.yaml. It changes this
+terminal only, never on cd, and says what it changed.
 
-Run coswitch alone to open the panel.`,
-		Example: `  coswitch use acme-dev              # switch this terminal to a context
-  coswitch set namespace=payments    # change one setting, in this terminal only
-  coswitch show acme-prod            # what switching would change, without switching
-  coswitch back                      # undo the last switch or change
-  coswitch off                       # put every variable back as it was`,
+Run coswitch alone to open Here: what this terminal points at, checked as it is
+now, and the contexts to switch to. In Here, a and k switch the AWS or kubectl
+lane alone, s saves what you changed as a new context, and ? lists the keys.
+
+Exit codes: 0 success, 1 failure, 2 cancelled, 4 sign-in needed.
+Once its command starts, run returns that command's exit code.`,
+		Example:       "  coswitch    # open Here, the screen of what this terminal points at",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if isTerminal() {
-				return a.panel()
+				return a.here("")
 			}
 			return a.showTerminal(false, false)
 		},
@@ -181,48 +193,103 @@ Run coswitch alone to open the panel.`,
 			root.AddCommand(c)
 		}
 	}
-	add("switch", a.useCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
-	add("see", a.showCmd(), a.listCmd(), a.historyCmd())
+	add("switch", a.useCmd(), a.laneCmd(), a.takeCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
+	add("see", a.showCmd(), a.listCmd(), a.historyCmd(), a.doctorCmd())
 	add("config", a.editCmd(), a.discoverCmd(), a.secretCmd(), a.initCmd(), a.completionCmd(root))
+	root.SetHelpCommand(a.helpCmd(root))
+	root.SetHelpCommandGroupID("see")
+	plainUsageErrors(root)
 	return root
+}
+
+// helpCmd is cobra's help command with its own words.
+func (a *app) helpCmd(root *cobra.Command) *cobra.Command {
+	return &cobra.Command{
+		Use:     "help [command]",
+		Short:   "Show help for a command",
+		Long:    "Show the help of a command, the same as `coswitch COMMAND --help`.",
+		Example: "  coswitch help use",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target, rest, err := root.Find(args)
+			if err != nil || target == nil || len(rest) > 0 {
+				// Not an error, as help never was: say what is not there, then show what is.
+				if target == nil {
+					target, rest = root, args
+				}
+				cmd.PrintErrln("coswitch: " + a.redact(unknownUnder(target, rest, strings.Join(args, " ")).Error(), args))
+			}
+			target.InitDefaultHelpFlag()
+			return target.Help()
+		},
+	}
+}
+
+func unknownCommand(root *cobra.Command, typed string) error {
+	return unknownUnder(root, []string{typed}, typed)
+}
+
+// unknownUnder says that typed is no command, naming the one near rest among parent's own.
+func unknownUnder(parent *cobra.Command, rest []string, typed string) error {
+	var names []string
+	for _, c := range parent.Commands() {
+		if c.IsAvailableCommand() {
+			names = append(names, c.Name())
+		}
+	}
+	if len(rest) > 0 {
+		if near := plugins.Closest(rest[0], names); near != "" {
+			return fmt.Errorf("unknown command %q; did you mean `%s %s`?\n`coswitch --help` lists the commands", typed, parent.CommandPath(), near)
+		}
+	}
+	return fmt.Errorf("unknown command %q\n`coswitch --help` lists the commands", typed)
+}
+
+// plainUsageErrors makes a wrong flag or a wrong number of arguments say what the command takes,
+// and where to read more.
+func plainUsageErrors(root *cobra.Command) {
+	root.Args = func(_ *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			return unknownCommand(root, args[0])
+		}
+		return nil
+	}
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return fmt.Errorf("%v\n`%s --help` lists the flags", err, cmd.CommandPath())
+	})
+	var walk func(*cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		for _, c := range cmd.Commands() {
+			walk(c)
+			check := c.Args
+			if check == nil {
+				continue
+			}
+			c.Args = func(cmd *cobra.Command, args []string) error {
+				err := check(cmd, args)
+				if err == nil || cmd.Name() == "lane" { // lane names what is missing itself
+					return err
+				}
+				usage := strings.TrimSuffix(cmd.UseLine(), " [flags]")
+				return fmt.Errorf("wrong number of arguments; it is `%s`\n`%s --help` says more", usage, cmd.CommandPath())
+			}
+		}
+	}
+	walk(root)
 }
 
 func isTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
 }
 
-func (a *app) initCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "init zsh|bash",
-		Short: "Print the shell function coswitch needs, for your ~/.zshrc or ~/.bashrc",
-		Long: `Print the shell function coswitch needs. A program cannot change the variables of the shell
-that started it, so coswitch runs through a small function that applies what it prints on file
-descriptor 3. It also switches back a context that has expired, before each prompt. Nothing
-runs on cd.
-
-Add one line to ~/.zshrc (or ~/.bashrc) and open a new terminal:
-
-  eval "$(coswitch init zsh)"`,
-		Args:      cobra.ExactArgs(1),
-		ValidArgs: []string{"zsh", "bash"},
-		RunE: func(cmd *cobra.Command, args []string) error {
-			code, err := terminal.Init(args[0])
-			if err != nil {
-				return err
-			}
-			fmt.Fprint(a.stdout, code)
-			return nil
-		},
-	}
-}
-
 func (a *app) completionCmd(root *cobra.Command) *cobra.Command {
 	return &cobra.Command{
 		Use:   "completion zsh|bash",
 		Short: "Print shell completions",
-		Long: `Print shell completions. For zsh, add to ~/.zshrc after compinit:
+		Long: `Print the completions of zsh or bash. For zsh, add this line to ~/.zshrc after
+compinit:
 
   source <(coswitch completion zsh)`,
+		Example:   "  coswitch completion zsh",
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: []string{"zsh", "bash"},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -232,24 +299,43 @@ func (a *app) completionCmd(root *cobra.Command) *cobra.Command {
 			if args[0] == "bash" {
 				return root.GenBashCompletionV2(a.stdout, true)
 			}
-			return fmt.Errorf("completions are for zsh and bash, not %q", args[0])
+			return fmt.Errorf("completions are for zsh and bash, not %q; run `coswitch completion zsh`", args[0])
 		},
 	}
 }
 
 // needShell is the error for a command that changes the terminal run without the shell function.
-func needShell(cmd string) error {
-	shell := filepath.Base(os.Getenv("SHELL"))
-	if shell != "bash" {
-		shell = "zsh"
+// The next step depends on the shell file: a terminal opened before `coswitch init` has not read
+// its line yet, and adding that line a second time by hand would put it there twice.
+func (a *app) needShell() error {
+	msg := "this terminal has not loaded coswitch's shell function\n"
+	shell, err := shellName()
+	if err != nil {
+		return errors.New(msg + shellHint(err).Error())
 	}
-	return fmt.Errorf("%s changes this shell's variables, so it runs through coswitch's shell function.\n"+
-		"Add this line to ~/.%src, then open a new terminal:\n  eval \"$(coswitch init %s)\"", cmd, shell, shell)
+	rc := a.rcPath(shell)
+	raw, err := os.ReadFile(rc)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("%scannot read %s: %v; coswitch doctor checks the rest", msg, a.short(rc), err)
+	}
+	if present, _ := initLineCounts(raw, shell, a.home); present > 0 {
+		// macOS Terminal starts bash as a login shell, which reads another file than ~/.bashrc:
+		// a new terminal would never load the function, and coswitch doctor knows the repair.
+		if shell == "bash" && !a.bashSourcesRC() {
+			return fmt.Errorf("%s%s has coswitch's line, but %s does not load it\nrun `coswitch doctor` for the repair, then open a new terminal",
+				msg, a.short(rc), a.short(a.bashLoginPath()))
+		}
+		return fmt.Errorf("%s%s already has coswitch's line: open a new terminal", msg, a.short(rc))
+	}
+	return fmt.Errorf("%s%s has no coswitch line: run `coswitch init`, then open a new terminal", msg, a.short(rc))
 }
+
+// inShell says whether coswitch runs through its shell function.
+func inShell() bool { return os.Getenv("COSWITCH_SHELL") != "" }
 
 // shellCode is where the shell function reads code from, or nil when coswitch was run without it.
 func shellCode() *os.File {
-	if os.Getenv("COSWITCH_SHELL") == "" {
+	if !inShell() {
 		return nil
 	}
 	return os.NewFile(3, "shell")

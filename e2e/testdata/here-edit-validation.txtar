@@ -1,0 +1,28 @@
+env TERMINAL_COLUMNS=60
+cp home/.config/coswitch/config.yaml before.yaml
+# Each invalid value is refused while its picker stays open; cancelling writes nothing.
+terminal -tty zsh reject.sh 'new' '=+' 'What do you call it?' 'typo' 'enter fill' '={enter}' 'Which AWS role?' 'ledgr-dev' 'choose a listed profile' '={esc}' 'enter fill' '={down}{enter}' 'Which kube context?' 'missing-cluster' 'no kube context "missing-cluster"' '={esc}' 'enter fill' '={down}{down}{enter}' 'Which folder?' '=dat' 'use dat' '={down}{enter}' 'absolute path' '={esc}' 'enter fill' '={esc}' 'new' '=q'
+stdout '^== rejected rc=2$'
+! stdout 'Saved|Switched to'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+# Starting with init's empty map, three contexts remain indented and usable.
+terminal -tty zsh create.sh 'new' '=+' 'What do you call it?' 'ledger' 'enter fill' '={enter}' 'Which AWS role?' 'local' 'enter fill' '={down}{down}{down}{enter}'
+stdout '^== created rc=0 profile=local$'
+terminal -tty zsh create.sh 'new' '=+' 'What do you call it?' 'docs' 'enter fill' '={enter}' 'Which AWS role?' 'local' 'enter fill' '={down}{down}{down}{enter}'
+stdout '^== created rc=0 profile=local$'
+terminal -tty zsh create.sh 'new' '=+' 'What do you call it?' 'checkout' 'enter fill' '={enter}' 'Which AWS role?' 'local' 'enter fill' '={down}{down}{down}{enter}'
+stdout '^== created rc=0 profile=local$'
+grep '^contexts:$' home/.config/coswitch/config.yaml
+grep '^  ledger:$' home/.config/coswitch/config.yaml
+grep '^  docs:$' home/.config/coswitch/config.yaml
+grep '^  checkout:$' home/.config/coswitch/config.yaml
+
+-- reject.sh --
+coswitch; rc=$?
+echo; echo "== rejected rc=$rc"
+-- create.sh --
+coswitch; rc=$?
+echo; echo "== created rc=$rc profile=$AWS_PROFILE"
+-- home/.config/coswitch/config.yaml --
+contexts: {}

@@ -1,0 +1,155 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
+)
+
+// switchOpts says how switchTo reports and records a change.
+type switchOpts struct {
+	push   bool        // keep the old frame for `coswitch back`
+	header []string    // printed before the changes
+	footer []string    // printed after them
+	quiet  bool        // say nothing when no variable or file changed
+	enter  bool        // go into the context's folder, when it has one and the terminal is not in it
+	report *hereReport // what Here prints instead of the header and the variable lines
+	title  string      // make that report from the switch's own plan, under this title
+	listed []string    // for it: footer lines that go with the list only
+	again  []string    // for it: what a repeat switch set right
+	repair bool        // for it: tell the files a repeat switch rewrites
+}
+
+func writeShellChanges(code *os.File, changes []terminal.Change, move *folderMove) error {
+	shell := terminal.Code(changes)
+	if move != nil {
+		shell += "cd " + terminal.Quote(move.to) + "\n"
+	}
+	_, err := code.WriteString(shell)
+	return err
+}
+
+// switchTo moves this terminal to frame f and prints what changed.
+func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
+	code := shellCode()
+	if code == nil {
+		return a.needShell()
+	}
+	p, err := a.planHere(f)
+	if err != nil {
+		return err
+	}
+	if o.enter {
+		if p.cd, err = a.folderMove(p); err != nil {
+			first, repair, _ := strings.Cut(err.Error(), "\n")
+			return fmt.Errorf("%s; this terminal is unchanged\n%s", first, repair)
+		}
+	}
+	// The list is made from this same plan, before anything changes: it then says what each lane was.
+	if o.report == nil && o.title != "" {
+		d := &hereData{a: a, quiet: true}
+		t := ui.HereTerminal{}
+		d.bringPlan(&t, p)
+		o.report = &hereReport{title: o.title, production: t.Production, lanes: t.Lanes}
+		o.footer = append(o.listed, o.footer...)
+	}
+	if o.report != nil {
+		o.report.repair, o.report.again = o.repair, o.again
+	}
+	if p.context != nil && p.context.Expires > 0 && f.Expires == 0 {
+		p.frame.Expires = time.Now().Add(p.context.Expires).Unix()
+	}
+	p.frame.Guarded = p.context != nil && p.context.Confirm || len(a.guardingLanes(p.frame)) > 0
+	if p.frame.At == 0 {
+		p.frame.At = time.Now().Unix()
+	}
+	if err := a.signIn(p.effect.Logins); err != nil {
+		return fmt.Errorf("%w; this terminal is unchanged", err)
+	}
+	files := a.fileChanges(terminalID(), p.effect.Files)
+	applied := a.applyFiles(files)
+	if !switched(applied) {
+		return fmt.Errorf("%v; this terminal is unchanged", applied)
+	}
+	files = made(files, applied) // a file left behind is told at the end, never as removed
+	if o.push {
+		a.state.Push(p.frame)
+	} else {
+		a.state.Frame = p.frame
+	}
+	changes := a.state.Apply(p.vars(), p.dirs(), a.lookup)
+
+	if o.report != nil {
+		// The list was made before any sign-in: say how long the sign-in the terminal has now lasts.
+		for i, l := range o.report.lanes {
+			if l.Label == "AWS" {
+				o.report.lanes[i].Note = a.signedIn(p.settings["aws.profile"])
+			}
+		}
+		notes := p.effect.Conflicts
+		notes = notes[:len(notes):len(notes)]
+		gone := droppedCredentials(changes)
+		if len(gone) > 0 {
+			notes = append(notes, "unset "+strings.Join(gone, ", "))
+		}
+		// What was just unset was not set again.
+		again := slices.DeleteFunc(slices.Clone(o.report.again), func(name string) bool { return slices.Contains(gone, name) })
+		if len(again) > 0 {
+			notes = append(notes, "set again: "+strings.Join(again, ", "))
+		}
+		if o.report.repair {
+			for _, c := range files {
+				if !c.removed && !c.created {
+					notes = append(notes, a.short(c.Path)+": "+c.About)
+				}
+			}
+		}
+		a.printReport(o.report, notes)
+	} else {
+		a.printLines(o.header)
+		if !o.quiet || len(files) > 0 || hasVisible(changes) || p.cd != nil {
+			a.printChanges(p, changes, files)
+		}
+	}
+	a.printLines(o.footer)
+	if err := writeShellChanges(code, changes, p.cd); err != nil {
+		return err
+	}
+	return applied
+}
+
+// off needs nothing but the terminal's own state: it works with a broken or missing config.
+func (a *app) off(header []string) error {
+	code := shellCode()
+	if code == nil {
+		return a.needShell()
+	}
+	a.state.Frame = terminal.Frame{}
+	a.state.Back = nil
+	changes := a.state.Apply(nil, nil, a.lookup)
+	a.printLines(header)
+	files := a.fileChanges(terminalID(), nil)
+	applied := a.applyFiles(files)
+	if !switched(applied) {
+		return applied
+	}
+	a.printChanges(&plan{}, changes, made(files, applied))
+	if err := writeShellChanges(code, changes, nil); err != nil {
+		return err
+	}
+	return applied
+}
+
+func hasVisible(changes []terminal.Change) bool {
+	for _, c := range changes {
+		if !c.Internal {
+			return true
+		}
+	}
+	return false
+}

@@ -18,27 +18,26 @@ import (
 )
 
 func (a *app) editCmd() *cobra.Command {
-	return &cobra.Command{
+	var dryRun, yes bool
+	cmd := &cobra.Command{
 		Use:   "edit [context]",
 		Short: "Open the config file in your editor; a broken edit is never saved",
-		Long: `Open the config file in $VISUAL or $EDITOR, at the context if you name one. You edit a copy:
-it replaces the file only when it reads correctly, and coswitch then prints what changed.
-With no config yet, it starts from one that explains every key.`,
+		Long: `Open the config file in $VISUAL or $EDITOR, at the context if you name one. You
+edit a copy: it replaces the file only when it reads correctly, and coswitch
+then prints what changed. With no config yet, it starts from one that explains
+every key. With --dry-run, edit a temporary copy and preview changes without
+saving the config. In a terminal, ask before replacing the config; --yes skips
+that question.`,
+		Example:           "  coswitch edit",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := config.DefaultPath(a.home)
 			old, err := config.Load(path)
 			if err != nil {
-				// A file that does not read is opened as it is, to fix it; it is never replaced.
+				// Start from the broken file so the editor can repair it.
 				fmt.Fprintf(a.stderr, "coswitch: %s\n", a.shortValue(err.Error()))
 				old = nil
-			}
-			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-				if err := safefile.Write(path, []byte(a.defaultConfig()), 0o600); err != nil {
-					return err
-				}
-				fmt.Fprintf(a.stderr, "Created %s, with every key explained in comments.\n", a.short(path))
 			}
 			line := 0
 			if len(args) == 1 && old != nil {
@@ -46,17 +45,33 @@ With no config yet, it starts from one that explains every key.`,
 					line = ctx.Line
 				}
 			}
-			return a.edit(path, old, line)
+			return a.editOptions(path, old, line, dryRun, yes)
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview an edited copy without saving the config")
+	cmd.Flags().BoolVar(&yes, "yes", false, "save a valid edit without asking for confirmation")
+	return cmd
 }
 
-func (a *app) edit(path string, old *config.Config, line int) error {
+func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes bool) error {
 	orig, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		orig = []byte(a.defaultConfig())
+	} else if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if _, err := os.Stat(dir); err != nil {
+		dir = ""
+	}
+	f, err := os.CreateTemp(dir, ".edit-*.yaml")
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(filepath.Dir(path), ".edit-"+filepath.Base(path))
+	tmp := f.Name()
+	if err := f.Close(); err != nil {
+		return err
+	}
 	if err := os.WriteFile(tmp, orig, 0o600); err != nil {
 		return err
 	}
@@ -68,8 +83,11 @@ func (a *app) edit(path string, old *config.Config, line int) error {
 		if err != nil {
 			return err
 		}
-		if string(edited) == string(orig) {
-			os.Remove(tmp)
+		// An unchanged starter config still needs saving unless this is a dry run.
+		if string(edited) == string(orig) && (old == nil || old.Exists || dryRun) {
+			if err := os.Remove(tmp); err != nil {
+				return err
+			}
 			fmt.Fprintln(a.stderr, "No changes.")
 			return nil
 		}
@@ -77,19 +95,48 @@ func (a *app) edit(path string, old *config.Config, line int) error {
 		if err == nil {
 			err = a.check(next)
 		}
+		if err == nil && old != nil {
+			err = a.checkNewNames(old, next)
+		}
 		if err == nil {
+			if dryRun {
+				a.printConfigChanges(old, next, true)
+				return os.Remove(tmp)
+			}
+			if !yes && isTerminal() && !ask("Save changes to "+a.short(path)+"? [Y/n] ", true) {
+				fmt.Fprintf(a.stderr, "Cancelled; %s is unchanged, your edit is in %s\n", a.short(path), a.short(tmp))
+				return exitError(2)
+			}
 			if err := safefile.Write(path, edited, 0o600); err != nil {
+				return fmt.Errorf("%w; your edit is in %s", err, a.short(tmp))
+			}
+			if err := os.Remove(tmp); err != nil {
 				return err
 			}
-			os.Remove(tmp)
-			a.printConfigChanges(old, next)
+			a.printConfigChanges(old, next, false)
+			if old != nil {
+				a.pruneRemovedSecrets(old.Contexts, next.Contexts)
+			}
 			return nil
 		}
 		fmt.Fprintf(a.stderr, "coswitch: %v\n", strings.ReplaceAll(err.Error(), filepath.Base(tmp), filepath.Base(path)))
-		if !isTerminal() || !ask("Edit it again? [Y/n] ", true) {
+		if yes || !isTerminal() || !ask("Edit it again? [Y/n] ", true) {
 			return fmt.Errorf("%s is unchanged; your edit is in %s", a.short(path), a.short(tmp))
 		}
 	}
+}
+
+// checkNewNames checks the names of the contexts an edit adds; those the file has already stay.
+func (a *app) checkNewNames(old, next *config.Config) error {
+	for _, name := range next.Order {
+		if old.Contexts[name] != nil {
+			continue
+		}
+		if err := config.CheckName(name); err != nil {
+			return fmt.Errorf("%s:%d: %w", a.short(next.Path), next.Contexts[name].Line, err)
+		}
+	}
+	return nil
 }
 
 func openEditor(path string, line int) error {
@@ -110,7 +157,7 @@ func openEditor(path string, line int) error {
 	cmd := exec.Command("sh", append([]string{"-c", editor + ` "$@"`, "editor"}, args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("the editor (%s) failed: %v", editor, err)
+		return fmt.Errorf("the editor %q failed; choose another, as in `EDITOR=nano coswitch edit`", editor)
 	}
 	return nil
 }
@@ -128,29 +175,36 @@ func ask(prompt string, yes bool) bool {
 }
 
 // printConfigChanges says what an edit changed, context by context.
-func (a *app) printConfigChanges(old, next *config.Config) {
+func (a *app) printConfigChanges(old, next *config.Config, preview bool) {
+	verb := "Saved"
+	if preview {
+		verb = "Would save"
+	}
 	if old == nil || !old.Exists {
-		fmt.Fprintf(a.stderr, "Saved %s; it reads correctly now.\n", a.short(next.Path))
+		fmt.Fprintf(a.stderr, "%s %s; it reads correctly now.\n", verb, a.short(next.Path))
 		return
 	}
-	fmt.Fprintf(a.stderr, "Saved %s.\n", a.short(next.Path))
+	fmt.Fprintf(a.stderr, "%s %s.\n", verb, a.short(next.Path))
 	touched := false
 	for _, name := range next.Order {
 		o, n := old.Contexts[name], next.Contexts[name]
 		if o == nil {
-			fmt.Fprintf(a.stderr, "  + context %s\n", name)
+			fmt.Fprintf(a.stderr, "  %s context %s\n", a.paint("32", "+"), name)
 			continue
 		}
+		// Each value is judged with what its context inherits: a reference may lead there.
+		_, before, _ := old.Resolve(name)
+		_, after, _ := next.Resolve(name)
 		for _, k := range sortedKeys(union(o.Settings, n.Settings)) {
 			ov, oOK := o.Settings[k]
 			nv, nOK := n.Settings[k]
 			switch {
 			case !oOK:
-				fmt.Fprintf(a.stderr, "  %s: + %s = %s\n", name, k, shownSetting(k, nv))
+				fmt.Fprintf(a.stderr, "  %s: + %s = %s\n", name, k, a.shown(after, k))
 			case !nOK:
-				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, shownSetting(k, ov))
+				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, a.shown(before, k))
 			case ov != nv:
-				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, shownSetting(k, ov), shownSetting(k, nv))
+				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, k, a.shown(before, k), a.shown(after, k))
 			default:
 				continue
 			}
@@ -161,7 +215,7 @@ func (a *app) printConfigChanges(old, next *config.Config) {
 	}
 	for _, name := range old.Order {
 		if next.Contexts[name] == nil {
-			fmt.Fprintf(a.stderr, "  - context %s\n", name)
+			fmt.Fprintf(a.stderr, "  %s context %s\n", a.paint("31", "-"), name)
 		}
 	}
 	if touched {
@@ -194,14 +248,21 @@ func (a *app) defaultConfig() string {
 # A value can use another setting, ${kubernetes.namespace} (or ${namespace} when the short
 # name is unique), the context's name, ${context}, or a variable, ${HOME}.
 
-# Where ` + "`coswitch discover`" + ` looks for EKS clusters. Default: the region of each SSO session.
+# What ` + "`coswitch discover`" + ` reads.
+#   regions: where it looks for EKS clusters. Default: the region of each SSO session.
+#   sessions: the [sso-session]s of ~/.aws/config it reads, saved when it asks which. Default: the
+#             only one; with several, it asks in a terminal and stops in a script.
+#   offered:  written by discover: each account and the roles it has shown. Deleted contexts
+#             stay absent; remove an account's entry to import its missing roles again.
 # discover:
 #   regions: [eu-west-1]
+#   sessions: [acme]
 
 contexts:
   # example:
   #   description: day to day            # shown in lists
   #   extends: other-context             # start from another context's settings
+  #   folder: ~/code/example             # coswitch use moves this terminal here; default stays where it is
   #   confirm: true                      # ask why before switching, and keep the reason; default false
   #   expires: 1h                        # switch back after this long; default never
 `)

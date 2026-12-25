@@ -15,7 +15,16 @@ home=$dir/home
 rm -rf "$home" "$dir/bin"
 mkdir -p "$dir/bin" "$home/.aws" "$home/.kube"
 
-(cd "$repo" && go build -o "$dir/bin/coswitch" ./cmd/coswitch)
+# $COSWITCH_BINARY tests a binary already built, such as a release, instead of this checkout.
+if [ -n "${COSWITCH_BINARY:-}" ]; then
+	cp "$COSWITCH_BINARY" "$dir/bin/coswitch"
+else
+	(cd "$repo" && e2e/gobuild.sh "$dir/bin/coswitch" ./cmd/coswitch)
+fi
+# From here on everything gets the sandbox's HOME (the build above had an empty one of its own)
+# and none of the variables that name your own files, so nothing of yours is read or changed.
+export HOME="$home"
+unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME ZDOTDIR AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_PROFILE
 # $AWS and $KUBECTL name the binaries when they are not on PATH as aws and kubectl.
 # Without them, only what needs no AWS or cluster works.
 for tool in aws kubectl; do
@@ -85,11 +94,8 @@ keychain=
 if [ "$(uname)" = Darwin ]; then
 	keychain=$dir/coswitch.keychain-db
 	rm -f "$keychain"
-	before=$(security list-keychains -d user | tr -d '"' | xargs)
+	# The keychain search list is kept under HOME, so this leaves yours alone.
 	security create-keychain -p '' "$keychain"
-	# create-keychain adds it to the search list; put the list back exactly as it was.
-	# shellcheck disable=SC2086
-	security list-keychains -d user -s $before
 	security set-keychain-settings "$keychain"
 	security unlock-keychain -p '' "$keychain"
 fi
@@ -110,6 +116,9 @@ cat > "$dir/env.sh" <<ENV
 export HOME='$home' ZDOTDIR='$home' PATH='$dir/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 export AWS_ENDPOINT_URL=http://localhost:4566 BROWSER='$dir/bin/approve-sso' COSWITCH_KEYCHAIN='$keychain'
 export AWS_MAX_ATTEMPTS=1 AWS_PAGER=
+# Ubuntu's /etc/zsh/zshrc runs compinit, which asks about insecure directories and waits for an answer. A
+# variable reaches every zsh a script starts, whatever ZDOTDIR it sets; a .zshenv in the sandbox would not.
+export skip_global_compinit=1
 export HOMEBREW_PREFIX='$dir/brew' MISE_DATA_DIR='$dir/mise' SHELL=/bin/zsh TERM=xterm-256color EDITOR=vi
 unset KUBECONFIG AWS_PROFILE AWS_CONFIG_FILE AWS_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY COSWITCH_STATE COSWITCH_CONTEXT COSWITCH_PROMPT
 unset COSWITCH_CONFIG XDG_CONFIG_HOME XDG_STATE_HOME VIRTUAL_ENV

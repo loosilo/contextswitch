@@ -1,0 +1,220 @@
+# A terminal switches whole, or one lane alone (aws or kubectl), or takes one lane from another
+# context. The other lanes stay as they are, put back returns every lane to the terminal's context, the
+# mix saves as a new context, and a lane taken from a production context asks why first.
+[!kubectl] skip 'needs kubectl (set $KUBECTL)'
+terminal zsh lanes.sh
+stdout '^== whole aws=dev kube=dev-cluster/orders env=dev prompt=acme-dev$'
+
+# one lane alone: the others, and the saved context, stay as they are
+stdout '^Switched aws alone, in this terminal only.\n  dev → staging$'
+stdout '^  ~ AWS_PROFILE=staging \(was dev\) +aws.profile$'
+stdout '^acme-dev''s other lanes and ~/.config/coswitch/config.yaml are unchanged. Undo: coswitch back$'
+stdout '^== aws-alone aws=staging kube=dev-cluster/orders env=dev prompt=acme-dev\*$'
+stdout '^Switched kubectl alone, in this terminal only.\n  dev-cluster, namespace orders → staging-cluster, namespace payments$'
+stdout '^== kube-alone aws=staging kube=staging-cluster/payments env=dev prompt=acme-dev\*$'
+stdout '^  staging-cluster, namespace payments → staging-cluster, namespace default$'
+
+# each lane says where its value came from
+stdout '^  lanes: aws by hand; kubectl by hand; variables and folder from acme-dev$'
+
+# put back, one lane and then all
+stdout '^aws is back to dev, as saved in acme-dev \(was staging\).$'
+stdout '^== aws-back aws=dev kube=staging-cluster/ env=dev prompt=acme-dev\*$'
+stdout '^== reset aws=dev kube=dev-cluster/orders env=dev prompt=acme-dev$'
+
+# take a lane from another context
+stdout '^Took kubectl from acme-staging, in this terminal only.\n  dev-cluster, namespace orders → staging-cluster, namespace payments$'
+stdout '^  lanes: kubectl from acme-staging; aws, variables and folder from acme-dev$'
+stdout '^== took aws=dev kube=staging-cluster/payments env=dev prompt=acme-dev\*$'
+
+# a lane from a production context asks why; without an answer nothing changes
+stdout '^coswitch: acme-prod asks why before taking its aws lane \(confirm: true\); add --reason "..."$'
+stdout '^== refused exit=1$'
+stdout '^== state aws=dev kube=staging-cluster/payments env=dev prompt=acme-dev\*$'
+stdout '^Took aws from acme-prod, in this terminal only.\n  dev → prod$'
+stdout '^== prod aws=prod kube=staging-cluster/payments env=dev prompt=acme-dev\*!$'
+stdout '^  lanes: aws from acme-prod; kubectl from acme-staging; variables and folder from acme-dev$'
+
+# the mix saves as a new context, guarded because a lane came from production
+stdout '^Created context acme-mix in ~/.config/coswitch/config.yaml:$'
+stdout '^  extends: acme-dev$'
+stdout '^  confirm: true \(aws comes from acme-prod, which asks why\)$'
+stdout '^== saved acme-mix acme-mix!$'
+grep '^  acme-mix:$' home/.config/coswitch/config.yaml
+grep '^    confirm: true$' home/.config/coswitch/config.yaml
+grep '^    extends: acme-dev$' home/.config/coswitch/config.yaml
+grep '^      profile: prod$' home/.config/coswitch/config.yaml
+# a mix of unguarded contexts is not guarded
+stdout '^== saved acme-ks acme-ks$'
+grep '^    extends: acme-dev$' ks.txt
+! grep confirm ks.txt
+grep '"reason":"check a bill"' home/.local/state/coswitch/history.jsonl
+
+# what cannot be done says why, and leaves the terminal as it was
+terminal zsh errors.sh
+stdout '^coswitch: the variables lane comes only with a whole context in this version\n`coswitch list` shows the contexts, and `coswitch use` with one of them brings every lane$'
+stdout '^coswitch: "nothing" is not a lane you can switch alone; the lanes are aws and kubectl\n`coswitch lane --help` says more$'
+stdout '^coswitch: no context "acme-dve" in ~/.config/coswitch/config.yaml. Did you mean acme-dev\?$'
+stdout '^coswitch: acme-dev: aws.profile: ~/.aws/config has no profile "nope".\n`coswitch set aws.profile` lists the profiles to pick from$'
+stdout '^coswitch: acme-dev: kubernetes.context: no kube context "nope" in ~/.kube/config\n`coswitch set kubernetes.context` lists the kube contexts to pick from$'
+stdout '^coswitch: acme-bare sets nothing for aws, so there is nothing to take; `coswitch show acme-bare` lists what it sets$'
+stdout '^coswitch: aws takes a profile only: coswitch lane aws profile$'
+stdout '^coswitch: aws is not changed in this terminal; `coswitch show` lists what is$'
+stdout -count=2 '^coswitch: this terminal has not loaded coswitch''s shell function$'
+stdout -count=9 '^== still aws=dev kube=dev-cluster/orders prompt=acme-dev$'
+cmp home/.config/coswitch/config.yaml errors.before
+
+# a change that changes nothing leaves no step to undo, and a later take keeps the reason given for production
+terminal zsh undo.sh
+stdout '^Back to this terminal as it was before coswitch \(was acme-dev\).$'
+stdout '^== undone $'
+grep -count=2 '"command":"take".*"reason":"incident 7"' home/.local/state/coswitch/history.jsonl
+
+# a production profile or cluster typed by hand asks why like a production context does, shows the mark, and
+# cannot be saved without confirm
+terminal zsh typed-production.sh
+stdout '^coswitch: kubectl prod-cluster asks why before switching \(production\); add --reason "..."$'
+stdout '^== refused kube=dev-cluster prompt=acme-dev$'
+stdout '^Switched kubectl alone, in this terminal only.\n  dev-cluster, namespace orders → prod-cluster, namespace default$'
+stdout '^== typed kube=prod-cluster prompt=acme-dev\*!$'
+stdout '^  confirm: true \(kubectl is prod-cluster, which looks like production\)$'
+stdout '^  kubernetes.namespace: default$'
+! stdout 'kubectl_namespace|\(empty\)'
+stdout '^== saved acme-look!$'
+grep '"command":"lane".*"reason":"checking a rollout"' home/.local/state/coswitch/history.jsonl
+grep -count=3 '^    confirm: true$' home/.config/coswitch/config.yaml
+! grep '""' home/.config/coswitch/config.yaml
+
+# a cluster with a namespace of its own: that is the namespace kubectl uses, so that is what the lane says and
+# what save keeps. It is written only to override a namespace the context extends, and left out otherwise.
+terminal zsh own-namespace.sh
+stdout '^Switched kubectl alone, in this terminal only.\n  dev-cluster, namespace orders → own-cluster, namespace payments-own$'
+stdout '^== own kube=own-cluster/payments-own$'
+stdout -count=1 '^  kubernetes.namespace: payments-own$'
+grep '^      namespace: payments-own$' own-override.txt
+stdout '^== own-bare kube=own-cluster/payments-own$'
+! grep namespace own-left-out.txt
+grep '^      context: own-cluster$' own-left-out.txt
+
+-- lanes.sh --
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+show() { echo "== $1 aws=$AWS_PROFILE kube=$(kubectl config current-context)/$(kubectl config view --minify -o 'jsonpath={..namespace}') env=$APP_ENV prompt=$COSWITCH_PROMPT"; }
+coswitch use acme-dev >/dev/null 2>&1
+show whole
+coswitch lane aws staging
+show aws-alone
+coswitch lane kubectl staging-cluster payments
+show kube-alone
+coswitch lane kubectl staging-cluster
+coswitch show
+coswitch reset aws
+show aws-back
+coswitch reset
+show reset
+coswitch take kubectl acme-staging
+coswitch show
+show took
+coswitch take aws acme-prod
+rc=$?; echo "== refused exit=$rc"
+show state
+coswitch take aws acme-prod --reason "check a bill"
+show prod
+coswitch show
+coswitch save acme-mix
+echo "== saved $COSWITCH_CONTEXT $COSWITCH_PROMPT"
+coswitch reset
+coswitch use acme-dev >/dev/null 2>&1
+coswitch take kubectl acme-staging >/dev/null 2>&1
+coswitch save acme-ks >/dev/null 2>&1
+echo "== saved $COSWITCH_CONTEXT $COSWITCH_PROMPT"
+awk '/^  acme-ks:/{f=1;next} /^  [a-z]/{f=0} f' ~/.config/coswitch/config.yaml > ks.txt
+-- typed-production.sh --
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+coswitch use acme-dev >/dev/null 2>&1
+coswitch lane kubectl prod-cluster
+echo "== refused kube=$(kubectl config current-context) prompt=$COSWITCH_PROMPT"
+coswitch lane kubectl prod-cluster --reason "checking a rollout"
+echo "== typed kube=$(kubectl config current-context) prompt=$COSWITCH_PROMPT"
+coswitch save acme-look --yes
+echo "== saved $COSWITCH_PROMPT"
+-- own-namespace.sh --
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+show() { echo "== $1 kube=$(kubectl config current-context)/$(kubectl config view --minify -o 'jsonpath={..namespace}')"; }
+coswitch use acme-dev >/dev/null 2>&1
+coswitch lane kubectl own-cluster
+show own
+coswitch save acme-own-override --yes
+awk '/^  acme-own-override:/{f=1;next} /^  [a-z]/{f=0} f' ~/.config/coswitch/config.yaml > own-override.txt
+coswitch use acme-bare >/dev/null 2>&1
+coswitch lane kubectl own-cluster >/dev/null 2>&1
+show own-bare
+coswitch save acme-own-left-out --yes
+awk '/^  acme-own-left-out:/{f=1;next} /^  [a-z]/{f=0} f' ~/.config/coswitch/config.yaml > own-left-out.txt
+-- undo.sh --
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+coswitch use acme-dev >/dev/null 2>&1
+coswitch reset >/dev/null 2>&1
+coswitch lane aws dev >/dev/null 2>&1
+coswitch back
+echo "== undone $COSWITCH_CONTEXT"
+coswitch use acme-dev >/dev/null 2>&1
+coswitch take aws acme-prod --reason "incident 7" >/dev/null 2>&1
+coswitch take kubectl acme-staging >/dev/null 2>&1
+-- errors.sh --
+cp ~/.config/coswitch/config.yaml errors.before
+cat more-profiles.ini >> ~/.aws/config
+cp kube.yaml ~/.kube/config
+state() { echo "== still aws=$AWS_PROFILE kube=$(kubectl config current-context)/$(kubectl config view --minify -o 'jsonpath={..namespace}') prompt=$COSWITCH_PROMPT"; }
+coswitch use acme-dev >/dev/null 2>&1
+coswitch take variables acme-staging; state
+coswitch lane nothing x; state
+coswitch take aws acme-dve; state
+coswitch lane aws nope; state
+coswitch lane kubectl nope; state
+coswitch lane aws profile namespace; state
+coswitch take aws acme-bare; state
+coswitch reset aws; state
+command coswitch take aws acme-prod --reason x; state
+command coswitch lane aws staging
+true
+-- more-profiles.ini --
+[profile dev]
+region = eu-west-1
+[profile staging]
+region = eu-west-1
+[profile prod]
+region = eu-west-1
+-- kube.yaml --
+apiVersion: v1
+kind: Config
+current-context: dev-cluster
+clusters:
+- {name: dev-cluster, cluster: {server: "https://127.0.0.1:6443"}}
+- {name: staging-cluster, cluster: {server: "https://127.0.0.1:6444"}}
+- {name: prod-cluster, cluster: {server: "https://127.0.0.1:6445"}}
+- {name: own-cluster, cluster: {server: "https://127.0.0.1:6446"}}
+contexts:
+- {name: dev-cluster, context: {cluster: dev-cluster, user: u}}
+- {name: staging-cluster, context: {cluster: staging-cluster, user: u}}
+- {name: prod-cluster, context: {cluster: prod-cluster, user: u}}
+- {name: own-cluster, context: {cluster: own-cluster, user: u, namespace: payments-own}}
+users:
+- {name: u, user: {}}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  acme-dev:
+    aws: {profile: dev}
+    kubernetes: {context: dev-cluster, namespace: orders}
+    env: {APP_ENV: dev}
+  acme-staging:
+    aws: {profile: staging}
+    kubernetes: {context: staging-cluster, namespace: payments}
+  acme-bare: {env: {A: b}}
+  acme-prod:
+    confirm: true
+    aws: {profile: prod}
+    kubernetes: {context: prod-cluster, namespace: checkout}

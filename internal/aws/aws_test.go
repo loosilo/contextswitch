@@ -39,7 +39,8 @@ func TestPlanReusesProfilesAndKeepsNames(t *testing.T) {
 	c := load(t, mine)
 	s := c.Sessions["acme"]
 	accounts := []Account{{ID: "111111111111", Name: "Acme Dev", Roles: []string{"AdministratorAccess", "ReadOnly"}}}
-	block, all, added, _ := c.PlanProfiles(s, accounts)
+	plan := c.PlanProfiles(s, accounts, nil)
+	block, all, added := plan.Managed, plan.All, plan.Added
 	if len(all) != 2 || all[0].Name != "dev-admin" {
 		t.Fatalf("the hand-written profile was not reused: %v", names(all))
 	}
@@ -48,7 +49,11 @@ func TestPlanReusesProfilesAndKeepsNames(t *testing.T) {
 	}
 
 	// Written, read back, and the account renamed: the profile keeps its name.
-	if err := c.WriteBlock(block, filepath.Join(t.TempDir(), "backup")); err != nil {
+	out, err := c.WithBlock(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.Path, out, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(c.Path)
@@ -57,14 +62,16 @@ func TestPlanReusesProfilesAndKeepsNames(t *testing.T) {
 	}
 	c2, _ := Load(filepath.Dir(filepath.Dir(c.Path)))
 	accounts[0].Name = "Acme Development"
-	_, all, added, gone := c2.PlanProfiles(s, accounts)
+	plan = c2.PlanProfiles(s, accounts, nil)
+	all, added, gone := plan.All, plan.Added, plan.Gone
 	if len(added) != 0 || len(gone) != 0 || all[1].Name != "acme-dev/ReadOnly" {
 		t.Errorf("after a rename: all %v, added %v, gone %v", names(all), added, gone)
 	}
 
 	// An account whose roles cannot be read keeps its profiles.
 	accounts[0].Unread, accounts[0].Roles = true, nil
-	block, _, _, gone = c2.PlanProfiles(s, accounts)
+	plan = c2.PlanProfiles(s, accounts, nil)
+	block, gone = plan.Managed, plan.Gone
 	if len(gone) != 0 || len(block) != 1 {
 		t.Errorf("unread account: block %v, gone %v", names(block), gone)
 	}
@@ -139,4 +146,80 @@ func names(ps []*Profile) []string {
 		out = append(out, p.Name)
 	}
 	return out
+}
+
+func TestPlanProfilesAvoidsOccupiedFallbackNames(t *testing.T) {
+	c := load(t, mine+`
+[profile audit/ReadOnly]
+region = eu-west-1
+[profile audit-222222222222/ReadOnly]
+region = eu-west-1
+`)
+	block := c.PlanProfiles(c.Sessions["acme"], []Account{{ID: "222222222222", Name: "Audit", Roles: []string{"ReadOnly"}}}, nil).Managed
+	if len(block) != 1 {
+		t.Fatalf("profiles = %v", names(block))
+	}
+	if _, exists := c.Profiles[block[0].Name]; exists {
+		t.Fatalf("planned profile %q overwrites an existing profile", block[0].Name)
+	}
+}
+
+func TestPlanProfilesReservesNamesFromEarlierSessions(t *testing.T) {
+	c := load(t, mine)
+	accounts := []Account{{ID: "222222222222", Name: "Audit", Roles: []string{"ReadOnly"}}}
+	first := c.PlanProfiles(c.Sessions["acme"], accounts, nil).Managed
+	other := &Session{Name: "other", StartURL: "https://other.awsapps.com/start", Region: "eu-west-1"}
+	second := c.PlanProfiles(other, accounts, first).Managed
+	if len(first) != 1 || len(second) != 1 {
+		t.Fatalf("profiles: first %v, second %v", names(first), names(second))
+	}
+	if first[0].Name == second[0].Name {
+		t.Errorf("both sessions planned profile %q", first[0].Name)
+	}
+	for i, p := range []*Profile{first[0], second[0]} {
+		if p.Session != []string{"acme", "other"}[i] || p.AccountID != accounts[0].ID || p.Role != "ReadOnly" {
+			t.Errorf("profile %d lost its session, account or role: %+v", i, p)
+		}
+	}
+}
+
+func TestHandWrittenProfileReuseRequiresAccountAndRoleAndKeepsAccountName(t *testing.T) {
+	c := load(t, mine)
+	accounts := []Account{
+		{ID: "111111111111", Name: "acme-payments-dev", Roles: []string{"AdministratorAccess", "ReadOnly"}},
+		{ID: "222222222222", Name: "acme-orders-staging", Roles: []string{"AdministratorAccess"}},
+	}
+	all := c.PlanProfiles(c.Sessions["acme"], accounts, nil).All
+	if len(all) != 3 || all[0].Name != "dev-admin" || all[0].Account != "acme-payments-dev" || all[1].Name == "dev-admin" || all[2].Name == "dev-admin" {
+		t.Fatalf("reused profiles: %+v", all)
+	}
+	if c.Profiles["dev-admin"].Account != "" {
+		t.Fatal("discovery mutated the person's profile")
+	}
+}
+
+func TestUnreadRolesKeepTheAccountNameOnRetainedProfiles(t *testing.T) {
+	c := load(t, mine)
+	all := c.PlanProfiles(c.Sessions["acme"], []Account{{ID: "111111111111", Name: "acme-payments-production", Unread: true}}, nil).All
+	if len(all) != 1 || all[0].Account != "acme-payments-production" {
+		t.Fatalf("retained profile lost its account name: %+v", all)
+	}
+	if c.Profiles["dev-admin"].Account != "" {
+		t.Fatal("mutated saved profile")
+	}
+}
+
+// With no profile to keep and no block yet, the file stays byte for byte as it was.
+func TestWithBlockAddsNoEmptyBlock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	raw := "[default]\nregion = eu-west-1\n"
+	os.WriteFile(path, []byte(raw), 0o600)
+	t.Setenv("AWS_CONFIG_FILE", path)
+	c, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := c.WithBlock(nil); err != nil || string(out) != raw {
+		t.Errorf("%q, %v", out, err)
+	}
 }

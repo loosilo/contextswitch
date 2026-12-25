@@ -1,0 +1,41 @@
+# Short names occupied by unrelated contexts do not make an account disappear.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+env TERMINAL_TIMEOUT=120s
+terminal zsh discover.sh
+stdout '^PASS: own contexts kept; colliding accounts offered under full names; repeat stable$'
+
+-- discover.sh --
+set -eu
+trap 'cat found.json ~/.config/coswitch/config.yaml' ZERR
+id() { AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query "Accounts[?Name=='$1'].Id | [0]" --output text; }
+cat >> ~/.aws/config <<INI
+
+[profile dev-admin]
+sso_session = acme
+sso_account_id = $(id acme-dev)
+sso_role_name = AdministratorAccess
+
+[profile staging-admin]
+sso_session = acme
+sso_account_id = $(id acme-staging)
+sso_role_name = AdministratorAccess
+INI
+coswitch discover --session acme --json > found.json || { cat found.json; exit 1; }
+grep -q '"acme-dev"' found.json
+grep -q '"acme-staging"' found.json
+grep -A2 '^  dev:' ~/.config/coswitch/config.yaml | grep -q 'profile: local'
+grep -A2 '^  staging:' ~/.config/coswitch/config.yaml | grep -q 'profile: local'
+grep -A2 '^  dev-administratoraccess:' ~/.config/coswitch/config.yaml | grep -q 'profile: dev-admin'
+grep -A2 '^  acme-staging:' ~/.config/coswitch/config.yaml | grep -q 'profile: staging-admin'
+cp ~/.config/coswitch/config.yaml first.yaml
+coswitch discover --session acme --json > again.json || { cat again.json; exit 1; }
+grep -q '"contexts_added": null' again.json
+cmp first.yaml ~/.config/coswitch/config.yaml
+echo 'PASS: own contexts kept; colliding accounts offered under full names; repeat stable'
+-- home/.config/coswitch/config.yaml --
+# My contexts stay as I wrote them.
+contexts:
+  dev:
+    aws: {profile: local}
+  staging:
+    aws: {profile: local}

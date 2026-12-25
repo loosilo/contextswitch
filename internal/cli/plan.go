@@ -1,18 +1,15 @@
 package cli
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/plugins"
-	"github.com/loosilo/contextswitch/internal/safefile"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
@@ -26,8 +23,11 @@ type plan struct {
 	effect   plugins.Effect
 	input    *plugins.Input
 	resolve  func(string) (string, error)
-	hide     map[string]bool
+	cd       *folderMove // set by a switch that enters the context's folder
 }
+
+// folderMove is the terminal going into a context's folder.
+type folderMove struct{ to, was, of string }
 
 // terminalID names this terminal's own files.
 func terminalID() string {
@@ -42,12 +42,18 @@ func (a *app) planHere(f terminal.Frame) (*plan, error) {
 	return a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
 }
 
+// planQuiet is planHere for saying what the terminal has: it runs no plugin of the person's and reads
+// no secret, either of which may ask for something.
+func (a *app) planQuiet(f terminal.Frame) (*plan, error) {
+	return a.plan(f, a.state.BaseLookup(a.lookup), terminalID(), true)
+}
+
 // plan works out a frame's effect, from the terminal as it was before coswitch.
-func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string) (*plan, error) {
+func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string, quiet ...bool) (*plan, error) {
 	if err := a.load(); err != nil {
 		return nil, err
 	}
-	p := &plan{frame: f, saved: config.Settings{}, raw: config.Settings{}, resolve: a.reg.Resolve}
+	p := &plan{frame: f, saved: config.Settings{}, resolve: a.reg.Resolve}
 	if f.Context != "" {
 		ctx, s, err := a.cfg.Resolve(f.Context)
 		if err != nil {
@@ -55,24 +61,57 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		}
 		p.context, p.saved = ctx, s
 	}
-	for k, v := range p.saved {
-		p.raw[k] = v
-	}
-	for k, v := range f.Set {
-		p.raw[k] = v
-	}
+	p.raw = f.SettingsWithOverrides(p.saved)
 	s, err := config.Expand(p.raw, f.Context, a.reg.Resolve, base)
 	if err != nil {
-		return nil, inContext(f.Context, err)
+		return nil, inContext(f.Context, a.expandError(f, err))
 	}
 	p.settings = s
-	p.input = &plugins.Input{SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
+	p.input.Secret, p.input.Now = p.sensitive, a.inputNow(base)
+	p.input.Owner = func(key string) string { return a.owner(f, key) }
+	p.input.AWSProfileBackup = a.awsProfileBackupSession
 	for _, pl := range a.reg.List {
+		if len(quiet) > 0 && quiet[0] {
+			if _, theirs := pl.(*plugins.External); theirs || pl.Name() == "secrets" {
+				continue
+			}
+		}
 		if err := pl.Apply(p.input, &p.effect); err != nil {
-			return nil, inContext(f.Context, err)
+			return nil, inContext(f.Context, a.scrub(p, err))
+		}
+	}
+	if context, _, managed := p.plannedKube(); managed && context == "" {
+		owned := (plugins.Kubernetes{}).Kubeconfig(p.input)
+		for _, v := range p.effect.Vars {
+			unsafe := false
+			switch v.Name {
+			case "KUBECONFIG":
+				unsafe = v.Value == nil || *v.Value != owned
+			case "KUBERNETES_MASTER", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT":
+				unsafe = v.Value != nil && *v.Value != ""
+			}
+			if unsafe {
+				repair := "leave it out of what you type"
+				if owner := a.owner(f, v.From); owner != "" {
+					repair = "remove it with `coswitch edit " + shellWord(owner) + "`"
+				}
+				return nil, inContext(f.Context, fmt.Errorf("kubectl is none here, so %s must go: it could select a cluster\n%s", v.From, repair))
+			}
 		}
 	}
 	return p, nil
+}
+
+// inputNow is the settings this terminal has, so that a plugin can say what changes without showing a
+// secret one.
+func (a *app) inputNow(base func(string) (string, bool)) *plugins.Input {
+	raw := a.rawSettings(a.state.Frame)
+	settings, err := config.Expand(raw, a.state.Context, a.reg.Resolve, base)
+	if err != nil {
+		settings = raw // the terminal keeps what it had when the config was changed since
+	}
+	return &plugins.Input{Settings: settings, Secret: func(key string) bool { return a.sensitive(raw, key) }}
 }
 
 func (a *app) secretOwners(context string, settings config.Settings) map[string]string {
@@ -91,56 +130,45 @@ func (a *app) secretOwners(context string, settings config.Settings) map[string]
 	return owners
 }
 
-// switchOpts says how switchTo reports and records a change.
-type switchOpts struct {
-	push   bool     // keep the old frame for `coswitch back`
-	header []string // printed before the changes
-	footer []string // printed after them
-	quiet  bool     // say nothing when no variable or file changed
+// folderMove is where the context's folder takes this terminal, nil when it has none or the terminal
+// is in it already.
+func (a *app) folderMove(p *plan) (*folderMove, error) {
+	if p.context == nil || p.context.Folder == "" {
+		return nil, nil
+	}
+	dir := p.context.Folder
+	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+		dir = filepath.Join(a.home, rest)
+	} else if dir == "~" {
+		dir = a.home
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%s: folder %s must be an absolute path or start with ~/\n`coswitch edit %s` changes it", p.context.Name, p.context.Folder, shellWord(p.context.Name))
+	}
+	to, err := os.Stat(dir)
+	if err != nil || !to.IsDir() {
+		return nil, fmt.Errorf("%s: folder %s is not a directory\ncreate it, or change it with `coswitch edit %s`", p.context.Name, p.context.Folder, shellWord(p.context.Name))
+	}
+	was, err := os.Getwd()
+	if err != nil {
+		return &folderMove{to: dir, of: p.frame.Context}, nil
+	}
+	if within(was, dir) {
+		return nil, nil
+	}
+	return &folderMove{to: dir, was: was, of: p.frame.Context}, nil
 }
 
-// switchTo moves this terminal to frame f and prints what changed.
-func (a *app) switchTo(command string, f terminal.Frame, o switchOpts) error {
-	code := shellCode()
-	if code == nil {
-		return needShell(command)
+// within says whether dir is folder or lies under it, following symlinks (macOS's /var is
+// /private/var).
+func within(dir, folder string) bool {
+	d, err1 := filepath.EvalSymlinks(dir)
+	f, err2 := filepath.EvalSymlinks(folder)
+	if err1 != nil || err2 != nil {
+		return false
 	}
-	p, err := a.planHere(f)
-	if err != nil {
-		return err
-	}
-	if p.context != nil && p.context.Expires > 0 && f.Expires == 0 {
-		p.frame.Expires = time.Now().Add(p.context.Expires).Unix()
-	}
-	p.frame.Guarded = p.context != nil && p.context.Confirm
-	if p.frame.At == 0 {
-		p.frame.At = time.Now().Unix()
-	}
-	if err := a.signIn(p.effect.Logins); err != nil {
-		return fmt.Errorf("%v; this terminal is unchanged", err)
-	}
-	files := a.fileChanges(terminalID(), p.effect.Files)
-	if err := a.applyFiles(files); err != nil {
-		return fmt.Errorf("%v; this terminal is unchanged", err)
-	}
-	if o.push {
-		a.state.Push(p.frame)
-	} else {
-		a.state.Frame = p.frame
-	}
-	changes := a.state.Apply(p.vars(), dirs(p.effect), a.lookup)
-
-	for _, h := range o.header {
-		fmt.Fprintln(a.stderr, h)
-	}
-	if !o.quiet || len(files) > 0 || hasVisible(changes) {
-		a.printChanges(p, changes, files)
-	}
-	for _, f := range o.footer {
-		fmt.Fprintln(a.stderr, f)
-	}
-	_, err = code.WriteString(terminal.Code(changes))
-	return err
+	rel, err := filepath.Rel(f, d)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // signIn runs the sign-ins a plan needs, saying each first.
@@ -148,10 +176,36 @@ func (a *app) signIn(logins []plugins.Login) error {
 	for _, l := range logins {
 		fmt.Fprintln(a.stderr, l.About)
 		if err := l.Run(); err != nil {
-			return err
+			fmt.Fprintf(a.stderr, "coswitch: %v; sign-in needed, this terminal is unchanged\n", err)
+			return exitError(4)
 		}
 	}
 	return nil
+}
+
+// owner is the context whose file entry holds key's value for frame f, following extends; "" when the
+// value was typed for this terminal and is saved nowhere.
+func (a *app) owner(f terminal.Frame, key string) string {
+	context := f.Context
+	if _, here := f.Set[key]; here {
+		kind, from := f.LaneSource(terminal.LaneOfSetting(key))
+		if kind != "other" {
+			return ""
+		}
+		context = from
+	}
+	for seen := map[string]bool{}; context != "" && !seen[context]; {
+		seen[context] = true
+		c := a.cfg.Contexts[context]
+		if c == nil {
+			break
+		}
+		if _, ok := c.Settings[key]; ok {
+			return context
+		}
+		context = c.Extends
+	}
+	return ""
 }
 
 func inContext(context string, err error) error {
@@ -161,111 +215,27 @@ func inContext(context string, err error) error {
 	return fmt.Errorf("%s: %w", context, err)
 }
 
-// fileChange is a file coswitch wrote or removed for this terminal.
-type fileChange struct {
-	plugins.File
-	About            string
-	created, removed bool
-}
-
-// fileChanges is what a plan does to the files of terminal id: the files it writes, and the ones
-// kept for the terminal (plugins.Input.TerminalFile) that nothing needs any more. `show` prints it;
-// `use` and the others apply it.
-func (a *app) fileChanges(id string, want []plugins.File) []fileChange {
-	var out []fileChange
-	wanted := map[string]bool{}
-	for _, f := range want {
-		wanted[f.Path] = true
-		old, err := os.ReadFile(f.Path)
-		if bytes.Equal(old, f.Data) || (err == nil && f.Same != nil && f.Same(old)) {
-			continue
-		}
-		c := fileChange{File: f, created: os.IsNotExist(err)}
-		if f.Describe != nil {
-			c.About = f.Describe(old)
-		}
-		out = append(out, c)
-	}
-	for _, k := range keptFiles(a.world.StateDir) {
-		if k.terminal == id && !wanted[k.path] {
-			out = append(out, fileChange{File: plugins.File{Path: k.path}, removed: true})
-		}
-	}
-	return out
-}
-
-// keptFile is a file kept for one terminal: StateDir/<dir>/<terminal>.<ext>.
-type keptFile struct{ path, terminal string }
-
-// keptFiles lists the files kept for terminals, in name order. It reads the directories rather than
-// matching a pattern, so a state directory with * or [ in its path is taken as it is.
-func keptFiles(stateDir string) []keptFile {
-	var out []keptFile
-	dirs, _ := os.ReadDir(stateDir)
-	for _, d := range dirs {
-		if !d.IsDir() {
-			continue
-		}
-		files, _ := os.ReadDir(filepath.Join(stateDir, d.Name()))
-		for _, f := range files {
-			if ext := filepath.Ext(f.Name()); ext != "" && !f.IsDir() {
-				out = append(out, keptFile{filepath.Join(stateDir, d.Name(), f.Name()), strings.TrimSuffix(f.Name(), ext)})
-			}
-		}
-	}
-	return out
-}
-
-// applyFiles writes the new files, then removes the old ones.
-func (a *app) applyFiles(changes []fileChange) error {
-	removeClosedTerminals(a.world.StateDir)
-	for _, c := range changes {
-		if !c.removed {
-			if err := safefile.Write(c.Path, c.Data, 0o600); err != nil {
-				return fmt.Errorf("could not write %s: %v", a.short(c.Path), err)
-			}
-		}
-	}
-	for _, c := range changes {
-		if c.removed {
-			os.Remove(c.Path)
-		}
-	}
-	return nil
-}
-
-// removeClosedTerminals deletes the files kept for terminals whose shell has exited. A file is named
-// after its shell's process ID.
-func removeClosedTerminals(stateDir string) {
-	for _, k := range keptFiles(stateDir) {
-		pid, err := strconv.Atoi(k.terminal)
-		if err == nil && syscall.Kill(pid, 0) == syscall.ESRCH {
-			os.Remove(k.path)
-		}
-	}
-}
-
-func hasVisible(changes []terminal.Change) bool {
-	for _, c := range changes {
-		if !c.Internal {
-			return true
-		}
-	}
-	return false
-}
-
 // vars are the variables a plan sets. Sensitive ones are masked when shown and hashed in the
 // terminal's state.
 func (p *plan) vars() []terminal.Var {
 	var out []terminal.Var
 	for _, v := range p.effect.Vars {
-		secret := sensitiveVar(v.Name, v.Secret) || p.hidden(v.From)
+		secret := sensitiveVar(v.Name, v.Secret) || p.sensitive(v.From)
 		out = append(out, terminal.Var{Name: v.Name, Value: v.Value, Secret: secret, From: v.From})
 	}
 	return out
 }
 
-func dirs(e plugins.Effect) []string {
+// dirs are the directories a plan puts first on PATH. One a sensitive setting gave is masked too.
+func (p *plan) dirs() []terminal.Dir {
+	var out []terminal.Dir
+	for _, d := range p.effect.Path {
+		out = append(out, terminal.Dir{Path: d.Path, Secret: p.sensitive(d.From)})
+	}
+	return out
+}
+
+func dirPaths(e plugins.Effect) []string {
 	var out []string
 	for _, d := range e.Path {
 		out = append(out, d.Path)
@@ -280,11 +250,11 @@ func (a *app) parseAssignments(args []string) (config.Settings, []string, error)
 	for _, arg := range args {
 		k, v, ok := strings.Cut(arg, "=")
 		if !ok {
-			return nil, nil, fmt.Errorf("%q is not key=value; `coswitch set` lists the keys", arg)
+			return nil, nil, fmt.Errorf("%q is not key=value; `coswitch set` lists the settings", arg)
 		}
 		full, err := a.reg.Resolve(strings.TrimSpace(k))
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("%w\n`coswitch set` lists the settings", err)
 		}
 		if _, dup := out[full]; !dup {
 			order = append(order, full)
@@ -292,4 +262,20 @@ func (a *app) parseAssignments(args []string) (config.Settings, []string, error)
 		out[full] = v
 	}
 	return out, order, nil
+}
+
+// plannedKube includes an owned empty config: it deliberately blocks shared-file fallback.
+func (p *plan) plannedKube() (context, namespace string, ok bool) {
+	file := (plugins.Kubernetes{}).Kubeconfig(p.input)
+	for _, f := range p.effect.Files {
+		if f.Path == file {
+			if context, namespace, ok = kube.CurrentOf(f.Data); ok {
+				if context != "" && namespace == "" {
+					namespace = "default"
+				}
+				return context, namespace, true
+			}
+		}
+	}
+	return "", "", false
 }

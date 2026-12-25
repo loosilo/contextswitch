@@ -1,0 +1,71 @@
+# Variables left in a terminal that would win over a context's AWS profile are unset by a switch,
+# and off, back and reset give them back, in zsh and bash. A region left there is named, not dropped.
+terminal zsh leftovers.sh
+cmp stdout leftovers.golden
+terminal bash leftovers.sh
+cmp stdout leftovers.golden
+
+terminal zsh said.sh
+# use names what it unset and the region it left
+stdout '^  note: AWS_REGION=ap-south-1 stays: some tools use it, not eu-west-1$'
+stdout '^  note: unset AWS_DEFAULT_PROFILE, AWS_SECRET_KEY$'
+# the list of changes has a line for each, and masks the key
+stdout '^  - AWS_DEFAULT_PROFILE \(was client-c\) +aws.profile$'
+stdout '^  - AWS_SECRET_KEY \(was ••••••\) +aws.profile$'
+! stdout 'made-up-secret'
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  client-b:
+    aws: {profile: local}
+  client-d:
+    aws: {profile: client-d}
+  plain:
+    env: {A: b}
+-- leftovers.sh --
+printf '[profile client-d]\nregion = eu-west-1\n' >> ~/.aws/config
+export AWS_DEFAULT_PROFILE=client-c AWS_ACCESS_KEY=old AWS_SECRET_KEY=made-up-secret
+export AWS_ROLE_ARN=arn:aws:iam::111111111111:role/old AWS_WEB_IDENTITY_TOKEN_FILE=/old
+export AWS_BEARER_TOKEN_BEDROCK=made-up-secret
+left() {
+  n=0
+  for v in AWS_DEFAULT_PROFILE AWS_ACCESS_KEY AWS_SECRET_KEY AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE AWS_BEARER_TOKEN_BEDROCK; do
+    if printenv $v >/dev/null; then n=$((n+1)); fi
+  done
+  echo "$1: profile=${AWS_PROFILE-unset} default=${AWS_DEFAULT_PROFILE-unset} left=$n"
+}
+{
+coswitch use client-b; left use
+coswitch use client-d; left second
+coswitch back; left back-to-first
+coswitch back; left back
+coswitch use client-b; coswitch off; left off
+coswitch use plain; coswitch set aws.profile=local; left set
+coswitch reset; left reset
+coswitch use client-b; coswitch set aws.profile=client-d; coswitch reset; left reset-on-context
+coswitch off
+coswitch run client-b -- sh -c 'echo "run: default=${AWS_DEFAULT_PROFILE-unset}"'; left after-run
+coswitch off
+unset AWS_DEFAULT_PROFILE
+coswitch use client-b; coswitch use client-d; left never-had-it
+coswitch off; left never-had-it-off
+} 2>/dev/null
+-- leftovers.golden --
+use: profile=local default=unset left=0
+second: profile=client-d default=unset left=0
+back-to-first: profile=local default=unset left=0
+back: profile=unset default=client-c left=6
+off: profile=unset default=client-c left=6
+set: profile=local default=unset left=0
+reset: profile=unset default=client-c left=6
+reset-on-context: profile=local default=unset left=0
+run: default=unset
+after-run: profile=unset default=client-c left=6
+never-had-it: profile=client-d default=unset left=0
+never-had-it-off: profile=unset default=unset left=5
+-- said.sh --
+export AWS_DEFAULT_PROFILE=client-c AWS_SECRET_KEY=made-up-secret AWS_REGION=ap-south-1
+coswitch use client-b
+coswitch off
+coswitch use plain
+coswitch set aws.profile=local

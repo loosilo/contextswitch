@@ -1,0 +1,120 @@
+env FORM=comment
+terminal -tty zsh forms.sh
+stdout 'form comment preserved byte-for-byte'
+stdout '~/.zshrc: coswitch line already present'
+
+env FORM=spaces
+terminal -tty zsh forms.sh
+stdout 'form spaces preserved byte-for-byte'
+stdout '~/.zshrc: coswitch line already present'
+
+env FORM=quotes
+terminal -tty zsh forms.sh
+stdout 'form quotes preserved byte-for-byte'
+stdout '~/.zshrc: coswitch line already present'
+
+env FORM=absolute
+terminal -tty zsh forms.sh
+stdout 'form absolute preserved byte-for-byte'
+stdout '~/.zshrc: coswitch line already present'
+
+env FORM=comment
+terminal -tty bash forms.sh
+stdout 'form comment preserved byte-for-byte'
+stdout '~/.bashrc: coswitch line already present'
+! stdout 'bash login shells'
+
+env FORM=spaces
+terminal -tty bash forms.sh
+stdout 'form spaces preserved byte-for-byte'
+stdout '~/.bashrc: coswitch line already present'
+! stdout 'bash login shells'
+
+env FORM=quotes
+terminal -tty bash forms.sh
+stdout 'form quotes preserved byte-for-byte'
+stdout '~/.bashrc: coswitch line already present'
+! stdout 'bash login shells'
+
+env FORM=absolute
+terminal -tty bash forms.sh
+stdout 'form absolute preserved byte-for-byte'
+stdout '~/.bashrc: coswitch line already present'
+! stdout 'bash login shells'
+
+env FORM=tilde
+terminal -tty zsh forms.sh
+stdout 'form tilde preserved byte-for-byte'
+stdout '~/.zshrc: coswitch line already present'
+
+env FORM=home
+terminal -tty zsh forms.sh
+stdout 'form home preserved byte-for-byte'
+stdout '~/.zshrc: coswitch line already present'
+
+env FORM=tilde
+terminal -tty bash forms.sh
+stdout 'form tilde preserved byte-for-byte'
+stdout '~/.bashrc: coswitch line already present'
+! stdout 'bash login shells'
+
+env FORM=home
+terminal -tty bash forms.sh
+stdout 'form home preserved byte-for-byte'
+stdout '~/.bashrc: coswitch line already present'
+! stdout 'bash login shells'
+
+env FORM=source
+terminal -tty zsh forms.sh
+stdout 'form source preserved byte-for-byte'
+stdout '~/.zshrc: coswitch line already present'
+
+env FORM=source
+terminal -tty bash forms.sh
+stdout 'form source preserved byte-for-byte'
+stdout '~/.bashrc: coswitch line already present'
+! stdout 'bash login shells'
+
+-- forms.sh --
+set -e
+if [ -n "$ZSH_VERSION" ]; then shell=zsh; else shell=bash; fi
+form=$FORM
+  export HOME="$WORK/$shell-$form" ZDOTDIR="$WORK/$shell-$form" SHELL=/bin/$shell
+  export XDG_STATE_HOME="$HOME/state" AWS_CONFIG_FILE="$HOME/.aws/config"
+  mkdir -p "$HOME"
+  export RC="$HOME/.${shell}rc" FORM="$form"
+  if [ "$form" = tilde ] || [ "$form" = home ]; then
+    mkdir -p "$HOME/.local/bin"
+    ln -s "$WORLD/bin/coswitch" "$HOME/.local/bin/coswitch"
+  fi
+  case "$form" in
+    source) printf 'source <(coswitch init %s)\n' "$shell" > "$RC" ;;
+    comment) printf 'eval "$(coswitch init %s)" # my hook\n' "$shell" > "$RC" ;;
+    spaces) printf '  eval   "$( coswitch   init   %s )"  \n' "$shell" > "$RC" ;;
+    quotes) printf '%s\n' "eval \"\$('coswitch' 'init' '$shell')\"" > "$RC" ;;
+    absolute) printf 'eval "$(%s init %s)"\n' "$WORLD/bin/coswitch" "$shell" > "$RC" ;;
+    tilde) printf 'eval "$(~/.local/bin/coswitch init %s)"\n' "$shell" > "$RC" ;;
+    home) printf 'eval "$("$HOME/.local/bin/coswitch" init %s)"\n' "$shell" > "$RC" ;;
+  esac
+  if [ "$shell" = bash ]; then
+    printf '%s\n' '[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"' > "$HOME/.profile"
+  fi
+  cp "$RC" "$HOME/original"
+  "$shell" -i "$WORK/session.sh"
+
+-- session.sh --
+set -e
+coswitch init </dev/null
+coswitch init </dev/null
+coswitch doctor > "$HOME/report" && { cat "$HOME/report"; exit 9; } || [ "$?" = 1 ] || { cat "$HOME/report"; exit 1; }
+case "$FORM:$(uname -s):${BASH_VERSION:-}" in
+  source:Darwin:3.2.*)
+    # macOS bash 3.2 silently sources no bytes even from source <(printf ...).
+    grep '^! .*coswitch function is not loaded in this shell' "$HOME/report"
+    ;;
+  *) grep '^ok .*coswitch function loaded in this shell' "$HOME/report" ;;
+esac
+grep '^ok .*has the coswitch line' "$HOME/report"
+coswitch init --uninstall
+cmp "$RC" "$HOME/original"
+printf 'form %s preserved byte-for-byte\n' "$FORM"

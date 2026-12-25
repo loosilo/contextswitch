@@ -1,0 +1,80 @@
+# NAME=value where a new context's name goes is a variable meant for set: it is refused, not repeated and not
+# written. A name with = that the file already has keeps working.
+chmod 755 add.sh
+chmod 755 change.sh
+cp home/.config/coswitch/config.yaml before.yaml
+terminal zsh save.sh
+! stdout 'zz-|rc=0'
+stdout -count=5 'coswitch: a context name can''t contain =$'
+stdout -count=5 '^set a variable with `coswitch set NAME=VALUE`$'
+stdout -count=5 '^== rc=1$'
+cmp before.yaml home/.config/coswitch/config.yaml
+terminal bash save.sh
+! stdout 'zz-|rc=0'
+stdout -count=5 'coswitch: a context name can''t contain =$'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+# the form behind + says so and keeps asking
+terminal -tty zsh form.sh 'new' '=+' 'What do you call it?' 'CONN_URL=made-up' 'set a variable with' '={esc}' 'new' '=q'
+stdout 'a context name can''t contain ='
+cmp before.yaml home/.config/coswitch/config.yaml
+terminal -tty bash form.sh 'new' '=+' 'What do you call it?' 'CONN_URL=made-up' 'set a variable with' '={esc}' 'new' '=q'
+stdout 'a context name can''t contain ='
+cmp before.yaml home/.config/coswitch/config.yaml
+
+# so does an edit of the file that adds one
+env VISUAL=$WORK/add.sh
+terminal zsh edit.sh
+! stdout 'zz-|rc=0'
+stdout 'config.yaml:5: a context name can''t contain =$'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+# a name the file has already
+env VISUAL=$WORK/change.sh
+terminal zsh existing.sh
+! stdout 'rc=1|can''t contain'
+stdout '^old=name$'
+stdout '^Switched to old=name$'
+stdout '^== A=new$'
+grep '    env: \{A: new\}' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+terminal bash existing.sh
+! stdout 'rc=1|can''t contain'
+grep '    env: \{A: new\}' home/.config/coswitch/config.yaml
+
+-- save.sh --
+save() { coswitch save "$@"; echo "== rc=$?"; }
+save 'CONN_URL=postgres://app:zz-fresh@db.example' --yes
+coswitch use demo
+save 'CONN_URL=postgres://app:zz-nothing@db.example' --yes
+coswitch set B=2
+save 'CONN_URL=postgres://app:zz-yes@db.example' --yes
+save 'CONN_URL=postgres://app:zz-dry@db.example' --dry-run
+save 'CONN_URL=postgres://app:zz-plain@db.example'
+coswitch list
+-- form.sh --
+coswitch
+echo
+-- edit.sh --
+coswitch edit --yes; echo "== rc=$?"
+-- existing.sh --
+run() { "$@" || echo "rc=1"; }
+run coswitch list
+run coswitch show 'old=name'
+run coswitch run 'old=name' -- true
+run coswitch use old
+run coswitch set A=new
+run coswitch save --yes
+echo "== A=$A"
+run coswitch edit --yes
+-- add.sh --
+#!/bin/sh
+printf '  CONN_URL=zz-edit:\n    env: {A: b}\n' >> "$1"
+-- change.sh --
+#!/bin/sh
+printf '  other:\n    env: {A: b}\n' >> "$1"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  demo: {}
+  old=name:
+    env: {A: b}

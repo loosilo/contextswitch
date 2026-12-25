@@ -6,8 +6,11 @@ package plugins
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
 // A Plugin owns the settings under its name: the kubernetes plugin owns kubernetes.context and
@@ -45,7 +48,7 @@ type SetChange struct {
 // AnyName is the key of plugins that take any variable name (env, secrets).
 const AnyName = "NAME"
 
-// Key describes one setting for `coswitch set`, the panel, --help and the default config.
+// Key describes one setting for `coswitch set`, Here, --help and the default config.
 type Key struct {
 	Name    string
 	Help    string // what it does
@@ -60,11 +63,31 @@ type Choice struct {
 
 // Input is what a plugin reads.
 type Input struct {
-	SecretContexts map[string]string           // saved context that owns each secrets setting
-	Settings       map[string]string           // every setting of this terminal, ${...} already filled in
-	Terminal       string                      // a name for this terminal's own files (see TerminalFile)
-	Base           func(string) (string, bool) // a variable as it was before coswitch changed it
-	World          World
+	// Owner names the context that saves a setting, "" for one typed for this terminal.
+	Owner func(key string) string
+	// AWSProfileBackup names the saved SSO session of a missing managed profile, when available.
+	AWSProfileBackup func(path, profile string) string
+	ContextName      string                      // empty without a named context
+	SecretContexts   map[string]string           // saved context that owns each secrets setting
+	Settings         map[string]string           // every setting of this terminal, ${...} already filled in
+	Terminal         string                      // a name for this terminal's own files (see TerminalFile)
+	Base             func(string) (string, bool) // a variable as it was before coswitch changed it
+	World            World
+	Secret           func(key string) bool // whether a setting's value must not be shown; nil: none is
+	Now              *Input                // the terminal's settings as they are; nil: not known
+}
+
+// Mask stands for a value that is not shown.
+const Mask = "••••••"
+
+func (in *Input) secret(key string) bool { return in != nil && in.Secret != nil && in.Secret(key) }
+
+// Shown is a setting as an error, a note or a question may say it.
+func (in *Input) Shown(key string) string {
+	if v := in.Settings[key]; v == "" || !in.secret(key) {
+		return v
+	}
+	return Mask
 }
 
 // World is where things live: the home directory, coswitch's own directories, the secret store.
@@ -82,6 +105,29 @@ type SecretStore interface {
 	Where() string
 }
 
+// repair is what to do about a setting that cannot be applied: change it where it is saved, or, for a
+// value typed for this terminal, typed.
+func (in *Input) repair(key, typed string) string {
+	if context := in.savedIn(key); context != "" {
+		return "`coswitch edit " + context + "` changes the saved value"
+	}
+	return typed
+}
+
+// savedIn is the context that saves a setting, as a shell takes it, "" for a value typed here.
+func (in *Input) savedIn(key string) string {
+	if in.Owner == nil {
+		return ""
+	}
+	context := in.Owner(key)
+	if context != "" && !plainName.MatchString(context) {
+		context = terminal.Quote(context)
+	}
+	return context
+}
+
+var plainName = regexp.MustCompile(`^[A-Za-z0-9_.@/-]+$`)
+
 // TerminalFile is where a plugin keeps a file for this terminal alone: StateDir/dir/<terminal>.ext.
 // coswitch removes it when no setting asks for it any more, and once the terminal's shell exits.
 func (in *Input) TerminalFile(dir, ext string) string {
@@ -91,15 +137,21 @@ func (in *Input) TerminalFile(dir, ext string) string {
 // Get returns one of this plugin's settings.
 func (in *Input) Get(plugin, key string) string { return in.Settings[plugin+"."+key] }
 
-// Section returns a plugin's settings by key, sorted by key.
-func (in *Input) Section(plugin string) [][2]string {
-	var out [][2]string
+// Setting is a key and value within a plugin's section.
+type Setting struct {
+	Key   string
+	Value string
+}
+
+// Section returns a plugin's settings sorted by key.
+func (in *Input) Section(plugin string) []Setting {
+	var out []Setting
 	for k, v := range in.Settings {
 		if rest, ok := strings.CutPrefix(k, plugin+"."); ok {
-			out = append(out, [2]string{rest, v})
+			out = append(out, Setting{Key: rest, Value: v})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
 
@@ -110,7 +162,7 @@ type Effect struct {
 	Files     []File // files of coswitch's own to write
 	Logins    []Login
 	Notes     map[string]string // setting -> how it stands: "signed in, 7h59m left"
-	Conflicts []string
+	Conflicts []string          // lines told as notes: what one setting replaced, what was left as it was
 }
 
 // Var is one variable to set (Value non-nil) or unset.

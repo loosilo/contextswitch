@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
@@ -22,15 +23,15 @@ func (a *app) useCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "use [context] [key=value...]",
 		Short: "Switch this terminal to a context",
-		Long: `Switch this terminal to a context, with some of its settings changed if you add key=value.
-Other terminals keep what they have. With no name, pick one from a list; a unique prefix of a
-name works too.
+		Long: `Switch this terminal to a context, with some of its settings changed if you add
+key=value. Other terminals keep what they have. With no name, open Here; a
+unique prefix of a name works too.
 
-It prints each variable and file it changes. A context with confirm: true asks why first and
-logs the reason; one with expires: 1h switches back after that long.`,
-		Example: `  coswitch use acme-dev
-  coswitch use acme-dev namespace=payments
-  coswitch use                   # pick from a list`,
+It prints the context's lanes as Here shows them, each with what it was, and
+goes into the context's folder if it has one. ` + "`coswitch show -v`" + ` lists every
+variable it set. A context with confirm: true asks why first and logs the
+reason; one with expires: 1h switches back after that long.`,
+		Example:           "  coswitch use acme-dev",
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.load(); err != nil {
@@ -41,24 +42,35 @@ logs the reason; one with expires: 1h switches back after that long.`,
 				name, args = args[0], args[1:]
 			}
 			if name == "" && len(args) > 0 {
-				return fmt.Errorf("name the context first: coswitch use NAME %s. To change this terminal's settings, coswitch set %s", strings.Join(args, " "), strings.Join(args, " "))
+				if slices.ContainsFunc(args, a.secretArg) {
+					return fmt.Errorf("use takes a context before key=value; `coswitch list` shows them\nto change only this terminal's settings, run the same command with set in place of use")
+				}
+				quoted := make([]string, len(args))
+				for i, arg := range args {
+					quoted[i] = shellWord(arg)
+				}
+				return fmt.Errorf("use takes a context before key=value; `coswitch list` shows them\nto change only this terminal's settings: coswitch set %s", strings.Join(quoted, " "))
 			}
 			if name == "" {
-				picked, err := a.pickContext()
-				if err != nil || picked == "" {
-					return err
+				if !isTerminal() {
+					return fmt.Errorf("name a context; `coswitch list` shows them")
 				}
-				name = picked
+				return a.here(reason)
 			}
 			return a.use(name, args, reason)
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why you switch, for a context with confirm: true (kept in history)")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, for a context with confirm: true (kept in history)")
 	return cmd
 }
 
 // use switches this terminal to a context (name "" for none) with key=value changes.
 func (a *app) use(name string, args []string, reason string) error {
+	return a.useAs(name, args, reason, nil)
+}
+
+// useAs is use, telling what it did as the report when Here asks for it.
+func (a *app) useAs(name string, args []string, reason string, report *hereReport) error {
 	if name != "" {
 		var err error
 		if name, err = a.findContext(name); err != nil {
@@ -68,6 +80,9 @@ func (a *app) use(name string, args []string, reason string) error {
 	set, order, err := a.parseAssignments(args)
 	if err != nil {
 		return err
+	}
+	if !inShell() { // before the reason: a reason for a switch that cannot happen is asked for nothing
+		return a.needShell()
 	}
 	f := terminal.Frame{Context: name, Set: set}
 	if f.Reason, err = a.askReason(name, reason); err != nil {
@@ -85,19 +100,37 @@ func (a *app) use(name string, args []string, reason string) error {
 		header += ": " + ctx.Description
 	}
 	lines := []string{header + "."}
+	var changed []string
+	raw := a.rawSettings(f)
 	for _, k := range order {
-		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, orEmpty(shownSetting(k, set[k]))))
+		v := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
+		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, v))
+		changed = append(changed, k+"="+v)
 	}
-	if err := a.switchTo("use", f, switchOpts{push: true, header: lines, footer: a.expiryNote(name, describe(a.state.Frame))}); err != nil {
-		return err
+	footer := a.expiryNote(name, describe(a.state.Frame))
+	o := switchOpts{push: true, enter: true, header: lines, footer: footer, report: report}
+	if name != "" {
+		// The same list Here prints; with no context there are only the lines above.
+		o.title = "Switched to " + name
+		if len(changed) > 0 {
+			o.listed = []string{a.fit("Changed in this terminal only: " + strings.Join(changed, " "))}
+		}
+		// A switch to the context the terminal has already is how a change made outside coswitch is
+		// put right. The lanes alone would not show it (PATH, a kubeconfig's sign-in), so say it.
+		if name == a.state.Context {
+			o.repair, o.again = true, a.state.Drift(a.lookup)
+		}
 	}
-	a.logHistory("use", f)
-	return nil
+	err = a.switchTo(f, o)
+	if switched(err) {
+		a.logHistory("use", f)
+	}
+	return err
 }
 
 func (a *app) expiryNote(name, before string) []string {
 	if ctx, _, err := a.cfg.Resolve(name); err == nil && ctx.Expires > 0 {
-		return []string{fmt.Sprintf("%s expires in %s; this terminal then goes back to %s.", name, human(ctx.Expires), before)}
+		return []string{a.fit(fmt.Sprintf("%s expires in %s; this terminal then goes back to %s.", name, human(ctx.Expires), before))}
 	}
 	return nil
 }
@@ -118,9 +151,9 @@ func (a *app) findContext(name string) (string, error) {
 		return found[0], nil
 	case 0:
 		if len(a.cfg.Order) == 0 {
-			return "", fmt.Errorf("there are no contexts yet. `coswitch discover` creates them from your AWS accounts, `coswitch edit` opens the file")
+			return "", fmt.Errorf("there are no contexts yet; `coswitch discover` creates them from your AWS accounts, `coswitch edit` opens the file")
 		}
-		hint := ""
+		hint := "; `coswitch list` shows them"
 		if s := plugins.Closest(name, a.cfg.Order); s != "" {
 			hint = ". Did you mean " + s + "?"
 		}
@@ -138,17 +171,26 @@ func (a *app) askReason(name, given string) (string, error) {
 	if err != nil || !ctx.Confirm {
 		return given, err
 	}
+	return a.askWhy(name, "switching", "confirm: true", given)
+}
+
+// askWhy asks why this terminal switches to what asks it: a context with confirm: true, or a
+// production profile or cluster. before is what the question comes before: "switching", or "taking
+// its aws lane". A reason given already is used, and none can be read without a terminal.
+func (a *app) askWhy(what, before, because, given string) (string, error) {
 	if given != "" {
 		return given, nil
 	}
 	if !isTerminal() {
-		return "", fmt.Errorf("%s asks why before switching (confirm: true); add --reason \"...\"", name)
+		return "", fmt.Errorf("%s asks why before %s (%s); add --reason \"...\"", what, before, because)
 	}
-	fmt.Fprintf(a.stderr, "%s asks why before switching (confirm: true). Your reason is kept in `coswitch history`.\n", name)
+	fmt.Fprintln(a.stderr, a.fit(fmt.Sprintf("%s asks why before %s (%s).", what, before, because)))
+	fmt.Fprintln(a.stderr, "Your reason is kept in `coswitch history`.")
 	fmt.Fprint(a.stderr, "Reason (empty to cancel): ")
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	if line = strings.TrimSpace(line); line == "" {
-		return "", fmt.Errorf("cancelled; this terminal is unchanged")
+		fmt.Fprintln(a.stderr, "Cancelled; this terminal is unchanged.")
+		return "", exitError(2)
 	}
 	return line, nil
 }
@@ -156,25 +198,21 @@ func (a *app) askReason(name, given string) (string, error) {
 func (a *app) setCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "set [key=value...]",
-		Short: "Change settings in this terminal only; the saved context stays as it is",
-		Long: `Change settings in this terminal only. The context in the config file stays as it is:
-` + "`coswitch save`" + ` writes the changes into it, ` + "`coswitch back`" + ` undoes them.
+		Short: "Change settings in this terminal only, not the saved context",
+		Long: `Change settings in this terminal only. The context in the config file stays as
+it is; ` + "`coswitch save`" + ` writes the changes into it, ` + "`coswitch back`" + ` undoes them.
 
-A key is plugin.key, like kubernetes.namespace; the short name works when only one plugin has
-it (namespace). An UPPER_CASE key is a variable (API_URL=... is env.API_URL). key= with
-nothing after it unsets the setting here.
+A key is plugin.key, like kubernetes.namespace; the short name works when only
+one plugin has it (namespace). An UPPER_CASE key is a variable (API_URL=... is
+env.API_URL). key= with nothing after it unsets the setting here.
 
-With no arguments, set lists every key, its value in this terminal and what it changes. With
-a key and no =, it lists what the key can be (namespaces from the cluster, installed versions,
-AWS profiles) to pick from.
+With no arguments, set lists every key, its value in this terminal and what it
+changes. With a key and no =, it lists what the key can be (namespaces from the
+cluster, installed versions, AWS profiles) to pick from.
 
 Keys:
 ` + a.keyHelp(),
-		Example: `  coswitch set namespace=payments             # kubernetes.namespace
-  coswitch set aws.profile=acme-staging/ReadOnly python=3.12
-  coswitch set API_URL=http://localhost:4000   # env.API_URL
-  coswitch set namespace                       # pick from the cluster's namespaces
-  coswitch set                                 # every key, and what it does`,
+		Example:           "  coswitch set API_URL=http://localhost:4000    # sets the variable API_URL",
 		ValidArgsFunction: a.completeKeys,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.load(); err != nil {
@@ -186,7 +224,10 @@ Keys:
 			if len(args) == 1 && !strings.Contains(args[0], "=") {
 				v, err := a.pickValue(args[0])
 				if err != nil || v == "" {
-					return err
+					if err != nil {
+						return err
+					}
+					return exitError(2)
 				}
 				args = []string{args[0] + "=" + v}
 			}
@@ -199,12 +240,16 @@ Keys:
 	}
 }
 
-// keyHelp lists every key with what it does, for `coswitch set --help`.
+// keyHelp lists every key with what it does, for `coswitch set --help`, within 80 columns.
 func (a *app) keyHelp() string {
 	var b strings.Builder
 	for _, p := range a.reg.List {
 		for _, k := range p.Keys() {
-			fmt.Fprintf(&b, "  %-22s %s\n", p.Name()+"."+k.Name, k.Help)
+			name := p.Name() + "." + k.Name
+			for _, line := range wrapSpaces(k.Help, 49) {
+				fmt.Fprintf(&b, "  %-28s %s\n", name, line)
+				name = ""
+			}
 		}
 	}
 	return b.String()
@@ -213,22 +258,21 @@ func (a *app) keyHelp() string {
 func (a *app) set(set map[string]string, order []string) error {
 	cur := a.state.Frame
 	saved := a.savedSettings(cur.Context)
-	next := terminal.Frame{Context: cur.Context, Set: map[string]string{}, Reason: cur.Reason, At: cur.At, Expires: cur.Expires}
+	next := terminal.Frame{Context: cur.Context, Set: map[string]string{}, Lanes: maps.Clone(cur.Lanes), Reason: cur.Reason, At: cur.At, Expires: cur.Expires}
 	for k, v := range cur.Set {
 		next.Set[k] = v
 	}
 	var header []string
+	before, after := a.rawSettings(cur), a.rawSettings(cur)
+	maps.Copy(after, set)
 	for _, k := range order {
-		v := set[k]
-		old, had := cur.Set[k]
-		if !had {
-			old = saved[k]
-		}
-		shown, shownOld := shownSetting(k, v), shownSetting(k, old)
+		v, old := after[k], before[k]
+		shown, shownOld := a.word(k, a.shown(after, k), after["kubernetes.context"]), a.word(k, a.shown(before, k), before["kubernetes.context"])
 		if v == old {
-			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, orEmpty(shown)))
+			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, shown))
 			continue
 		}
+		delete(next.Lanes, terminal.LaneOfSetting(k)) // changed here by hand, whatever the lane was before
 		if v == saved[k] {
 			delete(next.Set, k) // back to the context's own value: not a change any more
 		} else {
@@ -236,11 +280,9 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 		switch {
 		case v == saved[k] && cur.Context != "":
-			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", k, orNone(shown), cur.Context, orEmpty(shownOld)))
-		case v == "":
+			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", k, shown, cur.Context, shownOld))
+		case v == "" && k != "kubernetes.context" && !namespaceKey(k):
 			header = append(header, fmt.Sprintf("Unset %s in this terminal only (was %s).", k, shownOld))
-		case old == "":
-			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was not set).", k, shown))
 		default:
 			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was %s).", k, shown, shownOld))
 		}
@@ -248,7 +290,7 @@ func (a *app) set(set map[string]string, order []string) error {
 	if maps.Equal(cur.Set, next.Set) {
 		// Nothing to change in the settings, but what they drive may have drifted: set it again, and
 		// say so only if something was off.
-		return a.switchTo("set", next, switchOpts{header: header, quiet: true})
+		return a.switchTo(next, switchOpts{header: header, quiet: true})
 	}
 	header = append(header, a.askPlugins(cur, next, saved)...)
 	footer := "No context: these settings live in this terminal only. Undo: coswitch back. Keep them as a context: coswitch save NAME"
@@ -257,7 +299,7 @@ func (a *app) set(set map[string]string, order []string) error {
 	} else if cur.Context != "" {
 		footer = fmt.Sprintf("%s is unchanged in %s. Undo: coswitch back. Keep: coswitch save", cur.Context, a.short(a.cfg.Path))
 	}
-	return a.switchTo("set", next, switchOpts{push: true, header: header, footer: []string{footer}})
+	return a.switchTo(next, switchOpts{push: true, header: header, footer: []string{footer}})
 }
 
 // askPlugins lets plugins ask about a set before applying its effect.
@@ -315,112 +357,247 @@ func (a *app) savedSettings(context string) map[string]string {
 
 func (a *app) resetCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:               "reset [key...]",
-		Short:             "Drop this terminal's changes, back to the context as saved",
-		Example:           "  coswitch reset              # every change\n  coswitch reset namespace    # just this one",
+		Use:   "reset [lane|key...]",
+		Short: "Put lanes and settings back as this terminal's context has them",
+		Long: `Put back what changed in this terminal only: every lane and setting with no
+argument, or only the ones named. A lane is aws or kubectl, whether it was
+switched alone or taken from another context; a setting is a key, like
+namespace. With no argument, it also goes into the context's folder when the
+terminal is not in it.`,
+		Example:           "  coswitch reset    # every lane and setting",
 		ValidArgsFunction: a.completeChanged,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.load(); err != nil {
 				return err
 			}
 			cur := a.state.Frame
-			keys := sortedKeys(cur.Set)
+			keys, lanes := sortedKeys(cur.Set), sortedKeys(cur.Lanes)
 			if len(args) > 0 {
-				keys = nil
+				keys, lanes = nil, nil
 				for _, k := range args {
+					if isLane(k) {
+						if kind, _ := cur.LaneSource(k); kind == "context" {
+							return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", k)
+						}
+						lanes = append(lanes, k)
+						continue
+					}
 					full, err := a.reg.Resolve(k)
 					if err != nil {
-						return err
+						return fmt.Errorf("%w\n`coswitch set` lists the settings", err)
 					}
 					if _, ok := cur.Set[full]; !ok {
-						return fmt.Errorf("%s is not changed in this terminal", full)
+						return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", full)
 					}
 					keys = append(keys, full)
 				}
 			}
-			if len(keys) == 0 {
+			if len(keys)+len(lanes) == 0 && cur.Context == "" {
 				fmt.Fprintln(a.stderr, "This terminal has no changes to drop.")
 				return nil
 			}
-			// Setting a key back to its saved value drops the change.
-			saved := a.savedSettings(cur.Context)
-			set := map[string]string{}
-			for _, k := range keys {
-				set[k] = saved[k]
-			}
-			return a.set(set, keys)
+			return a.putBack(cur, lanes, keys, len(args) == 0)
 		},
 	}
 }
 
+// backLine is what reset prints for each lane and setting it puts back.
+func backLine(what, now, context, was string) string {
+	if context == "" {
+		return fmt.Sprintf("%s is back to %s (was %s).", what, now, was)
+	}
+	return fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", what, now, context, was)
+}
+
+// putBack drops the named lanes and settings from this terminal's frame, or all of them. A reset of
+// the whole terminal also goes into the context's folder.
+func (a *app) putBack(cur terminal.Frame, lanes, keys []string, all bool) error {
+	return a.putBackAs(cur, lanes, keys, all, nil)
+}
+
+// putBackAs is putBack, telling what it did as the report when Here asks for it.
+func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, report *hereReport) error {
+	saved := a.savedSettings(cur.Context)
+	next := cur
+	var header []string
+	raw := a.rawSettings(cur)
+	for _, lane := range lanes {
+		kind, from := cur.LaneSource(lane)
+		was := a.laneValue(lane, raw)
+		if kind == "other" {
+			was += ", taken from " + from
+		}
+		next = next.WithoutLane(lane)
+		header = append(header, backLine(lane, a.laneValue(lane, saved), cur.Context, was))
+	}
+	next.Set = maps.Clone(next.Set)
+	for _, k := range keys {
+		if _, ok := next.Set[k]; !ok {
+			continue // went with its lane
+		}
+		delete(next.Set, k)
+		shown := a.word(k, a.shown(saved, k), saved["kubernetes.context"])
+		old := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
+		header = append(header, backLine(k, shown, cur.Context, old))
+	}
+	footer := []string{}
+	if cur.Context != "" && len(next.Set) == 0 && len(next.Lanes) == 0 {
+		footer = append(footer, fmt.Sprintf("This terminal has %s as saved, with no changes.", cur.Context))
+	}
+	if report != nil { // the lanes it lists say what is as saved
+		footer = nil
+	}
+	return a.switchTo(next, switchOpts{push: !cur.SameSelection(next), enter: all, header: header, footer: footer, quiet: len(lanes)+len(keys) == 0, report: report})
+}
+
 func (a *app) saveCmd() *cobra.Command {
-	return &cobra.Command{
+	var dryRun, yes bool
+	cmd := &cobra.Command{
 		Use:   "save [name]",
-		Short: "Write this terminal's changes into its context, or into a new context",
-		Long: `Write this terminal's changes into the config file: into the context this terminal uses, or,
-with a name, into a new context that extends it. It prints each key it writes.`,
-		Example: "  coswitch save                     # into the current context\n  coswitch save acme-dev-payments   # a new context",
+		Short: "Save this terminal's changes to its context, or as a new one",
+		Long: `Write this terminal's changes into the config file: into the context this
+terminal uses, or, with a name, into a new context that extends it. It prints
+each key it writes. With --dry-run, print the proposed changes without saving or
+changing this terminal. In a terminal, ask before writing; --yes skips the
+question.
+
+A lane switched or taken here (coswitch lane, coswitch take) is saved as the
+settings it brought. If it came from a context with confirm: true, the saved
+context gets confirm: true too.`,
+		Example: "  coswitch save acme-dev-payments    # a new context from this terminal",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.load(); err != nil {
-				return err
-			}
-			cur := a.state.Frame
-			target := cur.Context
-			if len(args) == 1 {
-				target = args[0]
-			}
-			if target == "" {
-				return fmt.Errorf("this terminal has no context to save into; name a new one: coswitch save NAME")
-			}
-			if len(cur.Set) == 0 && target == cur.Context {
-				fmt.Fprintf(a.stderr, "This terminal has no changes to save; it is %s as saved.\n", cur.Context)
-				return nil
-			}
-			isNew := a.cfg.Contexts[target] == nil
-			if !isNew && target != cur.Context {
-				return fmt.Errorf("context %s exists; switch to it first (`coswitch use %s`), or choose a new name", target, terminal.Quote(target))
-			}
-			saved := a.savedSettings(cur.Context)
-			lines := []string{fmt.Sprintf("Saved to %s in %s:", target, a.short(a.cfg.Path))}
-			if isNew {
-				lines[0] = fmt.Sprintf("Created context %s in %s:", target, a.short(a.cfg.Path))
-				if cur.Context != "" {
-					a.cfg.SetContextKey(target, "extends", cur.Context)
-					lines = append(lines, "  extends: "+cur.Context)
-				}
-			}
-			for _, k := range sortedKeys(cur.Set) {
-				a.cfg.Set(target, k, cur.Set[k])
-				v, was := orEmpty(shownSetting(k, cur.Set[k])), orEmpty(shownSetting(k, saved[k]))
-				if isNew {
-					lines = append(lines, fmt.Sprintf("  %s: %s", k, v))
-				} else {
-					lines = append(lines, fmt.Sprintf("  %s: %s → %s", k, was, v))
-				}
-				if name, ok := strings.CutPrefix(k, "env."); ok && sensitiveSetting(k) {
-					lines = append(lines, fmt.Sprintf("  note: %s is now in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", k, name))
-				}
-			}
-			if err := a.cfg.Save(); err != nil {
-				return fmt.Errorf("could not save %s: %v", a.short(a.cfg.Path), err)
-			}
-			a.cfg = nil // read it back, as saved
-			if err := a.load(); err != nil {
-				return err
-			}
-			next := terminal.Frame{Context: target, At: time.Now().Unix(), Reason: cur.Reason, Expires: cur.Expires}
-			return a.switchTo("save", next, switchOpts{push: isNew, header: lines, quiet: true})
+			return a.save(args, dryRun, yes)
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview the saved settings; write and change nothing")
+	cmd.Flags().BoolVar(&yes, "yes", false, "save without asking for confirmation")
+	return cmd
+}
+
+// save writes this terminal's changes into the config file: into its context, or into the new context
+// the one argument names.
+func (a *app) save(args []string, dryRun, yes bool) error {
+	if !dryRun && !inShell() { // first: the other checks cannot lead to a save this terminal could not follow
+		return a.needShell()
+	}
+	if err := a.load(); err != nil {
+		return err
+	}
+	cur := a.state.Frame
+	target := cur.Context
+	if len(args) == 1 {
+		target = args[0]
+	}
+	if a.cfg.Contexts[target] == nil {
+		if err := config.CheckName(target); err != nil {
+			return err
+		}
+	}
+	// With no context and nothing changed there is nothing a new context could be made of.
+	if cur.Context == "" && len(cur.Set) == 0 && len(cur.Lanes) == 0 && (target == "" || !dryRun && a.cfg.Contexts[target] == nil) {
+		return fmt.Errorf("this terminal has no context and nothing changed here, so there is nothing to save yet\nchange something with `coswitch set` first, or add a context with `coswitch edit`")
+	}
+	if target == "" {
+		return fmt.Errorf("this terminal has no context to save into; name a new one, like `coswitch save my-context`")
+	}
+	if len(cur.Set) == 0 && len(cur.Lanes) == 0 && target == cur.Context {
+		fmt.Fprintf(a.stderr, "This terminal has no changes to save; it is %s as saved.\n", cur.Context)
+		return nil
+	}
+	isNew := a.cfg.Contexts[target] == nil
+	if !isNew && target != cur.Context {
+		return fmt.Errorf("context %s exists; switch to it first (`coswitch use %s`), or choose a new name", target, terminal.Quote(target))
+	}
+	saved := a.savedSettings(cur.Context)
+	lines := []string{fmt.Sprintf("Saved to %s in %s:", target, a.short(a.cfg.Path))}
+	if isNew {
+		lines[0] = fmt.Sprintf("Created context %s in %s:", target, a.short(a.cfg.Path))
+		if cur.Context != "" {
+			lines = append(lines, "  extends: "+cur.Context)
+		}
+	}
+	raw := a.rawSettings(cur)
+	for _, k := range sortedKeys(cur.Set) {
+		v := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
+		was := a.word(k, a.shown(saved, k), saved["kubernetes.context"])
+		if namespaceKey(k) && cur.Set[k] == "" {
+			continue // an unset namespace is written below, as the one kubectl uses
+		}
+		if isNew {
+			lines = append(lines, fmt.Sprintf("  %s: %s", k, v))
+		} else {
+			lines = append(lines, fmt.Sprintf("  %s: %s → %s", k, was, v))
+		}
+		if name, ok := strings.CutPrefix(k, "env."); ok && sensitiveName(k) {
+			lines = append(lines, fmt.Sprintf("  note: %s is stored in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", k, name))
+		}
+	}
+	nsKey, nsValue := a.namespaceToWrite(cur, saved, target)
+	if nsKey != "" {
+		written := maps.Clone(raw)
+		written[nsKey] = nsValue
+		shown := a.shown(written, nsKey)
+		if was := a.word(nsKey, a.shown(saved, nsKey), saved["kubernetes.context"]); isNew {
+			lines = append(lines, fmt.Sprintf("  %s: %s", nsKey, shown))
+		} else {
+			lines = append(lines, fmt.Sprintf("  %s: %s → %s", nsKey, was, shown))
+		}
+	}
+	// A lane taken from a context that asks why must not become a way round it.
+	guard := a.guardNote(cur, target, isNew)
+	if guard != "" {
+		lines = append(lines, "  confirm: true ("+guard+")")
+	}
+	if dryRun {
+		fmt.Fprintf(a.stderr, "Would save context %s in %s:\n", target, a.short(a.cfg.Path))
+		for _, line := range lines[1:] {
+			fmt.Fprintln(a.stderr, line)
+		}
+		return nil
+	}
+	if !yes && isTerminal() {
+		fmt.Fprintf(a.stderr, "Save context %s in %s:\n", target, a.short(a.cfg.Path))
+		for _, line := range lines[1:] {
+			fmt.Fprintln(a.stderr, line)
+		}
+		if !ask("Save these changes? [Y/n] ", true) {
+			fmt.Fprintln(a.stderr, "Cancelled; the config and this terminal are unchanged.")
+			return exitError(2)
+		}
+	}
+	if isNew && cur.Context != "" {
+		a.cfg.SetContextKey(target, "extends", cur.Context)
+	}
+	for _, k := range sortedKeys(cur.Set) {
+		if !namespaceKey(k) || cur.Set[k] != "" { // an unset namespace is written below, as the one kubectl uses
+			a.cfg.Set(target, k, cur.Set[k])
+		}
+	}
+	if nsKey != "" {
+		a.cfg.Set(target, nsKey, nsValue)
+	}
+	if guard != "" {
+		a.cfg.SetContextKey(target, "confirm", "true")
+	}
+	if err := a.cfg.Save(); err != nil {
+		return fmt.Errorf("could not save %s: %v", a.short(a.cfg.Path), err)
+	}
+	a.cfg = nil // read it back, as saved
+	if err := a.load(); err != nil {
+		return err
+	}
+	next := terminal.Frame{Context: target, At: time.Now().Unix(), Reason: cur.Reason, Expires: cur.Expires}
+	return a.switchTo(next, switchOpts{push: isNew, header: lines, quiet: true})
 }
 
 func (a *app) backCmd() *cobra.Command {
 	var expired bool
 	cmd := &cobra.Command{
-		Use:   "back",
-		Short: "Undo the last switch or change in this terminal",
-		Args:  cobra.NoArgs,
+		Use:     "back",
+		Short:   "Undo the last switch or change in this terminal",
+		Example: "  coswitch back",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cur := a.state.Frame
 			if !a.state.Pop() {
@@ -439,8 +616,8 @@ func (a *app) backCmd() *cobra.Command {
 			if expired {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
-			if err := a.switchTo("back", prev, switchOpts{header: []string{header}}); err != nil {
-				if !expired {
+			if err := a.switchTo(prev, switchOpts{header: []string{header}}); err != nil {
+				if !expired || switched(err) {
 					return err
 				}
 				// An expiry must end the context even when what came before no longer works.
@@ -456,48 +633,14 @@ func (a *app) backCmd() *cobra.Command {
 
 func (a *app) offCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "off",
-		Short: "Put every variable coswitch changed back as it was, in this terminal",
-		Args:  cobra.NoArgs,
+		Use:     "off",
+		Short:   "Put back every variable coswitch changed in this terminal",
+		Example: "  coswitch off",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.off([]string{"coswitch is off in this terminal; every variable is as it was before."})
 		},
 	}
-}
-
-// off needs nothing but the terminal's own state: it works with a broken or missing config.
-func (a *app) off(header []string) error {
-	code := shellCode()
-	if code == nil {
-		return needShell("off")
-	}
-	a.state.Frame = terminal.Frame{}
-	a.state.Back = nil
-	changes := a.state.Apply(nil, nil, a.lookup)
-	for _, h := range header {
-		fmt.Fprintln(a.stderr, h)
-	}
-	files := a.fileChanges(terminalID(), nil)
-	if err := a.applyFiles(files); err != nil {
-		return err
-	}
-	a.printChanges(&plan{}, changes, files)
-	_, err := code.WriteString(terminal.Code(changes))
-	return err
-}
-
-func (a *app) pickContext() (string, error) {
-	if !isTerminal() {
-		return "", fmt.Errorf("name a context: coswitch use NAME (`coswitch list` shows them)")
-	}
-	if len(a.cfg.Order) == 0 {
-		return a.findContext("")
-	}
-	var items []ui.Item
-	for _, n := range a.cfg.Order {
-		items = append(items, ui.Item{Value: n, Note: a.cfg.Contexts[n].Description})
-	}
-	return ui.Pick("Switch this terminal to", items, false)
 }
 
 func (a *app) pickValue(key string) (string, error) {
@@ -506,7 +649,7 @@ func (a *app) pickValue(key string) (string, error) {
 		return "", err
 	}
 	if !isTerminal() {
-		return "", fmt.Errorf("give a value: coswitch set %s=VALUE", key)
+		return "", fmt.Errorf("give a value, as in `coswitch set %s=VALUE`; in a terminal, `coswitch set %s` lists the choices", key, key)
 	}
 	p, err := a.planHere(a.state.Frame)
 	if err != nil {
@@ -514,9 +657,9 @@ func (a *app) pickValue(key string) (string, error) {
 	}
 	items, err := a.choices(full, p.input)
 	if err != nil {
-		return "", err
+		return "", a.scrub(p, err)
 	}
-	return ui.Pick(full+" in this terminal (now: "+orNone(p.shown(full, p.raw[full]))+")", items, true)
+	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw["kubernetes.context"])+")", items, true)
 }
 
 func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
@@ -536,18 +679,70 @@ func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
 	return items, nil
 }
 
-func orEmpty(v string) string {
-	if v == "" {
-		return "(empty)"
+// namespaceToWrite is the namespace a saved mix needs written when its kubectl lane was switched or taken: the
+// one kubectl uses in this terminal (the lane's, else the cluster's own, else "default"), in the key the saved
+// context resolves through, so that a parent's kubectl_namespace cannot override it. It is "" when what the
+// context resolves to already gives that namespace, or when kubectl is not in the mix. One that refers to a
+// secret is written as it was typed: filled in, the file would hold the secret.
+func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string, target string) (key, value string) {
+	if kind, _ := cur.LaneSource("kubectl"); kind == "context" {
+		return "", ""
 	}
-	return v
+	p, err := a.planHere(cur)
+	if err != nil {
+		return "", ""
+	}
+	context, used, ok := p.plannedKube()
+	if !ok || context == "" {
+		return "", ""
+	}
+	child := maps.Clone(saved) // what the new context resolves to, before this is written
+	if child == nil {
+		child = map[string]string{}
+	}
+	for k, v := range cur.Set {
+		if !namespaceKey(k) || v != "" {
+			child[k] = v
+		}
+	}
+	key = "kubernetes.namespace"
+	if child["kubernetes.kubectl_namespace"] != "" {
+		key = "kubernetes.kubectl_namespace"
+	}
+	filled, err := config.Expand(child, target, a.reg.Resolve, p.input.Base)
+	if err != nil {
+		filled = child
+	}
+	if filled[key] == used || filled[key] == "" && used == a.clusterNamespace(filled["kubernetes.context"]) {
+		return "", ""
+	}
+	if from := plugins.NamespaceKey(p.settings); p.sensitive(from) {
+		return key, p.raw[from]
+	}
+	return key, used
 }
 
-func orNone(v string) string {
-	if v == "" {
-		return "not set"
+// namespaceKey says whether a setting is a namespace.
+func namespaceKey(k string) bool {
+	return k == "kubernetes.namespace" || k == "kubernetes.kubectl_namespace"
+}
+
+// word is a setting's value as coswitch says it, so that an empty one has one name everywhere: a
+// kube context is "none", a namespace is the one kubectl then uses on that kube context ("default"
+// unless the cluster names its own), and anything else is "not set".
+func (a *app) word(key, value, kubeContext string) string {
+	switch {
+	case value != "":
+		return value
+	case key == "kubernetes.context":
+		return "none"
+	case key == "kubernetes.namespace":
+		if kubeContext == "" {
+			return "default"
+		}
+		return a.clusterNamespace(kubeContext)
 	}
-	return v
+	return "not set"
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

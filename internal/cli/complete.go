@@ -17,6 +17,22 @@ func (a *app) completeContexts(cmd *cobra.Command, args []string, _ string) ([]s
 	return out, cobra.ShellCompDirectiveNoFileComp
 }
 
+// completeTake offers the lanes, then the contexts that set the one typed.
+func (a *app) completeTake(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	var out []string
+	switch {
+	case len(args) == 0:
+		out = switchableLanes
+	case len(args) == 1 && a.load() == nil:
+		for _, n := range a.cfg.Order {
+			if a.hasLane(n, args[0]) == nil {
+				out = append(out, n+"\t"+a.cfg.Contexts[n].Description)
+			}
+		}
+	}
+	return out, cobra.ShellCompDirectiveNoFileComp
+}
+
 func (a *app) completeKeys(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 	return a.completeKeysEq(), cobra.ShellCompDirectiveNoSpace
 }

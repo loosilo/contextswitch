@@ -8,9 +8,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/secret"
 	"github.com/loosilo/contextswitch/internal/terminal"
@@ -18,30 +20,43 @@ import (
 
 func (a *app) secretCmd() *cobra.Command {
 	var context string
+	var yes bool
 	cmd := &cobra.Command{
 		Use:   "secret",
-		Short: "Keep variables' values in the macOS Keychain or Secret Service, not in files",
-		Long: `Keep secret values in the macOS Keychain (the Secret Service on Linux). The config names the
-item only, under secrets:, and the value reaches a terminal on use and set, or one command
-with run.
+		Short: "Keep secret values in the system keychain, not in files",
+		Long: `Keep secret values in the macOS Keychain (the Secret Service on Linux). The
+config names the item only, under secrets:, and the value reaches a terminal on
+use and set, or one command with run.
 
   secrets:
     DB_PASSWORD: acme-dev/DB_PASSWORD     # variable: keychain item`,
+		Example: "  coswitch secret ls",
 	}
 	cmd.PersistentFlags().StringVarP(&context, "context", "c", "", "the context to change (default: this terminal's)")
 
 	set := &cobra.Command{
 		Use:   "set NAME",
 		Short: "Store a secret and add it to a context",
-		Long: `Ask for a value without echo (or read it from stdin), store it as the item CONTEXT/NAME, and
-add secrets.NAME to the context. If the context already names an item for NAME, that item
-gets the new value.`,
-		Example: "  coswitch secret set DB_PASSWORD\n  op read op://dev/db/password | coswitch secret set DB_PASSWORD -c acme-dev",
+		Long: `Ask for a value without echo (or read it from stdin), store it as the item
+CONTEXT/NAME, and add secrets.NAME to the context. If the context already names
+an item for NAME, that item gets the new value.`,
+		Example: "  coswitch secret set DB_PASSWORD -c acme-dev",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if typed, _, ok := strings.Cut(name, "="); ok {
+				if !plugins.IsVariable(typed) {
+					typed = "NAME"
+				}
+				repair := "coswitch secret set " + typed
+				if context != "" {
+					repair += " --context " + shellWord(context)
+				}
+				return fmt.Errorf("secret set takes the name only, and asks for the value\nrun `%s`", repair)
+			}
 			if !plugins.IsVariable(name) {
-				return fmt.Errorf("%s is not a variable name; use UPPER_CASE, like DB_PASSWORD", name)
+				// Not quoted: what was typed here may be the secret itself.
+				return errors.New("that is not a variable name; use UPPER_CASE, like DB_PASSWORD")
 			}
 			ctx, store, err := a.secretTarget(context)
 			if err != nil {
@@ -58,8 +73,10 @@ gets the new value.`,
 	imp := &cobra.Command{
 		Use:   "import FILE",
 		Short: "Move every value of a .env file into the keychain",
-		Long:  "Store each NAME=value line of a .env file as a secret of the context. The file is not changed: delete it once you have checked the result.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Store each NAME=value line of a .env file as a secret of the context. The file
+is not changed: delete it once you have checked the result.`,
+		Example: "  coswitch secret import .env -c acme-dev",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, store, err := a.secretTarget(context)
 			if err != nil {
@@ -78,9 +95,10 @@ gets the new value.`,
 	}
 
 	rm := &cobra.Command{
-		Use:   "rm NAME",
-		Short: "Delete a secret from the keychain and from the context",
-		Args:  cobra.ExactArgs(1),
+		Use:     "rm NAME",
+		Short:   "Delete a secret from the keychain and from the context",
+		Example: "  coswitch secret rm DB_PASSWORD -c acme-dev",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, store, err := a.secretTarget(context)
 			if err != nil {
@@ -89,7 +107,7 @@ gets the new value.`,
 			key := "secrets." + args[0]
 			item := a.cfg.Contexts[ctx].Settings[key]
 			if item == "" {
-				return fmt.Errorf("context %s has no secret %s", ctx, args[0])
+				return fmt.Errorf("context %s has no secret %s; `coswitch secret ls` lists them", ctx, args[0])
 			}
 			// The config first: it must never name an item that is gone.
 			a.cfg.Unset(ctx, key)
@@ -111,18 +129,20 @@ gets the new value.`,
 	}
 
 	ls := &cobra.Command{
-		Use:   "ls",
-		Short: "List the secrets each context names, and whether the keychain has them",
-		Args:  cobra.NoArgs,
+		Use:     "ls",
+		Short:   "List each context's secrets, and whether the keychain has them",
+		Example: "  coswitch secret ls",
+		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.load(); err != nil {
 				return err
 			}
 			store, err := secret.Open()
 			if err != nil {
-				return err
+				return a.secretError(err)
 			}
-			var rows [][2]string
+			var rows [][4]string // mark, context, variable, item
+			var problems []string
 			for _, name := range a.cfg.Order {
 				for _, k := range sortedKeys(a.cfg.Contexts[name].Settings) {
 					v, ok := strings.CutPrefix(k, "secrets.")
@@ -130,11 +150,12 @@ gets the new value.`,
 						continue
 					}
 					item := a.cfg.Contexts[name].Settings[k]
-					state := "✓ in the " + store.Where()
+					mark := "✓"
 					if _, err := store.Get(item); err != nil {
-						state = "✗ " + err.Error()
+						mark = "✗"
+						problems = append(problems, fmt.Sprintf("✗ %s: %v", item, err))
 					}
-					rows = append(rows, [2]string{fmt.Sprintf("%-16s %-20s %s", name, v, item), state})
+					rows = append(rows, [4]string{mark, name, v, item})
 				}
 			}
 			if len(rows) == 0 {
@@ -152,11 +173,89 @@ gets the new value.`,
 				}
 				return nil
 			}
-			a.columns(rows)
+			var nameW, varW int
+			for _, r := range rows {
+				nameW, varW = max(nameW, visible(r[1])), max(varW, visible(r[2]))
+			}
+			for _, r := range rows {
+				a.reportLine(fmt.Sprintf("  %s %-*s  %-*s  %s", r[0], nameW, r[1], varW, r[2], a.dim(r[3])))
+			}
+			for _, problem := range problems {
+				a.reportLine(problem)
+			}
+			if len(problems) == 0 {
+				a.reportLine(a.dim("  ✓ in the " + store.Where()))
+			} else {
+				a.reportLine(a.dim("  ✓ in the " + store.Where() + "   ✗ not read from it"))
+			}
 			return nil
 		},
 	}
-	cmd.AddCommand(set, imp, rm, ls)
+	prune := &cobra.Command{
+		Use:   "prune",
+		Short: "Delete stored items that no remaining context names",
+		Long: `List stored items that no context in this config names, then ask before deleting
+them. Shared and inherited references are kept. Missing or context-less configs
+are refused. Use --yes to delete without asking, including in scripts. No values
+are printed.
+
+The preview names the config used: references in other config files do not
+protect items. Run while no other command is changing secrets or config. On
+macOS this uses the default keychain, or COSWITCH_KEYCHAIN when set. Running
+twice is safe.`,
+		Example: "  coswitch secret prune",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if context != "" {
+				return fmt.Errorf("prune checks every context; run `coswitch secret prune` without --context")
+			}
+			if err := a.load(); err != nil {
+				return err
+			}
+			if !a.cfg.Exists {
+				return fmt.Errorf("%s does not exist; restore your config before pruning secrets", a.short(a.cfg.Path))
+			}
+			if len(a.cfg.Contexts) == 0 {
+				return fmt.Errorf("%s has no contexts; restore your contexts before pruning secrets", a.short(a.cfg.Path))
+			}
+			keep := secretItems(a.cfg.Contexts)
+			store, err := secret.Open()
+			if err != nil {
+				return a.secretError(err)
+			}
+			hadCandidates := false
+			removed, err := secret.Prune(store, keep, func(items []string) (bool, error) {
+				hadCandidates = true
+				fmt.Fprintf(a.stderr, "Items in the %s not named in %s:\n", store.Where(), a.short(a.cfg.Path))
+				for _, item := range items {
+					fmt.Fprintf(a.stderr, "  %s\n", item)
+				}
+				if yes {
+					return true, nil
+				}
+				if !isTerminal() {
+					return false, fmt.Errorf("nothing was deleted; run `coswitch secret prune --yes` to delete these items without asking")
+				}
+				if !ask("Delete these items? [y/N] ", false) {
+					fmt.Fprintln(a.stderr, "Nothing was deleted.")
+					return false, nil
+				}
+				return true, nil
+			})
+			for _, item := range removed {
+				fmt.Fprintf(a.stderr, "Deleted %s from the %s.\n", item, store.Where())
+			}
+			if err != nil {
+				return a.secretError(err)
+			}
+			if !hadCandidates {
+				fmt.Fprintln(a.stderr, "No unreferenced coswitch secrets; nothing to delete.")
+			}
+			return nil
+		},
+	}
+	prune.Flags().BoolVar(&yes, "yes", false, "delete the listed items without asking for confirmation")
+	cmd.AddCommand(set, imp, rm, ls, prune)
 	return cmd
 }
 
@@ -168,19 +267,20 @@ func (a *app) secretTarget(context string) (string, secret.Store, error) {
 		context = a.state.Context
 	}
 	if context == "" {
-		return "", nil, fmt.Errorf("this terminal has no context; say which with --context NAME")
+		return "", nil, fmt.Errorf("this terminal has no context; add --context and a name from `coswitch list`")
 	}
 	name, err := a.findContext(context)
 	if err != nil {
 		return "", nil, err
 	}
 	store, err := secret.Open()
-	return name, store, err
+	return name, store, a.secretError(err)
 }
 
 // storeSecrets writes each value to the keychain before the config names it, so the config never
 // points at an item that is not there.
 func (a *app) storeSecrets(ctx string, store secret.Store, pairs [][2]string) error {
+	var stored []string
 	for _, kv := range pairs {
 		key := "secrets." + kv[0]
 		item := a.cfg.Contexts[ctx].Settings[key]
@@ -188,9 +288,24 @@ func (a *app) storeSecrets(ctx string, store secret.Store, pairs [][2]string) er
 			item = ctx + "/" + kv[0]
 		}
 		if err := store.Set(item, kv[1]); err != nil {
-			return fmt.Errorf("could not store %s: %v; nothing was changed for it", item, err)
+			var unavailable *secret.UnavailableError
+			message := err.Error()
+			if errors.As(err, &unavailable) {
+				message = a.secretError(err).Error()
+			} else if len(stored) == 0 {
+				message += "; config was not changed; check the store before retrying"
+			}
+			for _, previous := range stored {
+				message += fmt.Sprintf("\n%s is stored in the %s; config was not saved to %s", previous, store.Where(), a.short(a.cfg.Path))
+			}
+			return fmt.Errorf("could not store %s: %s", item, message)
 		}
+		stored = append(stored, item)
 		fmt.Fprintf(a.stderr, "Stored %s in the %s.\n", item, store.Where())
+		if _, ok := a.cfg.Contexts[ctx].Settings["env."+kv[0]]; ok {
+			a.cfg.Unset(ctx, "env."+kv[0])
+			fmt.Fprintf(a.stderr, "Removed env.%s from %s in %s; its value now comes from the %s.\n", kv[0], ctx, a.short(a.cfg.Path), store.Where())
+		}
 		if a.cfg.Contexts[ctx].Settings[key] == "" {
 			a.cfg.Set(ctx, key, item)
 			fmt.Fprintf(a.stderr, "Added %s: %s to %s in %s.\n", key, item, ctx, a.short(a.cfg.Path))
@@ -254,4 +369,92 @@ func readDotenv(path string) ([][2]string, error) {
 		out = append(out, [2]string{k, v})
 	}
 	return out, sc.Err()
+}
+
+func (a *app) secretError(err error) error {
+	var unavailable *secret.UnavailableError
+	if !errors.As(err, &unavailable) {
+		return err
+	}
+	return errors.New(unavailable.Message(a.home))
+}
+
+func secretItems(contexts map[string]*config.Context) map[string]bool {
+	items := map[string]bool{}
+	for _, ctx := range contexts {
+		for key, item := range ctx.Settings {
+			if strings.HasPrefix(key, "secrets.") {
+				items[item] = true
+			}
+		}
+	}
+	return items
+}
+
+// Removal is already confirmed. Limit cleanup to items the removed contexts named;
+// unrelated orphans belong to the explicit secret prune command.
+func (a *app) pruneRemovedSecrets(old, next map[string]*config.Context) int {
+	removed := map[string]*config.Context{}
+	for name, ctx := range old {
+		if next[name] == nil {
+			removed[name] = ctx
+		}
+	}
+	return a.pruneChangedSecrets(removed, next)
+}
+
+func (a *app) pruneChangedSecrets(old, next map[string]*config.Context) int {
+	candidates := secretItems(old)
+	for item := range secretItems(next) {
+		delete(candidates, item)
+	}
+	if len(candidates) == 0 {
+		return 0
+	}
+	open := a.openSecrets
+	if open == nil {
+		open = secret.Open
+	}
+	store, err := open()
+	if err != nil {
+		a.warnSecretCleanup(sortedKeys(candidates), err, len(next) == 0)
+		return 0
+	}
+	deleted := 0
+	var failed []string
+	problems := map[string]bool{}
+	for _, item := range sortedKeys(candidates) {
+		switch err := store.Delete(item); {
+		case errors.Is(err, secret.ErrNotFound):
+			// Already absent: no stored item was changed.
+		case err != nil:
+			failed = append(failed, item)
+			problems[a.secretError(err).Error()] = true
+		default:
+			message := fmt.Sprintf("Deleted %s from the %s.", item, store.Where())
+			if a.width > 0 && ansi.StringWidth(message) > a.width {
+				message = ansi.Wrap(fmt.Sprintf("Deleted from the %s:\n  %s", store.Where(), item), a.width, "")
+			}
+			fmt.Fprintln(a.stderr, message)
+			deleted++
+		}
+	}
+	if len(failed) > 0 {
+		a.warnSecretCleanup(failed, errors.New(strings.Join(sortedKeys(problems), "; ")), len(next) == 0)
+	}
+	return deleted
+}
+
+func (a *app) warnSecretCleanup(items []string, err error, empty bool) {
+	retry := "retry with `coswitch secret prune`"
+	if empty {
+		retry = "create a context, then run `coswitch secret prune`"
+	}
+	message := fmt.Sprintf("Could not clean secrets %s: %v", strings.Join(items, ", "), a.secretError(err))
+	if a.width > 0 {
+		message = ansi.Wrap(message+"\n"+retry, a.width, "")
+	} else {
+		message += "; " + retry
+	}
+	fmt.Fprintln(a.stderr, message)
 }

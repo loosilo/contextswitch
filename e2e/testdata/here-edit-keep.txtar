@@ -1,0 +1,61 @@
+# Opening the form on a value and leaving the field alone keeps the value. A new one replaces it. Only erasing it
+# clears it.
+env TERMINAL_COLUMNS=60
+cp home/.config/coswitch/config.yaml before.yaml
+terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+stdout 'API_TOKEN=••••'
+! stdout 'zz-|Keep this value secret'
+stdout '^== rc=0 token-is-saved=yes token-is-empty=no$'
+cmp home/.config/coswitch/config.yaml before.yaml
+
+terminal -tty bash form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+stdout '^== rc=0 token-is-saved=yes token-is-empty=no$'
+cmp home/.config/coswitch/config.yaml before.yaml
+
+terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-typed{enter}' 'Keep this value secret?' '=n' 'enter fill' '={down}{enter}'
+! stdout 'zz-'
+stdout '^== rc=0 token-is-saved=no token-is-empty=no$'
+grep 'API_TOKEN: zz-typed # mine$' home/.config/coswitch/config.yaml
+
+# backspace erases the whole hidden value: there is no telling how much of it is left
+terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+stdout '^== rc=0 token-is-saved=no token-is-empty=yes$'
+grep 'API_TOKEN: "" # mine$' home/.config/coswitch/config.yaml
+
+# the same for a value in the keychain. A cleared one leaves no item behind
+[!keychain] stop
+terminal zsh store.sh
+cp home/.config/coswitch/config.yaml before.yaml
+terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+stdout '^== rc=0 stored=zz-kept$'
+cmp home/.config/coswitch/config.yaml before.yaml
+terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-new{enter}' 'Keep this value secret?' '=y' 'enter fill' '={down}{enter}'
+stdout '^== rc=0 stored=zz-new$'
+! grep 'zz-' home/.config/coswitch/config.yaml
+terminal -tty zsh stored.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '={enter}' 'type to replace it' '={enter}' 'enter fill' '={down}{enter}'
+stdout 'Deleted from the (keychain coswitch.keychain-db|Secret Service):\n  form-keep/KEPT_TOKEN/'
+stdout '^== rc=0 stored=$'
+grep 'KEPT_TOKEN: ""' home/.config/coswitch/config.yaml
+! grep 'form-keep/KEPT_TOKEN' home/.config/coswitch/config.yaml
+
+-- form.sh --
+coswitch use desk >/dev/null 2>&1
+coswitch; rc=$?
+saved=no; [ "$API_TOKEN" = "zz-saved" ] && saved=yes
+empty=no; [ -z "$API_TOKEN" ] && empty=yes
+echo; echo "== rc=$rc token-is-saved=$saved token-is-empty=$empty"
+-- store.sh --
+echo 'KEPT_TOKEN=zz-kept' > keep.env
+coswitch secret import keep.env -c form-keep
+-- stored.sh --
+coswitch use form-keep >/dev/null 2>&1
+coswitch; rc=$?
+echo; echo "== rc=$rc stored=$KEPT_TOKEN"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  desk:
+    env:
+      API_TOKEN: zz-saved # mine
+      PLAIN: visible
+  form-keep:
+    description: its own keychain item

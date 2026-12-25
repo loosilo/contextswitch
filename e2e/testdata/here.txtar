@@ -1,0 +1,122 @@
+# Bare `coswitch` opens Here. Its four rules: Enter's lanes are shown before Enter is pressed; a number key on
+# a production context asks why instead of switching; a list never opens or filters with production
+# selected; letters only type into find. Keys of the open screen are sent as they are, with no Enter after
+# them (a TYPED that starts with =).
+
+# a number key on production opens its confirm; Escape leaves it, and the terminal is as it was
+terminal -tty zsh key.sh 'find' '=1' 'Why are you switching?' '={esc}' 'find' '=q'
+stdout 'Why are you switching\?'
+stdout '^== left rc=2 context=acme-dev env=dev$'
+! stdout 'Switched to'
+
+# the reason switches, and is kept in history
+terminal -tty zsh why.sh 'find' '=1' 'Why are you switching?' 'rotating a key'
+stdout 'Switched to acme-prod  production$'
+stdout '^  APP_ENV +prod +was dev$'
+! stdout 'env\.APP_ENV|as before coswitch|\.yaml'
+stdout '^== left rc=0 context=acme-prod env=prod$'
+grep '"context":"acme-prod".*"reason":"rotating a key"' home/.local/state/coswitch/history.jsonl
+
+# find opens past production (acme-prod is first in the list) and shows what Enter brings, with the old
+# value beside it, before Enter is pressed
+env TERMINAL_COLUMNS=60
+terminal -tty zsh find.sh 'find' '=/' 'was dev' '={enter}'
+stdout 'was dev'
+stdout '▸ acme-staging'
+! stdout '▸ acme-prod'
+stdout 'Switched to acme-staging$'
+stdout '^  APP_ENV +staging +was dev$'
+! stdout 'env\.APP_ENV|as before coswitch|\.yaml'
+stdout '^== left rc=0 context=acme-staging env=staging$'
+
+# a filter that only production matches selects nothing: Enter does nothing, and a letter only types
+terminal -tty zsh only.sh 'find' '=/' '3 of 3' '=prod' '1 of 3' '={enter}' '↓ choose' '=q' '0 of 3' '={esc}' 'find' '=q'
+stdout 'nothing matches'
+stdout '^== left rc=2 context=acme-dev env=dev$'
+! stdout 'Switched to'
+
+# production is chosen on purpose, with the arrow key, and still asks why
+terminal -tty zsh arrow.sh 'find' '=/' '3 of 3' '=prod' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you switching?' '={esc}' '▸ acme-prod !' '={esc}' 'find' '=q'
+stdout '^== left rc=2 context=acme-dev env=dev$'
+! stdout 'Switched to'
+
+# every letter that is a command on the main screen types into find
+terminal -tty zsh letters.sh 'find' '=/' '3 of 3' '=erd+' '0 of 3' '={esc}' 'find' '=q'
+! stdout 'coswitch:'
+stdout '^== left rc=2 context=acme-dev env=dev$'
+
+# something changed outside coswitch is amber, says what it should be, and r puts it back
+terminal -tty zsh drift.sh 'should be dev' '=r'
+stdout 'should be dev'
+stdout 'Put back acme-dev$'
+stdout '^  APP_ENV +dev +was oops$'
+! stdout 'as saved|env\.APP_ENV'
+stdout '^== left rc=0 context=acme-dev env=dev$'
+
+# quitting prints nothing of its own
+terminal -tty zsh quit.sh 'find' '=q'
+stdout '^== left rc=2 context=acme-dev env=dev$'
+! stdout 'No changes|Switched|Put back'
+
+# e opens the editor at the context; + opens it for a new one
+terminal -tty zsh edit.sh 'find' '=e' 'enter fill' '={esc}' 'find' '=+' 'What do you call it?' '={esc}' 'find' '=q'
+stdout '^== left rc=2 context=acme-dev env=dev$'
+
+# with nothing set up, it says what a context is
+rm home/.config/coswitch/config.yaml
+terminal -tty zsh empty.sh 'discover' '=q'
+stdout 'A context is what this terminal points at'
+stdout '\+ new context   d discover   q quit'
+stdout '^== left rc=2 context= env=$'
+
+-- setup.sh --
+coswitch use acme-staging >/dev/null 2>&1
+coswitch use acme-prod --reason setting-up >/dev/null 2>&1
+coswitch use acme-dev >/dev/null 2>&1
+-- key.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- why.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- find.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- only.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- arrow.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- letters.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- quit.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- drift.sh --
+. ./setup.sh
+export APP_ENV=oops
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- edit.sh --
+. ./setup.sh
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- empty.sh --
+coswitch; rc=$?
+echo; echo "== left rc=$rc context=$COSWITCH_CONTEXT env=$APP_ENV"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  acme-dev: {env: {APP_ENV: dev}}
+  acme-staging: {env: {APP_ENV: staging}}
+  acme-prod:
+    confirm: true
+    env: {APP_ENV: prod}

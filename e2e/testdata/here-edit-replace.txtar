@@ -1,0 +1,19 @@
+env TERMINAL_COLUMNS=60
+# Clear the lane, then choose its replacement before saving. The old inherited pin stays cleared.
+terminal -tty zsh replace.sh 'edit' '=e' 'enter fill' '={down}{enter}' 'Which kube context?' 'none' 'enter fill' '={up}{enter}' 'Which kube context?' 'rancher-desktop' 'namespace?' 'payments' 'enter fill' '={down}{down}{enter}'
+stdout '^== rc=0 namespace=payments$'
+grep 'kubectl_namespace: jobs' home/.config/coswitch/config.yaml
+grep 'kubectl_namespace: null' home/.config/coswitch/config.yaml
+grep 'namespace: payments' home/.config/coswitch/config.yaml
+
+-- replace.sh --
+coswitch use desk >/dev/null 2>&1
+coswitch; rc=$?
+namespace=$(kubectl config view --minify -o 'jsonpath={..namespace}')
+echo; echo "== rc=$rc namespace=$namespace"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  base:
+    kubernetes: {kubectl_namespace: jobs}
+  desk:
+    extends: base # parent

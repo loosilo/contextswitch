@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/loosilo/contextswitch/internal/kube"
@@ -34,6 +35,11 @@ func TestKubernetesOwnsNamespaceQuestion(t *testing.T) {
 			if err := os.WriteFile(live, data, 0600); err != nil {
 				t.Fatal(err)
 			}
+			// The shared file a terminal lists after its own: it defines the cluster and user, or kubectl refuses the context.
+			shared := filepath.Join(w.Home, "shared.yaml")
+			if err := os.WriteFile(shared, []byte("clusters:\n- {name: dev, cluster: {server: https://127.0.0.1:6443}}\nusers:\n- {name: dev, user: {}}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			before := map[string]string{"kubernetes.context": "dev", "kubernetes.namespace": "orders"}
 			after := maps.Clone(before)
 			after["kubernetes.namespace"] = "payments"
@@ -42,7 +48,7 @@ func TestKubernetesOwnsNamespaceQuestion(t *testing.T) {
 			overrides := map[string]string{"kubernetes.namespace": "payments"}
 			asked := false
 			got := questioner.AskSet(&SetChange{Before: before, After: after, Overrides: overrides, Plan: func() (*Input, *Effect, error) { return in, &effect, nil },
-				Lookup: func(string) (string, bool) { return live, true },
+				Lookup: func(string) (string, bool) { return live + string(filepath.ListSeparator) + shared, true },
 				Ask: func(prompt string, def bool) bool {
 					asked = true
 					wantPrompt := "kubectl in this terminal uses namespace manual. Move it to namespace payments as well? [Y/n] "
@@ -65,6 +71,39 @@ func TestKubernetesOwnsNamespaceQuestion(t *testing.T) {
 				t.Fatalf("asked=%v lines=%q overrides=%v", asked, got, overrides)
 			}
 		})
+	}
+}
+
+// A namespace that refers to a secret is pinned as written: filled in, it would become an ordinary setting.
+func TestKubernetesPinsASecretNamespaceAsWritten(t *testing.T) {
+	w := world(t)
+	live, shared := filepath.Join(w.Home, "live.yaml"), filepath.Join(w.Home, "shared.yaml")
+	dev := kube.Context{Name: "dev", Cluster: "dev", User: "dev"}
+	for path, data := range map[string][]byte{
+		live:   kube.Terminal(dev, "pr-zz-token", nil),
+		shared: []byte("clusters:\n- {name: dev, cluster: {server: https://127.0.0.1:6443}}\nusers:\n- {name: dev, user: {}}\n"),
+	} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := map[string]string{"kubernetes.context": "dev", "kubernetes.namespace": "pr-${env.API_TOKEN}"}
+	after := map[string]string{"kubernetes.context": "dev", "kubernetes.namespace": "payments"}
+	in := input(w, after)
+	in.Now = input(w, map[string]string{"kubernetes.context": "dev", "kubernetes.namespace": "pr-zz-token"})
+	in.Now.Secret = func(key string) bool { return key == "kubernetes.namespace" }
+	effect := Effect{Files: []File{{Path: (Kubernetes{}).Kubeconfig(in), Data: kube.Terminal(dev, "payments", nil)}}}
+	overrides, said := map[string]string{}, ""
+	lines := (Kubernetes{}).AskSet(&SetChange{Before: before, After: after, Overrides: overrides,
+		Plan:   func() (*Input, *Effect, error) { return in, &effect, nil },
+		Lookup: func(string) (string, bool) { return live + string(filepath.ListSeparator) + shared, true },
+		Ask:    func(prompt string, _ bool) bool { said = prompt; return false }})
+	said += strings.Join(lines, "")
+	if overrides["kubernetes.kubectl_namespace"] != before["kubernetes.namespace"] {
+		t.Errorf("pinned %q", overrides)
+	}
+	if strings.Contains(said, "zz-token") || !strings.Contains(said, "namespace "+Mask) {
+		t.Errorf("said %q", said)
 	}
 }
 

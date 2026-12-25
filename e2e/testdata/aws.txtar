@@ -1,18 +1,19 @@
 # With AWS SSO profiles and EKS clusters, against Floci.
 [!floci] skip 'needs Floci: e2e/floci/start.sh'
 
-# discover signs in to AWS SSO and writes a profile per account and role, and the EKS clusters.
-# A second run finds nothing new and leaves ~/.aws/config as it was, the person's own part first.
-# Each cluster signs in with the read-only role, both times.
+# Discover imports all pairs and keeps existing context names and cluster sign-in.
 env TERMINAL_TIMEOUT=90s # the device sign-in polls
 terminal zsh discover.sh
 stdout 'Successfully logged into Start URL'
-stdout -count=1 '^5 AWS profiles in ~/.aws/config:$'
-stdout '^  \+ acme-dev/AdministratorAccess\n  \+ acme-dev/ReadOnly\n  \+ acme-prod/AdministratorAccess\n  \+ acme-prod/ReadOnly\n  \+ acme-staging/AdministratorAccess$'
-stdout '^2 EKS clusters in ~/.config/coswitch/eks.kubeconfig \(eu-west-1\):\n  \+ acme-dev/api +signs in as acme-dev/ReadOnly\n  \+ acme-prod/api +signs in as acme-prod/ReadOnly$'
-stdout '^5 AWS profiles in ~/.aws/config, none new.$'
-stdout '^    acme-prod/api +signs in as acme-prod/ReadOnly$'
+stdout '^~/.config/coswitch/config.yaml: 3 contexts to create \(2 of yours kept\):$'
+stdout -count=1 '^~/.aws/config: 5 profiles added in coswitch''s block \(2 of yours kept\):$'
+stdout '^~/.config/coswitch/eks.kubeconfig: 2 clusters added; ~/.kube/config untouched:\n  \+ acme-dev/api  signs in as ReadOnly\n  \+ acme-prod/api  signs in as ReadOnly$'
+stdout '^~/.aws/config: unchanged, 5 profiles in coswitch''s block'
+stdout '^Nothing to write: each file already holds what discover found.$'
+grep '^  staging:' home/.config/coswitch/config.yaml
+grep 'acme-prod/AdministratorAccess' home/.aws/config
 cmp home/.aws/config first.config
+cmp home/.config/coswitch/eks.kubeconfig first.eks
 grep '\A\[default\]\nregion = eu-west-1\n\n\[sso-session acme\]\n' home/.aws/config
 env TERMINAL_TIMEOUT=
 
@@ -22,6 +23,7 @@ env TERMINAL_TIMEOUT=
 terminal zsh use.sh
 stdout '^  \+ AWS_PROFILE=acme-dev/AdministratorAccess +aws.profile, signed in, (\d+h)?\d+m left$'
 stdout 'kubernetes.context, signs in as acme-dev/AdministratorAccess$'
+stdout '^Switched to acme-dev\n  AWS +acme-dev +AdministratorAccess +was not set +(\d+h)?\d+m left$'
 stdout '^namespace/orders\nassumed-role/AWSReservedSSO_AdministratorAccess_'
 stdout '^acme-prod \(extends acme-dev\)$'
 stdout '^  confirm: asks why before switching'
@@ -45,18 +47,21 @@ stdout '^A: acme-dev/api acme-dev/AdministratorAccess$'
 
 # The EKS sign-in lives in the terminal's own kubeconfig, so a change to it is drift too.
 terminal zsh sign-in.sh
-stdout -count=2 'kubectl uses the sign-in coswitch set up \(was another\)   this terminal''s kubeconfig$'
+stdout -count=1 'kubectl uses the sign-in coswitch set up \(was another\)   this terminal''s kubeconfig$'
+stdout '^  note: ~/.local/state/coswitch/kube/\$\$.yaml: kubectl uses the sign-in'
 stdout '^acme-dev/AdministratorAccess <- signs in as\nnamespace/orders$'
 
 -- discover.sh --
 coswitch discover
 cp ~/.aws/config first.config
+cp ~/.config/coswitch/eks.kubeconfig first.eks
 coswitch discover
 for ns in orders payments; do # the clusters live as long as Floci
   kubectl --kubeconfig ~/.config/coswitch/eks.kubeconfig --context acme-dev/api get namespace $ns >/dev/null 2>&1 ||
     kubectl --kubeconfig ~/.config/coswitch/eks.kubeconfig --context acme-dev/api create namespace $ns
 done
 -- use.sh --
+coswitch show acme-dev
 coswitch use acme-dev
 kubectl get namespace orders -o name
 aws sts get-caller-identity --query Arn --output text | cut -d: -f6

@@ -1,0 +1,15 @@
+# A failed sign-in stops discovery with exit 4 before any file is changed.
+terminal zsh refused.sh
+stdout '^coswitch: couldn''t sign in to AWS SSO acme; nothing was changed\nsign in with `aws sso login --sso-session acme`, then run `coswitch discover`$'
+stdout '^exit 4, files unchanged$'
+
+-- refused.sh --
+cp ~/.aws/config before.aws
+cp ~/.config/coswitch/config.yaml before.yaml
+mkdir refused-bin
+printf '#!/bin/sh\nexit 1\n' > refused-bin/aws
+chmod +x refused-bin/aws
+PATH="$PWD/refused-bin:$PATH" coswitch discover --session acme
+echo "exit $?, $(cmp -s ~/.aws/config before.aws && cmp -s ~/.config/coswitch/config.yaml before.yaml && [ ! -e ~/.local/state/coswitch/backups ] && echo files unchanged)"
+-- home/.config/coswitch/config.yaml --
+contexts: {}

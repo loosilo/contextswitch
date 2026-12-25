@@ -1,6 +1,7 @@
 #!/usr/bin/expect -f
-# The picker and the panel in a real terminal. Run from the repository, after e2e/sandbox.sh:
+# The namespace picker and Here in a real terminal. Run from the repository, after e2e/sandbox.sh:
 #   REC=/tmp/rec expect e2e/demo/interactive.exp && go run ./e2e/render /tmp/rec/a.raw /tmp/rec/frames
+# The sandbox's config needs a context acme-dev with a kubectl context whose namespaces can be listed.
 source [file dirname [info script]]/lib.tcl
 
 term a
@@ -12,24 +13,19 @@ frame a namespace-picker
 keys a "pay"
 frame a namespace-filtered
 send -i $terms(a) "\r"
+wait_for a "as well"
+send -i $terms(a) "\r"
 wait_prompt a
 frame a namespace-set
 run a "clear"
 send -i $terms(a) "coswitch\r"
-wait_for a "q quit"
+wait_for a "find"
 quiet a
-frame a panel
-keys a "\033\[C"
-keys a "\033\[B"
-keys a "\033\[B"
-keys a "\033\[B"
-frame a panel-namespace
-keys a "\r"
-frame a panel-picker
-keys a "payments"
-keys a "\r"
-frame a panel-saved
+frame a here
+send -i $terms(a) "?"
+wait_for a "switch AWS alone"
+quiet a
+frame a here-keys
+keys a "\033"
 send -i $terms(a) "q"
 wait_prompt a
-run a "clear; grep -n namespace ~/.config/coswitch/config.yaml"
-frame a yaml

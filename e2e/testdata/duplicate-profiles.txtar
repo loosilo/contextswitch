@@ -1,0 +1,42 @@
+# Both sessions see Floci's same accounts and roles, as two organisations named alike can. Every
+# role of both gets a distinct profile name: the clusters are listed through a copy of
+# ~/.aws/config holding all of them, which the real CLI refuses whole if two share a name. Only
+# what the contexts use is written (the person's dev profile ticks acme-dev in acme), and a second
+# discovery renames nothing.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+env TERMINAL_TIMEOUT=180s
+terminal zsh discover.sh
+stdout '^read both sessions, clusters listed, profiles distinct$'
+stdout '^second discovery kept every name$'
+cmp home/.aws/config first.config
+
+-- discover.sh --
+set -eu
+cat >> ~/.aws/config <<INI
+
+[sso-session other]
+sso_start_url = https://other.awsapps.com/start
+sso_region = eu-west-1
+sso_registration_scopes = sso:account:access
+
+[profile dev]
+sso_session = acme
+sso_account_id = $(AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query "Accounts[?Name=='acme-dev'].Id | [0]" --output text)
+sso_role_name = AdministratorAccess
+INI
+coswitch discover --session acme --session other --json > first.json || { cat first.json; aws configure list-profiles; exit 1; }
+grep -A3 '"sessions"' first.json | tr -d ' \n' | grep -q '^"sessions":\["acme","other"\]'
+grep -q '"problems": null' first.json || { cat first.json; exit 1; }
+grep -q '"Context": "acme-dev/api"' first.json
+# The real CLI rejects duplicate section names rather than silently dropping one.
+aws configure list-profiles > first.profiles
+[ -z "$(grep '^\[profile ' ~/.aws/config | sort | uniq -d)" ]
+[ "$(grep -c '^\[profile ' ~/.aws/config)" -gt 1 ]
+echo 'read both sessions, clusters listed, profiles distinct'
+cp ~/.aws/config first.config
+coswitch discover --session acme --session other --json > second.json
+aws configure list-profiles > second.profiles
+cmp first.profiles second.profiles
+grep '"profiles_added": null' second.json
+grep '"profiles_gone": null' second.json
+echo 'second discovery kept every name'

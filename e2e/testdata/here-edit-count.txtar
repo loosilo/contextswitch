@@ -1,0 +1,16 @@
+env TERMINAL_COLUMNS=60
+cp home/.config/coswitch/config.yaml before.yaml
+terminal -tty zsh count.sh 'edit' '=e' '2 variables' '={esc}' 'new' '=q'
+stdout '^== rc=2$'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+-- count.sh --
+coswitch use desk >/dev/null 2>&1
+coswitch; rc=$?
+echo; echo "== rc=$rc"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  desk:
+    env:
+      BUILD_OUTPUT_DIRECTORY: /tmp/ledger/build/staging
+      SERVICE_NAME: ledger-worker

@@ -29,6 +29,7 @@ type Files struct {
 	Order    []string
 	Current  string
 	Users    map[string]map[string]any
+	Clusters map[string]bool
 }
 
 type config struct {
@@ -71,7 +72,7 @@ func Shared(kubeconfig, home string) []string {
 
 // Read merges the files that exist; the others are skipped, as kubectl skips them.
 func Read(paths []string) Files {
-	f := Files{Paths: paths, Contexts: map[string]Context{}, Users: map[string]map[string]any{}}
+	f := Files{Paths: paths, Contexts: map[string]Context{}, Users: map[string]map[string]any{}, Clusters: map[string]bool{}}
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -89,6 +90,9 @@ func Read(paths []string) Files {
 				f.Contexts[x.Name] = Context{x.Name, x.Context.Cluster, x.Context.User, x.Context.Namespace, p}
 				f.Order = append(f.Order, x.Name)
 			}
+		}
+		for _, x := range c.Clusters {
+			f.Clusters[x.Name] = true
 		}
 		for _, u := range c.Users {
 			if _, ok := f.Users[u.Name]; !ok {
@@ -111,15 +115,6 @@ func Terminal(c Context, namespace string, user map[string]any) []byte {
 	}
 	b, _ := yaml.Marshal(out)
 	return append([]byte("# This terminal's kubeconfig, written by coswitch. kubectl changes to the context or\n# namespace land here and stay in this terminal.\n"), b...)
-}
-
-// Current reads the context and namespace a terminal's kubeconfig names, if it exists.
-func Current(path string) (context, namespace string, ok bool) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", false
-	}
-	return CurrentOf(b)
 }
 
 // CurrentOf reads the context and namespace a kubeconfig names.
@@ -201,18 +196,21 @@ func prune(v any) any {
 
 // Describe says what a terminal's kubeconfig makes kubectl use, with what it was in the file it
 // replaces (old is nil when there is none). Within the same context, it names only what changed:
-// a cluster, user or sign-in changed there is kubectl having been pointed elsewhere.
-func Describe(old, data []byte) string {
+// a cluster, user or sign-in changed there is kubectl having been pointed elsewhere. shown and
+// shownOld say how a context and namespace of each may be written, since either can be a secret.
+func Describe(old, data []byte, shown, shownOld func(context, namespace string) (string, string)) string {
 	ctx, entry, users := parsed(data)
-	all := "kubectl uses context " + ctx + ", namespace " + orDefault(entry.Namespace)
+	sayCtx, sayNs := shown(ctx, orDefault(entry.Namespace))
+	all := "kubectl uses context " + sayCtx + ", namespace " + sayNs
 	if old == nil {
 		return all
 	}
 	oldCtx, oldEntry, oldUsers := parsed(old)
+	wasCtx, wasNs := shownOld(oldCtx, orDefault(oldEntry.Namespace))
 	if oldCtx != ctx {
-		s := "kubectl uses context " + ctx + " (was " + orNone(oldCtx) + "), namespace " + orDefault(entry.Namespace)
+		s := "kubectl uses context " + sayCtx + " (was " + orNone(wasCtx) + "), namespace " + sayNs
 		if orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
-			s += " (was " + orDefault(oldEntry.Namespace) + ")"
+			s += " (was " + wasNs + ")"
 		}
 		return s
 	}
@@ -224,7 +222,7 @@ func Describe(old, data []byte) string {
 		changed = append(changed, "user "+entry.User+" (was "+orNone(oldEntry.User)+")")
 	}
 	if orDefault(oldEntry.Namespace) != orDefault(entry.Namespace) {
-		changed = append(changed, "namespace "+orDefault(entry.Namespace)+" (was "+orDefault(oldEntry.Namespace)+")")
+		changed = append(changed, "namespace "+sayNs+" (was "+wasNs+")")
 	}
 	if !reflect.DeepEqual(prune(oldUsers), prune(users)) {
 		changed = append(changed, "the sign-in coswitch set up (was another)")
@@ -272,12 +270,17 @@ func orNone(s string) string {
 }
 
 // Using is what kubectl uses with these files: the current context and its namespace ("default"
-// when the context names none), merged as kubectl merges them.
+// when the context names none), merged as kubectl merges them. A current-context that names no
+// context, or one whose cluster or user no file defines, is one kubectl refuses: ok is then false.
 func (f Files) Using() (context, namespace string, ok bool) {
-	if f.Current == "" {
+	current, found := f.Contexts[f.Current]
+	if f.Current == "" || !found || current.Cluster != "" && !f.Clusters[current.Cluster] {
 		return "", "", false
 	}
-	ns := f.Contexts[f.Current].Namespace
+	if _, defined := f.Users[current.User]; current.User != "" && !defined {
+		return "", "", false
+	}
+	ns := current.Namespace
 	if ns == "" {
 		ns = "default"
 	}

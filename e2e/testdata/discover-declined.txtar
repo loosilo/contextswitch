@@ -1,0 +1,46 @@
+# Declining the plan keeps every file and is not an error (exit 0); unattended discovery imports
+# every pair later.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+env TERMINAL_TIMEOUT=120s
+terminal -tty zsh discover.sh '[Y/n]' n
+stdout '^Nothing was written.$'
+! stdout Cancelled
+stdout '^exit 0$'
+! grep '^  dev' home/.config/coswitch/config.yaml
+! grep '^  staging:' home/.config/coswitch/config.yaml
+terminal zsh script.sh
+stdout '^Wrote ~/.config/coswitch/config.yaml: 5 new contexts, discover settings.$'
+grep '^  dev:' home/.config/coswitch/config.yaml
+grep '^  staging:' home/.config/coswitch/config.yaml
+grep '^    "[0-9]+": \[AdministratorAccess, ReadOnly\] # acme-dev$' home/.config/coswitch/config.yaml
+# Recorded pairs whose contexts were deleted stay absent, even with --yes.
+terminal -tty zsh deleted.sh
+stdout '^Nothing to write: each file already holds what discover found.$'
+! grep '^  staging:' home/.config/coswitch/config.yaml
+
+-- discover.sh --
+id() { AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test aws organizations list-accounts --query "Accounts[?Name=='$1'].Id | [0]" --output text; }
+cat >> ~/.aws/config <<INI
+
+[profile dev-admin]
+sso_session = acme
+sso_account_id = $(id acme-dev)
+sso_role_name = AdministratorAccess
+
+[profile staging-admin]
+sso_session = acme
+sso_account_id = $(id acme-staging)
+sso_role_name = AdministratorAccess
+INI
+coswitch discover --session acme
+echo "exit $?"
+-- script.sh --
+coswitch discover --session acme
+-- deleted.sh --
+sed '/^  staging:$/,/^      profile: /d' ~/.config/coswitch/config.yaml > edited.yaml
+cp edited.yaml ~/.config/coswitch/config.yaml
+coswitch discover --session acme --yes
+-- home/.config/coswitch/config.yaml --
+contexts:
+  local:
+    aws: {profile: local}

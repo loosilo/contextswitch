@@ -1,0 +1,11 @@
+# A shell the tests start never stops to ask a question of its own. Ubuntu's /etc/zsh/zshrc runs
+# compinit, which asks whether to ignore insecure directories when the runner's zsh directories are
+# group-writable, and nobody is there to answer.
+terminal -tty zsh fresh.sh
+stdout 'interactive shell started'
+
+-- fresh.sh --
+export ZDOTDIR="$WORK/fresh"
+mkdir -p "$ZDOTDIR"
+: > "$ZDOTDIR/.zshrc"
+zsh -i -c 'echo interactive shell started'

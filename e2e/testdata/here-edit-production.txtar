@@ -1,0 +1,29 @@
+# An alias can hide a production account in its name, but never bypass its guard.
+env TERMINAL_COLUMNS=60
+cp aws-config home/.aws/config
+terminal -tty zsh declined.sh 'new' '=+' 'What do you call it?' 'live-declined' 'enter fill' '={enter}' 'Which AWS role?' '=live' 'harbor-prod' '={down}{enter}{down}{down}{down}{enter}' 'Reason (empty to cancel):' ' '
+stdout 'live-declined asks why before switching'
+stdout '^== rc=2 context= profile=$'
+! stdout 'Switched to'
+grep 'confirm: true' home/.config/coswitch/config.yaml
+
+# Giving a reason permits the switch, and the saved context stays guarded.
+terminal -tty zsh accepted.sh 'new' '=+' 'What do you call it?' 'live-accepted' 'enter fill' '={enter}' 'Which AWS role?' '=live' 'harbor-prod' '={down}{enter}{down}{down}{down}{enter}' 'Reason (empty to cancel):' 'checking production guard'
+stdout 'live-accepted asks why before switching'
+stdout '^== rc=0 context=live-accepted profile=live$'
+grep '"context":"live-accepted".*"reason":"checking production guard"' home/.local/state/coswitch/history.jsonl
+
+-- declined.sh --
+coswitch; rc=$?
+echo; echo "== rc=$rc context=$COSWITCH_CONTEXT profile=$AWS_PROFILE"
+-- accepted.sh --
+coswitch; rc=$?
+echo; echo "== rc=$rc context=$COSWITCH_CONTEXT profile=$AWS_PROFILE"
+-- home/.config/coswitch/config.yaml --
+contexts: {}
+-- aws-config --
+[profile live]
+# account: harbor-prod
+sso_account_id = 111122223333
+sso_role_name = ReadOnly
+region = eu-west-1

@@ -1,0 +1,67 @@
+# A terminal file that cannot be removed is not reported as removed: off, use, back and reset say what is
+# left, change the variables all the same, exit 1, and print a command that removes it.
+terminal zsh left.sh
+stdout -count=6 '^coswitch: could not remove ~/\.local/state/coswitch/kube/\$\$\.yaml: permission denied; it is still there$'
+stdout -count=6 '^remove it with `chmod u\+w ~/\.local/state/coswitch/kube && rm ~/\.local/state/coswitch/kube/\$\$\.yaml`$'
+! stdout 'removed, nothing needs it now'
+! stdout 'could not be restored'
+stdout '^== off rc=1 var=unset kubeconfig=unset removed$'
+stdout '^== use rc=1 var=noctl kubeconfig=unset removed$'
+stdout '^== back rc=1 var=unset kubeconfig=unset removed$'
+stdout '^== reset rc=1 var=noctl kubeconfig=unset removed$'
+# an expiry goes back to what came before, rather than switching coswitch off
+stdout '^== expired rc=1 var=noctl kubeconfig=unset removed$'
+stdout '^use  noctl$'
+# a folder that cannot even be listed, or looked into
+stdout '^== mode-100 rc=1 var=unset kubeconfig=unset removed$'
+stdout '^remove it with `chmod u\+w ~/\.local/state/coswitch/kube && rm ~/\.local/state/coswitch/kube/\$\$\.yaml`$'
+stdout '^== mode-000 rc=1 var=unset kubeconfig=unset removed$'
+stdout '^coswitch: could not remove ~/\.local/state/coswitch/kube/\$\$\.yaml: permission denied; it may still be there$'
+# bash prints and does the same
+cp stdout zsh.out
+rm home/.local/state
+terminal bash left.sh
+cmp stdout zsh.out
+
+-- left.sh --
+dir=$HOME/.local/state/coswitch/kube
+# runs a command with the folder read-only, then pastes the command it printed
+locked() {
+  what=$1 mode=$2; shift 2
+  chmod "$mode" "$dir"
+  "$@" > "$WORK/out" 2>&1; rc=$?
+  cat "$WORK/out"
+  var=${VAR-unset} kc=${KUBECONFIG-unset}
+  eval "$(sed -n 's/^remove it with `\(.*\)`$/\1/p' "$WORK/out")"
+  chmod 700 "$dir"
+  left=removed
+  [ -z "$(ls "$dir")" ] || left=left
+  echo "== $what rc=$rc var=$var kubeconfig=$kc $left"
+}
+coswitch use base >/dev/null 2>&1
+locked off 500 coswitch off
+coswitch use base >/dev/null 2>&1
+locked use 500 coswitch use noctl
+coswitch history | cut -c15-
+coswitch off >/dev/null 2>&1
+coswitch use base >/dev/null 2>&1
+locked back 500 coswitch back
+coswitch use noctl >/dev/null 2>&1
+coswitch set kubectl=true >/dev/null 2>&1
+locked reset 500 coswitch reset
+coswitch off >/dev/null 2>&1
+coswitch use noctl >/dev/null 2>&1
+coswitch use base >/dev/null 2>&1
+locked expired 500 coswitch back --expired
+coswitch off >/dev/null 2>&1
+coswitch use base >/dev/null 2>&1
+locked mode-100 100 coswitch off
+coswitch use base >/dev/null 2>&1
+locked mode-000 000 coswitch off
+-- home/.config/coswitch/config.yaml --
+contexts:
+  base:
+    env: {VAR: base}
+  noctl:
+    kubernetes: {kubectl: false}
+    env: {VAR: noctl}

@@ -1,0 +1,33 @@
+# A person who pasted the README's line must not get a second eval.
+terminal zsh readme.sh
+stdout 'coswitch line already present'
+stdout 'README line preserved byte-for-byte'
+terminal bash readme.sh
+stdout 'coswitch line already present'
+stdout 'README line preserved byte-for-byte'
+
+-- readme.sh --
+set -e
+if [ -n "$ZSH_VERSION" ]; then shell=zsh; else shell=bash; fi
+export HOME="$WORK/readme-$shell" ZDOTDIR="$WORK/readme-$shell" XDG_STATE_HOME="$WORK/readme-$shell/state" SHELL=/bin/$shell
+export AWS_CONFIG_FILE="$HOME/.aws/config"
+mkdir -p "$HOME"
+export RC="$HOME/.${shell}rc"
+printf 'eval "$(coswitch init %s)"' "$shell" > "$RC"
+cp "$RC" "$HOME/original"
+"$shell" -i "$WORK/readme-session.sh"
+
+-- readme-session.sh --
+set -e
+coswitch init </dev/null
+coswitch init </dev/null
+cmp "$RC" "$HOME/original"
+# With no SSO configuration, doctor fails only its dependency/sign-in checks.
+coswitch doctor > "$HOME/report" && exit 9 || [ "$?" = 1 ]
+cat "$HOME/report"
+grep '^ok .*coswitch function loaded in this shell' "$HOME/report"
+grep '^ok .*has the coswitch line' "$HOME/report"
+grep '^! .*no AWS SSO sessions configured' "$HOME/report"
+coswitch init --uninstall
+cmp "$RC" "$HOME/original"
+printf 'README line preserved byte-for-byte\n'

@@ -2,12 +2,17 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
 )
 
 func (a *app) paint(code, s string) string {
@@ -18,6 +23,12 @@ func (a *app) paint(code, s string) string {
 }
 
 func (a *app) dim(s string) string { return a.paint("2", s) }
+
+func (a *app) printLines(lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(a.stderr, line)
+	}
+}
 
 // printChanges prints one line per variable and file that changed, each with the setting behind it.
 // Variables one setting sets to the same value (AWS_REGION and AWS_DEFAULT_REGION) share a line.
@@ -40,13 +51,22 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		names[len(shown)] = []string{c.Name}
 		shown = append(shown, c)
 	}
+	restoringKube := false
 	for i, c := range shown {
 		from := a.source(p, c.From)
 		line := a.changeLine(c, strings.Join(names[i], ", "))
+		if to, ok := a.kubeRestore(p, c); ok {
+			restoringKube = true
+			mark := a.paint("33", "~")
+			if c.New == nil {
+				mark = a.paint("31", "-")
+			}
+			line, from = mark+" "+strings.Join(names[i], ", ")+" back to "+to, ""
+		}
 		if c.Name == "PATH" && len(c.Added)+len(c.Removed) == 0 && len(p.effect.Path) > 0 {
 			var first []string
-			for _, d := range p.effect.Path {
-				first = append(first, a.short(d.Path))
+			for _, d := range p.dirs() {
+				first = append(first, a.short(shownDir(d)))
 			}
 			line = a.paint("33", "~") + " PATH puts " + strings.Join(first, " ") + " first again"
 		}
@@ -56,6 +76,19 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		rows = append(rows, [2]string{line, from})
 	}
 	for _, f := range files {
+		// Removing this terminal's kubeconfig is part of going back, said on the KUBECONFIG line.
+		if f.removed && restoringKube && f.Path == (plugins.Kubernetes{}).Kubeconfig(p.input) {
+			continue
+		}
+		if a.width > 0 && !f.removed {
+			marker := a.paint("33", "~")
+			if f.created {
+				marker = a.paint("32", "+")
+			}
+			rows = append(rows, [2]string{marker + " " + a.short(f.Path), f.From},
+				[2]string{"  " + f.About, ""})
+			continue
+		}
 		switch {
 		case f.removed:
 			rows = append(rows, [2]string{a.paint("31", "-") + " " + a.short(f.Path), "removed, nothing needs it now"})
@@ -65,6 +98,13 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 			rows = append(rows, [2]string{a.paint("33", "~") + " " + a.short(f.Path) + ": " + f.About, f.From})
 		}
 	}
+	if p.cd != nil {
+		line := a.paint("33", "~") + " cd " + a.short(p.cd.to)
+		if p.cd.was != "" {
+			line += " (was " + a.short(p.cd.was) + ")"
+		}
+		rows = append(rows, [2]string{line, "folder of " + p.cd.of})
+	}
 	if len(rows) == 0 {
 		fmt.Fprintln(a.stderr, "  No variable or file changed.")
 	}
@@ -72,6 +112,23 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 	for _, c := range p.effect.Conflicts {
 		fmt.Fprintln(a.stderr, "  note: "+c)
 	}
+}
+
+// kubeRestore says where kubectl goes back to when c drops this terminal's own kubeconfig from
+// KUBECONFIG: ~/.kube/config, or the value the terminal had before coswitch.
+func (a *app) kubeRestore(p *plan, c terminal.Change) (to string, ok bool) {
+	if c.Name != "KUBECONFIG" || c.From != "" || c.Old == nil || p.input == nil {
+		return "", false
+	}
+	own := (plugins.Kubernetes{}).Kubeconfig(p.input)
+	if *c.Old != own && !strings.HasPrefix(*c.Old, own+string(os.PathListSeparator)) {
+		return "", false
+	}
+	to = a.short(filepath.Join(a.home, ".kube", "config"))
+	if c.New != nil && *c.New != "" {
+		to = a.shortValue(*c.New)
+	}
+	return to, true
 }
 
 // sameAs is the index of the change in shown that c can share a line with: the same setting moving
@@ -92,11 +149,14 @@ func sameAs(shown []terminal.Change, c terminal.Change) int {
 func (a *app) changeLine(c terminal.Change, name string) string {
 	if c.Name == "PATH" {
 		var parts []string
+		say := func(d string) string {
+			return a.short(shownDir(terminal.Dir{Path: d, Secret: slices.Contains(c.Hidden, d)}))
+		}
 		for _, d := range c.Added {
-			parts = append(parts, "+"+a.short(d))
+			parts = append(parts, "+"+say(d))
 		}
 		for _, d := range c.Removed {
-			parts = append(parts, "-"+a.short(d))
+			parts = append(parts, "-"+say(d))
 		}
 		if len(parts) == 0 {
 			parts = []string{"reordered"}
@@ -123,14 +183,26 @@ func (a *app) source(p *plan, from string) string {
 	if from == "" {
 		return "as before coswitch"
 	}
+	if from == "kubernetes.context" && p.context != nil && !hasSection(p.raw, "kubernetes") {
+		return "this context has no kubectl lane" // nothing in it is called kubernetes.context
+	}
 	s := from
-	if raw := p.raw[from]; len(config.Refs(raw)) > 0 {
+	if raw := a.shown(p.raw, from); raw != mask && len(config.Refs(raw)) > 0 {
 		s += " = " + raw
 	}
 	if note := p.effect.Notes[from]; note != "" {
 		s += ", " + note
 	}
 	return s
+}
+
+func hasSection(s config.Settings, plugin string) bool {
+	for key := range s {
+		if strings.HasPrefix(key, plugin+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // pathSource names the settings that put directories first on PATH.
@@ -165,7 +237,7 @@ func (a *app) columns(rows [][2]string) {
 	const alignedUpTo = 56
 	width := 0
 	for _, r := range rows {
-		if w := visible(r[0]); w > width && w <= alignedUpTo {
+		if w := visible(r[0]); r[1] != "" && w > width && w <= alignedUpTo {
 			width = w
 		}
 	}
@@ -176,7 +248,8 @@ func (a *app) columns(rows [][2]string) {
 			continue
 		}
 		at := 2 + max(width, visible(r[0])) + 3
-		if a.width == 0 || at+visible(r[1]) <= a.width {
+		wrapped := strings.Contains(r[1], "\n") // already broken into lines: they go below
+		if !wrapped && (a.width == 0 || at+visible(r[1]) <= a.width) {
 			if r[0] == "" { // a second line for the row above
 				left = ""
 			}
@@ -186,7 +259,9 @@ func (a *app) columns(rows [][2]string) {
 		if r[0] != "" {
 			a.reportLine(left)
 		}
-		a.reportLine("    " + a.dim(r[1]))
+		for _, line := range strings.Split(r[1], "\n") {
+			a.reportLine("    " + a.dim(line))
+		}
 	}
 }
 
@@ -225,4 +300,103 @@ func describe(f terminal.Frame) string {
 		return "no context, with changes"
 	}
 	return "nothing (coswitch off)"
+}
+
+// fit breaks a line at its spaces to the terminal's width, so a long context name does not make the
+// terminal wrap it in the middle of a word. Where output is not read in a terminal it is left whole.
+func (a *app) fit(s string) string {
+	if a.width <= 0 {
+		return s
+	}
+	return wrapWords(s, a.width)
+}
+
+// printReport prints the lanes, one line each in the screen's own words, and where the old value does
+// not fit on the line, under it. Nothing is wider than the terminal.
+func (a *app) printReport(r *hereReport, notes []string) {
+	width := 80
+	if a.width > 0 {
+		width = min(a.width, 80)
+	}
+	title := a.paint("1", r.title)
+	if r.production {
+		if visible(title)+len("  production") > width {
+			title = ansi.Truncate(title, width, "…") + "\n  " + a.paint("31", "production")
+		} else {
+			title += a.paint("31", "  production")
+		}
+	} else {
+		title = ansi.Truncate(title, width, "…")
+	}
+	fmt.Fprintln(a.stderr, title)
+	labelW := 11 // from ordinary names: one long variable name overhangs its own line, not every line
+	for _, l := range r.lanes {
+		if len(l.Label) <= 16 { // the settings' own names; a longer variable overhangs
+			labelW = max(labelW, len(l.Label)+2)
+		}
+	}
+	for _, l := range r.lanes {
+		value := l.Value
+		if value == "" {
+			value = a.dim(l.DisplayValue())
+		}
+		line := "  " + l.Label + strings.Repeat(" ", max(2, labelW-len(l.Label)))
+		var roleBelow string
+		if l.Role != "" {
+			role := a.dim(l.Role)
+			if r.production && visible(line+value+"  "+role) > width {
+				roleBelow = ansi.Truncate(strings.Repeat(" ", 2+labelW)+role, width, "…")
+			} else {
+				value += "  " + role
+			}
+		}
+		line += ansi.Truncate(value, max(1, width-visible(line)), "…")
+		var below string
+		if l.Was != "" {
+			was := a.dim("was " + l.Was)
+			if roleBelow == "" && visible(line)+2+visible(was) <= width {
+				line += "  " + was
+			} else {
+				below = ansi.Truncate(strings.Repeat(" ", 2+labelW)+was, width, "…")
+			}
+		}
+		// How long the AWS sign-in lasts, as the screen shows it beside the lane.
+		var left string
+		if l.Label == "AWS" && strings.HasSuffix(l.Note, " left") {
+			left = a.dim(l.Note)
+			if roleBelow == "" && below == "" && visible(line)+2+visible(left) <= width {
+				line, left = line+"  "+left, ""
+			}
+		}
+		fmt.Fprintln(a.stderr, line)
+		if roleBelow != "" {
+			fmt.Fprintln(a.stderr, roleBelow)
+		}
+		if below != "" {
+			fmt.Fprintln(a.stderr, below)
+		}
+		if left != "" {
+			fmt.Fprintln(a.stderr, strings.Repeat(" ", 2+labelW)+left)
+		}
+	}
+	for _, note := range notes {
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, width-2), "\n", "\n  "))
+	}
+}
+
+// hereReport is what is printed when Here ends in a switch: the lanes as the screen showed them, each with
+// what it was when it changed.
+type hereReport struct {
+	title      string
+	production bool
+	lanes      []ui.HereLane
+	again      []string // what a switch to the context the terminal has already set right
+	repair     bool     // it is such a switch, so the files it rewrites are told too
+}
+
+func hereReportFor(title string, t ui.HereTerminal) *hereReport {
+	if t.Problem != "" {
+		return nil
+	}
+	return &hereReport{title: title, production: t.Production, lanes: t.Lanes}
 }

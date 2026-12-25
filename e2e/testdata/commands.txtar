@@ -1,0 +1,46 @@
+# Leaving Here, which a bare `use` opens, must leave the shell alone and return 2.
+terminal -tty zsh cancel.sh '/ find' '={esc}'
+stdout 'cancel status 2'
+stdout 'context staging'
+# Suggestions and previews work through the real shell function.
+terminal zsh preview.sh
+stdout '^coswitch: unknown command "shw"; did you mean `coswitch show`\?$'
+stdout '^coswitch: no context "stagign" in ~/\.config/coswitch/config\.yaml\. Did you mean staging\?$'
+stdout '^prefix status 0$'
+stdout '^Switched to staging$'
+stdout 'Would save'
+stdout 'preview status 0'
+cmp home/.config/coswitch/config.yaml original.yaml
+
+# With no context and nothing changed, save does not suggest a command that would then fail.
+terminal zsh nothing.sh
+stdout -count=2 '^coswitch: this terminal has no context and nothing changed here, so there is nothing to save yet\nchange something with `coswitch set` first, or add a context with `coswitch edit`$'
+stdout -count=2 '^exit 1$'
+! stdout 'Save these changes'
+
+-- cancel.sh --
+coswitch use staging
+coswitch use
+echo "cancel status $?"
+echo "context $COSWITCH_CONTEXT"
+-- nothing.sh --
+coswitch save
+echo "exit $?"
+coswitch save --yes acme-dev-payments
+echo "exit $?"
+-- preview.sh --
+coswitch shw
+coswitch use stagign
+coswitch use stagin
+echo "prefix status $?"
+coswitch set A=new
+coswitch save --dry-run
+echo "preview status $?"
+-- original.yaml --
+contexts:
+  staging:
+    env: {A: old}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  staging:
+    env: {A: old}

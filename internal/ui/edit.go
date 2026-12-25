@@ -395,7 +395,11 @@ func holdsSecret(name, value string) bool {
 	if value == "" {
 		return false
 	}
-	for _, word := range strings.Split(strings.ToUpper(name), "_") {
+	words := strings.Split(strings.ToUpper(name), "_")
+	if plugins.NamesNoSecret(name) {
+		words = nil // the value can still give it away
+	}
+	for _, word := range words {
 		if slices.Contains(secretWords, word) || strings.Contains(word, "PASS") || strings.Contains(word, "PWD") || strings.Contains(word, "CRED") ||
 			strings.HasSuffix(word, "KEY") || strings.HasPrefix(word, "KEY") || strings.HasSuffix(word, "AUTH") {
 			return true // DBPASS and MASTERKEY as well: to ask about a MONKEY costs one key

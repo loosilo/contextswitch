@@ -13,6 +13,11 @@ Every release of coswitch, newest first. The format follows
   followed is named when you switch.
 - A wildcard in an `Include` no longer takes hidden files, such as `.DS_Store`, into the copy git reads.
 - `GIT_ASKPASS` and `SSH_ASKPASS` are shown: they name a program, not a password.
+- MySQL's `MYSQL_PWD` was printed as it is; it is now masked, as is any name ending in `PWD` apart from
+  `PWD` and `OLDPWD` themselves.
+- So are other tools' secrets: names ending in `_KEY`, `_AUTH`, `_PAT` or `_SAS` (but not key files such as
+  `VAULT_CLIENT_KEY`), `TS_AUTHKEY`, `AZURE_STORAGE_CONNECTION_STRING`, `DOCKER_AUTH_CONFIG`, `BW_SESSION`
+  and `OP_SESSION`.
 
 ## [0.2.0] - 2026-12-25
 

@@ -617,3 +617,17 @@ func TestOnlyAValueThatLooksSecretIsAskedAbout(t *testing.T) {
 		t.Fatalf("a secret would be saved in the file: mode %q", m.mode)
 	}
 }
+
+// The form asks about what the display masks, and not about a folder, a program or a key file.
+func TestTheFormAndTheDisplayAgreeOnNames(t *testing.T) {
+	for typed, secret := range map[string]bool{
+		"MYSQL_PWD=sunshine": true, "COMPOSER_AUTH=sunshine": true, "AZURE_ACCOUNT_SAS=sunshine": true, "GITHUB_PAT=sunshine": true,
+		"PWD=/srv/shop": false, "OLDPWD=/srv": false, "GIT_ASKPASS=/usr/bin/ask": false, "SSH_ASKPASS=/usr/bin/ask": false,
+		"GIT_SSL_KEY=~/tls/client.pem": false, "VAULT_CLIENT_KEY=~/tls/client.pem": false, "ETCDCTL_KEY=~/tls/client.pem": false,
+	} {
+		name, value, _ := strings.Cut(typed, "=")
+		if got := holdsSecret(name, value); got != secret {
+			t.Errorf("%s asked about: %v", typed, got)
+		}
+	}
+}

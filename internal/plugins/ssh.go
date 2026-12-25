@@ -20,13 +20,17 @@ var namesKey = []string{"identityfile", "certificatefile", "pkcs11provider"}
 
 // sshCommand is ssh with one key and no other. When ~/.ssh/config, or the machine's, names keys, ssh reads
 // a copy without them, kept for this terminal; everything else there still holds. notes say which lines
-// could not be followed.
+// could not be followed. A config that includes deeper than ssh goes gets no copy: ssh reads it, and
+// refuses it.
 func sshCommand(in *Input, key string) (command string, copies []File, notes []string) {
 	command = "ssh -i " + terminal.Quote(key) + " -o IdentitiesOnly=yes"
 	c := sshCopy{in: in}
 	mine, _ := c.without(filepath.Join(in.World.Home, ".ssh", "config"), 0)
 	machine := "/etc/ssh/ssh_config"
 	machines, changed := c.without(machine, 0)
+	if c.refused != "" {
+		return command, nil, []string{"ssh refuses " + c.refused + ": too many recursive includes"}
+	}
 	if !c.keys {
 		return command, nil, c.notes
 	}
@@ -43,6 +47,8 @@ type sshCopy struct {
 	files []File
 	keys  bool // a line that names a key was left out
 	notes []string
+	// refused is the config ssh would not read, for including too deep; nothing more is read then.
+	refused string
 }
 
 var sshLine = regexp.MustCompile(`^(\s*)"?([A-Za-z0-9]+)"?(?:\s*=\s*|\s+)(.*?)\s*$`)
@@ -50,8 +56,19 @@ var sshLine = regexp.MustCompile(`^(\s*)"?([A-Za-z0-9]+)"?(?:\s*=\s*|\s+)(.*?)\s
 // without is a config without the keys it names, and whether that differs from the file. A file it includes
 // is included from the same place, so that it holds under the same Host or Match.
 func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
+	if depth > 16 { // as deep as ssh goes
+		c.refused = "~/.ssh/config"
+		if strings.HasPrefix(path, "/etc/") {
+			c.refused = "/etc/ssh/ssh_config"
+		}
+	}
+	// One file too deep and ssh gives up on all of it. Reading on would take 3^17 ways through a config
+	// that includes itself three times.
+	if c.refused != "" {
+		return "", false
+	}
 	b, err := os.ReadFile(path)
-	if err != nil || depth > 16 { // as deep as ssh goes
+	if err != nil {
 		return "", false
 	}
 	var out []string
@@ -144,7 +161,7 @@ func sshArgs(value string) (args []string, ok bool) {
 	return args, quote == 0
 }
 
-// pattern is what an Include's word matches, for filepath.Glob. It is not followed when only ssh can
+// pattern is what an Include's word matches, for glob. It is not followed when only ssh can
 // say: a ${VARIABLE} or a %token, a home nobody here knows, brackets that are more than a plain set, or a
 // wildcard such as .* that takes . and .. as well.
 func (c *sshCopy) pattern(from, arg string) (pattern string, followed bool) {
@@ -251,7 +268,7 @@ func takesDots(pattern string) bool {
 	})
 }
 
-// plainSet is a [set] that means the same to filepath.Glob as to the glob(3) of any ssh: letters, digits,
+// plainSet is a [set] that means the same to filepath.Match as to the glob(3) of any ssh: letters, digits,
 // _ and ., ranges of them, and ! to negate. ^, a ] or - on its own and [[:classes:]] do not.
 var plainSet = regexp.MustCompile(`^\[!?([A-Za-z0-9_.](-[A-Za-z0-9_.])?)+\]`)
 

@@ -21,6 +21,13 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is not on main, and releases are cut from main only. Delete the tag and tag a commit of main."
             exit 1
           fi
+      - name: Require release notes for a release tag
+        run: |
+          notes=".github/release-notes/$GITHUB_REF_NAME.md"
+          if [[ "$GITHUB_REF_NAME" != *-* && ! -f "$notes" ]]; then
+            echo "::error::$notes is missing: add the release notes for $GITHUB_REF_NAME, then move the tag" >&2
+            exit 1
+          fi
   ci:
     needs: from-main
     uses: ./.github/workflows/ci.yml
@@ -61,8 +68,14 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           flags=()
+          notes=".github/release-notes/$TAG.md"
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" dist/* --verify-tag --draft "${flags[@]}" --title "$TAG" --notes 'Binaries for macOS and Linux. Verify a download with: gh attestation verify FILE --repo loosilo/contextswitch'
+          if [[ -f "$notes" ]]; then
+            flags+=(--notes-file "$notes")
+          else
+            flags+=(--notes 'Binaries for macOS and Linux. Verify a download with: gh attestation verify FILE --repo loosilo/contextswitch')
+          fi
+          gh release create "$TAG" dist/* --verify-tag --draft "${flags[@]}" --title "$TAG"
   install:
     needs: draft
     # GitHub only exposes drafts to tokens with push access.

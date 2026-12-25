@@ -15,18 +15,19 @@ import (
 type Run func(args ...string) ([]byte, error)
 
 // CLI runs the real aws command.
-func CLI(args ...string) ([]byte, error) { return cli(nil, args...) }
+func CLI(args ...string) ([]byte, error) { return cli(nil, args) }
 
 // CLIWith runs the real aws command with configFile in place of ~/.aws/config.
 func CLIWith(configFile string) Run {
 	return func(args ...string) ([]byte, error) {
-		return cli(append(os.Environ(), "AWS_CONFIG_FILE="+configFile), args...)
+		return cli([]string{"AWS_CONFIG_FILE=" + configFile}, args)
 	}
 }
 
-func cli(env []string, args ...string) ([]byte, error) {
+func cli(env, args []string) ([]byte, error) {
 	cmd := exec.Command("aws", append(args, "--output", "json")...)
-	cmd.Env = env
+	// --output does not cover errors: a cli_error_format of json or table would replace the text read below.
+	cmd.Env = append(append(os.Environ(), env...), "AWS_CLI_ERROR_FORMAT=enhanced")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -35,10 +36,23 @@ func cli(env []string, args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		lines := strings.Split(msg, "\n")
-		return nil, fmt.Errorf("aws %s %s: %s", args[0], args[1], strings.TrimSpace(lines[len(lines)-1]))
+		return nil, fmt.Errorf("aws %s %s: %s", args[0], args[1], errorLine(msg))
 	}
 	return out, nil
+}
+
+// errorLine picks the line of the CLI's error output that names the cause. AWS's own answer can be
+// followed by "Additional error details"; anything else ends with its cause.
+func errorLine(msg string) string {
+	lines := strings.Split(msg, "\n")
+	line := lines[len(lines)-1]
+	for _, l := range lines {
+		if strings.Contains(l, "An error occurred (") {
+			line = l
+			break
+		}
+	}
+	return strings.TrimPrefix(strings.TrimSpace(line), "aws: [ERROR]: ")
 }
 
 type Account struct {

@@ -87,3 +87,24 @@ func TestAskpassIsShownAndSecretsStayMasked(t *testing.T) {
 		}
 	}
 }
+
+// Variables whose tool says they hold a password, token or key, and the ones beside them that do not.
+func TestToolsOwnSecretVariablesAreMasked(t *testing.T) {
+	for _, name := range []string{"MYSQL_PWD", "env.MYSQL_PWD", "DB_PWD", "REDISCLI_AUTH", "COMPOSER_AUTH", "CONSUL_HTTP_AUTH",
+		"NOMAD_HTTP_AUTH", "npm_config__auth", "DOCKER_AUTH_CONFIG", "AZURE_STORAGE_KEY", "AZURE_STORAGE_CONNECTION_STRING",
+		"AZURE_DEVOPS_EXT_PAT", "GITHUB_PAT", "AZURE_ACCOUNT_KEY", "AZURE_ACCOUNT_SAS", "B2_ACCOUNT_KEY", "B2_APPLICATION_KEY",
+		"ST_KEY", "RAILS_MASTER_KEY", "SOPS_AGE_KEY", "TS_AUTHKEY", "BW_SESSION", "OP_SESSION", "OP_SESSION_acme",
+		"SECRET_CLIENT_KEY", "git.pwd"} {
+		if !plugins.LooksSecret(name) {
+			t.Errorf("%s is shown", name)
+		}
+	}
+	for _, name := range []string{"PWD", "OLDPWD", "env.PWD", "env.OLDPWD", "GIT_ASKPASS", "SSH_ASKPASS",
+		"GIT_SSL_KEY", "VAULT_CLIENT_KEY", "CONSUL_CLIENT_KEY", "NOMAD_CLIENT_KEY", "ETCDCTL_KEY", "NATS_KEY",
+		"git.ssh_key", "ssh_key", "signing_key", "git.signing_key", "SSH_AUTH_SOCK", "XAUTHORITY", "PATH", "GIT_CONFIG_KEY_0",
+		"SOPS_AGE_KEY_FILE", "DESKTOP_SESSION", "MONKEY"} {
+		if plugins.LooksSecret(name) {
+			t.Errorf("%s is masked", name)
+		}
+	}
+}

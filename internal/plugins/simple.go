@@ -35,21 +35,46 @@ func (Env) Apply(in *Input, out *Effect) error {
 // LooksSecret says whether a variable's name suggests its value is a secret: coswitch then masks it
 // when shown, and keeps only a hash of it in the terminal's state.
 func LooksSecret(name string) bool {
+	bare := strings.TrimPrefix(name, "env.")
 	// The two programs git and ssh run to ask for a password are not one. Named exactly: anything else
 	// with ASKPASS in it may be.
 	if base := name[strings.LastIndex(name, ".")+1:]; base == "GIT_ASKPASS" || base == "SSH_ASKPASS" {
 		return false
 	}
-	n := strings.ToUpper(name)
-	for _, w := range []string{"SECRET", "PASSWORD", "PASSWD", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL"} {
+	n := strings.ToUpper(bare)
+	for _, w := range []string{"SECRET", "PASSWORD", "PASSWD", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL", "CONNECTION_STRING"} {
 		if strings.Contains(n, w) {
 			return true
 		}
 	}
-	return slices.ContainsFunc(strings.Split(n, "_"), func(word string) bool {
+	// Bitwarden's and 1Password's session tokens, and Docker's registry sign-ins, follow no rule.
+	if n == "BW_SESSION" || n == "DOCKER_AUTH_CONFIG" || n == "OP_SESSION" || strings.HasPrefix(n, "OP_SESSION_") {
+		return true
+	}
+	words := strings.Split(n, "_")
+	switch words[len(words)-1] {
+	case "AUTH", "AUTHKEY", "PAT", "SAS":
+		return true
+	case "KEY":
+		// In capitals only: ssh_key and signing_key are settings, and name a file.
+		if bare == n && !namesKeyFile(n) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(words, func(word string) bool {
 		return strings.HasPrefix(word, "PASS") && word != "PASSENGER" || strings.HasSuffix(word, "PASS") && word != "COMPASS" && word != "BYPASS" ||
-			strings.HasSuffix(word, "PWD") && word != "PWD" && word != "OLDPWD"
+			strings.HasSuffix(word, "PWD") && word != "OLDPWD" && n != "PWD"
 	})
+}
+
+// namesKeyFile says whether a variable ending in _KEY is one whose tool reads a file's path from it.
+func namesKeyFile(name string) bool {
+	return strings.HasSuffix(name, "_CLIENT_KEY") || strings.HasSuffix(name, "_SSL_KEY") || name == "ETCDCTL_KEY" || name == "NATS_KEY"
+}
+
+// NamesNoSecret says whether a variable is known by name to hold a folder, a program or a file.
+func NamesNoSecret(name string) bool {
+	return name == "PWD" || name == "OLDPWD" || name == "GIT_ASKPASS" || name == "SSH_ASKPASS" || namesKeyFile(name)
 }
 
 // Secrets sets variables from the system keychain. The config only names the item.

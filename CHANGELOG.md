@@ -11,6 +11,7 @@ Every release of coswitch, newest first. The format follows
 - With an `ssh_key`, an `Include` in your ssh config written with quotes or a backslash is no longer lost,
   and one with `%` or `$` in its comment no longer keeps your other keys on offer. A line that cannot be
   followed is named when you switch.
+- A wildcard in an `Include` no longer takes hidden files, such as `.DS_Store`, into the copy git reads.
 - `GIT_ASKPASS` and `SSH_ASKPASS` are shown: they name a program, not a password.
 
 ## [0.2.0] - 2026-12-25

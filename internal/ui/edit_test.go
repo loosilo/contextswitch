@@ -550,3 +550,45 @@ func TestEditFieldShowsAMaskOnlyOverAValue(t *testing.T) {
 		t.Errorf("typed: %q", got)
 	}
 }
+
+func TestAPlainValueCanBeReadWhileItIsTypedAndASecretCannot(t *testing.T) {
+	for typed, drawn := range map[string]bool{
+		"API_URL=http://localhost:4000": true, "APP_ENV=dev": true,
+		"API_TOKEN=abc": false, "DATABASE_URL=postgres://ada:pw@db/x": false,
+	} {
+		m := newEditor(EditDraft{Name: "local"}, nil)
+		m.width, m.height = 80, 24
+		m.mode, m.input = "variable", typed
+		if got := strings.Contains(m.View().Content, typed); got != drawn {
+			t.Errorf("%s drawn = %v, want %v", typed, got, drawn)
+		}
+	}
+}
+
+func TestAVersionIsTakenAsItIsTyped(t *testing.T) {
+	m := newEditor(EditDraft{Name: "local"}, nil)
+	m.mode, m.pick = "pick", &picker{items: []Item{{Value: "22.12.0"}, {Value: "20.1.0"}}, custom: true}
+	for typed, want := range map[string]string{"22": "22", "22.12.0": "22.12.0", "20.": "20.1.0"} {
+		m.pick.filter = typed
+		m.pick.refilter()
+		m.safePick()
+		m.pick.step(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if m.pick.chosen != want {
+			t.Errorf("typed %s, chose %s, want %s", typed, m.pick.chosen, want)
+		}
+	}
+}
+
+func TestOnlyAValueThatLooksSecretIsAskedAbout(t *testing.T) {
+	m := newEditor(EditDraft{Name: "local"}, nil)
+	m.mode, m.input = "variable", "APP_ENV=dev"
+	editKeys(m, "enter")
+	if m.mode != "" || m.draft.Changes["env.APP_ENV"] != "dev" {
+		t.Fatalf("mode %q, draft %+v", m.mode, m.draft)
+	}
+	m.draft.Values["secrets.PLAIN_NAME"] = "kept" // it is a secret already
+	m.mode, m.input = "variable", "PLAIN_NAME=new"
+	if editKeys(m, "enter"); m.mode != "secret" {
+		t.Fatalf("a secret would be saved in the file: mode %q", m.mode)
+	}
+}

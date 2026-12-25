@@ -38,7 +38,7 @@ func (m *here) partKey(k string) {
 		m.sel = min(len(m.parts)-1, m.sel+1)
 	case "enter":
 		lane := m.parts[m.sel].Label
-		if options := m.data.LaneChoices(lane); len(options) > 0 {
+		if options := m.data.LaneChoices(lane); len(options) > 0 || m.takesTyped(lane) {
 			m.openFind(lane, options)
 		}
 	default:
@@ -50,6 +50,11 @@ func (m *here) partKey(k string) {
 			}
 		}
 	}
+}
+
+func (m *here) takesTyped(lane string) bool {
+	_, ok := m.data.Typed(lane, "x")
+	return ok
 }
 
 func (m *here) partLines(window int) []string {

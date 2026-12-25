@@ -51,7 +51,7 @@ If the first line prints a `PATH` line, add that before the second. Then open a 
 contexts:
   client-a:
     API_URL: https://staging.client-a.test
-    secrets: {DB_PASSWORD: client-a/DB_PASSWORD}   # stays in your keychain
+    secrets: {DB_PASSWORD: client-a/DB_PASSWORD}   # kept in your keychain by: coswitch secret set DB_PASSWORD -c client-a
     git: ada@client-a.example
     node: "22"
     terraform: staging

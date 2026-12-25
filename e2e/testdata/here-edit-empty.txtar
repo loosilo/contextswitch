@@ -2,7 +2,7 @@ env TERMINAL_COLUMNS=60
 cp empty-aws home/.aws/config
 cp empty-kube home/.kube/config
 # Removing the last variable leaves an empty list that can still add a variable.
-terminal -tty zsh remove.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'NAME=value' 'B=two' 'Keep this value secret?' '=n' 'enter add' '={down}{enter}'
+terminal -tty zsh remove.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'NAME=value' 'B=two' 'enter add' '={down}{enter}'
 stdout '^== removed rc=0 a= b=two$'
 grep 'A: null' home/.config/coswitch/config.yaml
 grep 'env: {A: one}' home/.config/coswitch/config.yaml

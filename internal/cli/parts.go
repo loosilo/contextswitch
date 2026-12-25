@@ -326,7 +326,26 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 		out = append(out, l)
 	}
 	for i := range out {
-		out[i].Check = live && !out[i].Off
+		out[i].Check = live && !out[i].Off && !out[i].Missing
+	}
+	return out
+}
+
+// overridden is, for each setting of plan p, the variables in this terminal that its tool listens to first.
+// One the context sets is there on purpose.
+func (a *app) overridden(p *plan) map[string][]string {
+	out := map[string][]string{}
+	for key, value := range p.settings {
+		plugin, name, _ := strings.Cut(key, ".")
+		tool, ok := a.reg.Get(plugin).(plugins.Outranked)
+		if !ok || value == "" {
+			continue
+		}
+		for _, v := range tool.Outranking(name) {
+			if _, there := a.lookup(v); there && !slices.ContainsFunc(p.vars(), func(x terminal.Var) bool { return x.Name == v && x.Value != nil }) {
+				out[key] = append(out[key], v)
+			}
+		}
 	}
 	return out
 }
@@ -338,7 +357,20 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	if plugin == "secrets" {
 		l.Value = mask
 	}
-	if !live || !a.changedOutside(p, key) {
+	if live {
+		if names := a.overridden(p)[key]; len(names) > 0 {
+			l.Off, l.Outranked, l.Unset, l.Ignored = true, names, names, a.reg.Get(plugin).Name()+" may not use this"
+		}
+	}
+	if !live {
+		return l
+	}
+	if !a.changedOutside(p, key) {
+		if c, ok := a.reg.Get(plugin).(plugins.Checker); ok && !l.Off {
+			if why := c.Missing(p.input, name); why != "" {
+				l.Missing, l.Note = true, why
+			}
+		}
 		return l
 	}
 	l.Off, l.Note = true, "changed outside coswitch"

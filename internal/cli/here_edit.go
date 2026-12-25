@@ -58,7 +58,7 @@ func (d *editData) Settings() []ui.EditSetting {
 			if k.Name == plugins.AnyName {
 				continue
 			}
-			s := ui.EditSetting{Key: full(k.Name), Label: reg.Label(full(k.Name)), Ask: k.Ask, Help: k.Help, Example: k.Example, Then: full(k.Then), Secret: k.Secret, Extra: reg.Main(pl) != "" && k.Name != reg.Main(pl)}
+			s := ui.EditSetting{Key: full(k.Name), Label: reg.Label(full(k.Name)), Ask: k.Ask, Help: k.Help, Example: k.Example, Then: full(k.Then), Secret: k.Secret, What: k.Help, Extra: reg.Main(pl) != "" && k.Name != reg.Main(pl)}
 			if k.Name == reg.Main(pl) {
 				s.Help = pl.About() // the part is what a person looks for
 			}

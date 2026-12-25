@@ -4,7 +4,7 @@
 # Variables and PATH. show -v lists what coswitch set, PATH included.
 terminal zsh env.sh
 stdout '^  PATH=~/.pyenv/versions/3.11.9/bin:'
-stdout '^  VISIBLE=plain-value +env.VISIBLE$'
+stdout '^  VISIBLE=plain-value +VISIBLE$'
 stdout '^  AWS_PROFILE=local +aws.profile$'
 stdout '^✗ AWS_PROFILE was changed outside coswitch. `coswitch use ''drift''` sets it again.$'
 stdout '^✗ VISIBLE was changed outside coswitch.'

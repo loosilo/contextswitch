@@ -1,0 +1,124 @@
+# What a person already has keeps its meaning and is never quietly in the way: their plugins' short names, the
+# keys in ~/.ssh/config, a variable their tools listen to before the one a lane sets, a secret in a script.
+chmod 755 home/.config/coswitch/plugins/acme
+chmod 755 home/.config/coswitch/plugins/linear
+
+# a key of theirs keeps its short name when coswitch brings a tool that has one called the same
+terminal zsh names.sh
+stdout '^== s3://shop-prod-1-uploads unset$'
+stdout '^== s3://other-uploads unset$'
+
+# a git identity connects with its key alone, whatever ~/.ssh/config offers, which is otherwise kept
+terminal zsh ssh.sh
+stdout '^== identityfile .*/\.ssh/client-a$'
+! stdout '^== identityfile .*personal'
+stdout '^== hostname git\.client-a\.example$'
+stdout '^== port 2222$'
+stdout '^== user git$'
+stdout '^== plain ssh -i .*/\.ssh/client-a. -o IdentitiesOnly=yes$'
+stdout '^== kept gone$'
+
+# what outranks a lane goes with the switch, comes back after it, and is told when it turns up later
+terminal zsh over.sh
+stdout '^== on unset unset unset$'
+stdout '^  note: unset DOCKER_HOST, CLOUDSDK_CORE_PROJECT, GH_TOKEN$'
+stdout '^  note: docker has no context colima$'
+stdout '^  note: gcloud has no configuration client-a$'
+stdout '^!   context tools: docker has no context colima$'
+stdout '^coswitch: tools is a context; `coswitch use tools` switches to it$'
+stdout '^✗ CLOUDSDK_CORE_PROJECT can override gcloud\.$'
+stdout '^  To fix: unset CLOUDSDK_CORE_PROJECT$'
+stdout '^✗ docker has no context colima$'
+stdout '^== off gh-mine other-prod tcp://mine$'
+stdout '^== named client-a-1$'
+
+# a value a script puts in a variable named like a secret is one, and any other is shown
+terminal zsh secret.sh
+stdout '^== set zz-secret-123$'
+stdout '^== region eu$'
+stdout 'linear.region +eu$'
+! stdout '^[^=].*zz-secret'
+! stderr 'zz-secret'
+! grep 'zz-secret' home/.local/state/coswitch/history.jsonl
+
+# a plugin of theirs whose name coswitch has taken since is named in what stops, with what to do
+terminal zsh taken.sh
+stdout 'your plugin ~/.config/coswitch/plugins/k8s.yaml is not read: .*rename the file, and its name in the contexts that use it$'
+
+-- taken.sh --
+printf 'about: x\nkeys:\n  cluster: {sets: CLUSTER}\n  zone: {sets: ZONE}\n' > ~/.config/coswitch/plugins/k8s.yaml
+printf 'contexts:\n  a:\n    k8s: {cluster: x, zone: y}\n' > ~/.config/coswitch/config.yaml
+coswitch use a
+rm ~/.config/coswitch/plugins/k8s.yaml
+-- names.sh --
+coswitch use shop >/dev/null 2>&1; echo "== $BUCKET ${CLOUDSDK_CORE_PROJECT-unset}"
+coswitch set project=other >/dev/null 2>&1; echo "== $BUCKET ${CLOUDSDK_CORE_PROJECT-unset}"
+-- ssh.sh --
+coswitch use client-a >/dev/null 2>&1
+eval "$GIT_SSH_COMMAND -G work-git" | sed 's/^/== /'
+rm ~/.ssh/config
+coswitch off >/dev/null 2>&1
+[ -z "$(ls ~/.local/state/coswitch/ssh)" ] && echo '== kept gone'
+coswitch use client-a >/dev/null 2>&1
+echo "== plain $GIT_SSH_COMMAND"
+-- over.sh --
+export GH_TOKEN=gh-mine CLOUDSDK_CORE_PROJECT=other-prod DOCKER_HOST=tcp://mine
+coswitch use tools
+echo "== on ${GH_TOKEN-unset} ${CLOUDSDK_CORE_PROJECT-unset} ${DOCKER_HOST-unset}"
+coswitch doctor
+coswitch tools
+export CLOUDSDK_CORE_PROJECT=again
+coswitch show
+unset CLOUDSDK_CORE_PROJECT
+coswitch off >/dev/null 2>&1
+echo "== off $GH_TOKEN $CLOUDSDK_CORE_PROJECT $DOCKER_HOST"
+coswitch use tools gcloud.project=client-a-1 >/dev/null 2>&1; echo "== named $CLOUDSDK_CORE_PROJECT"
+-- secret.sh --
+coswitch use shop >/dev/null 2>&1
+coswitch lane linear zz-secret-123
+coswitch set linear.region=eu
+echo "== set $LINEAR_API_KEY"; echo "== region $LINEAR_REGION"
+coswitch show
+coswitch show --json
+coswitch save lin --yes
+coswitch list --json
+coswitch diff shop lin
+coswitch show lin
+coswitch history
+-- home/.ssh/config --
+Include config.d/*
+Host *
+  IdentityFile ~/.ssh/personal
+  IdentitiesOnly no
+-- home/.ssh/config.d/work --
+Host work-git
+  HostName git.client-a.example
+  Port 2222
+  User git
+  IdentityFile=~/.ssh/personal-two
+-- home/.ssh/client-a --
+not a key
+-- home/.config/gh-a/hosts.yml --
+-- home/.config/coswitch/plugins/acme --
+#!/bin/sh
+case $1 in
+describe) printf 'project\tthe project\n' ;;
+apply) echo "ACME_PROJECT=$COSWITCH_PROJECT" ;;
+esac
+-- home/.config/coswitch/plugins/linear --
+#!/bin/sh
+case $1 in
+describe) printf 'name\tthe key\nregion\twhere\n' ;;
+apply) echo "LINEAR_API_KEY=$COSWITCH_NAME"; echo "LINEAR_REGION=$COSWITCH_REGION" ;;
+esac
+-- home/.config/coswitch/config.yaml --
+contexts:
+  shop:
+    acme: {project: shop-prod-1}
+    BUCKET: s3://${project}-uploads
+  client-a:
+    git: {email: ada@a.example, ssh_key: ~/.ssh/client-a}
+  tools:
+    github: ~/.config/gh-a
+    gcloud: client-a
+    docker: colima

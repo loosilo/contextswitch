@@ -6,7 +6,7 @@
 env NO_COLOR=
 
 # a lane is taken from a context: what Enter brings, with the old value, is shown before it is pressed
-terminal -tty zsh take.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-staging' '={enter}'
+terminal -tty zsh take.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-stagi' '={enter}'
 stdout 'was dev'
 stdout 'Took aws from acme-staging$'
 stdout '^  AWS +staging +was dev$'
@@ -14,13 +14,13 @@ stdout '^== aws=staging kube=dev-cluster env=dev prompt=acme-dev\*$'
 ! stdout 'aws.profile'
 
 # a role is chosen for the lane by hand: nothing else changes, and the context in the file stays as it is
-terminal -tty zsh hand.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
+terminal -tty zsh hand.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-stagi' '={down}' 'by hand' '={enter}'
 stdout 'Switched aws alone$'
 stdout '^== aws=staging kube=dev-cluster env=dev prompt=acme-dev\*$'
 cmp home/.config/coswitch/config.yaml config.before
 
 # the same for kubectl, with its cluster
-terminal -tty zsh cluster.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
+terminal -tty zsh cluster.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=stag' 'from acme-stagi' '={down}' 'by hand' '={enter}'
 stdout 'Switched kubectl alone$'
 stdout '^== aws=dev kube=staging-cluster env=dev prompt=acme-dev\*$'
 
@@ -65,7 +65,7 @@ stdout 'Created context acme-mix in ~/.config/coswitch/config.yaml:$'
 stdout '^  confirm: true \(aws comes from acme-prod, which asks why\)$'
 stdout '^== acme-mix prompt=acme-mix!$'
 grep '^    extends: acme-dev$' home/.config/coswitch/config.yaml
-grep '^      profile: prod$' home/.config/coswitch/config.yaml
+grep '^    aws: prod$' home/.config/coswitch/config.yaml
 grep -count=2 '^    confirm: true$' home/.config/coswitch/config.yaml
 
 # r puts every lane back
@@ -84,14 +84,14 @@ stdout '^== aws=dev kube=harbor-prod/orders env=dev prompt=acme-dev\*!$'
 grep '"command":"lane".*"reason":"checking eks"' home/.local/state/coswitch/history.jsonl
 
 # a terminal with no context can switch a lane by hand and save the mix: no crash, and a context that extends nothing
-terminal -tty zsh solo.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}' 'by hand' '=s' 'Name of the new context' 'solo'
+terminal -tty zsh solo.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-stagi' '={down}' 'by hand' '={enter}' 'by hand' '=s' 'Name of the new context' 'solo'
 stdout 'Created context solo in ~/.config/coswitch/config.yaml:$'
 stdout '^  aws.profile: staging$'
 stdout '^== solo prompt=solo$'
 ! stdout 'panic|goroutine'
 grep -count=1 '^  solo:$' home/.config/coswitch/config.yaml
 ! grep extends solo.txt
-grep '^      profile: staging$' solo.txt
+grep '^    aws: staging$' solo.txt
 
 -- setup.sh --
 cat more-profiles.ini >> ~/.aws/config

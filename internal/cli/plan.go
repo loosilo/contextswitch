@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,7 +23,8 @@ type plan struct {
 	effect   plugins.Effect
 	input    *plugins.Input
 	reg      *plugins.Registry
-	cd       *folderMove // set by a switch that enters the context's folder
+	asIs     func(string) bool // of a quiet plan: whether a value a script was given is in a secret's variable here
+	cd       *folderMove       // set by a switch that enters the context's folder
 }
 
 // folderMove is the terminal going into a context's folder.
@@ -39,6 +41,21 @@ func terminalID() string {
 // planHere works out a frame's effect on this terminal.
 func (a *app) planHere(f terminal.Frame) (*plan, error) {
 	return a.plan(f, a.state.BaseLookup(a.lookup), terminalID())
+}
+
+// inSecretHere says whether a value is in a variable of this terminal that coswitch set and that is named
+// like a secret. When such a variable was changed since, nobody can tell, and the answer is yes.
+func (a *app) inSecretHere(value string) bool {
+	drift := a.state.Drift(a.lookup)
+	for name := range a.state.Applied {
+		if !sensitiveVar(name, a.state.HoldsSecret(name)) || !a.state.Sets(name) {
+			continue
+		}
+		if have, _ := a.lookup(name); slices.Contains(drift, name) || strings.Contains(have, value) {
+			return true
+		}
+	}
+	return false
 }
 
 // planQuiet is planHere for saying what the terminal has: it runs no plugin of the person's and reads
@@ -66,6 +83,9 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		return nil, inContext(f.Context, a.expandError(f, err))
 	}
 	p.settings = s
+	if len(quiet) > 0 && quiet[0] {
+		p.asIs = a.inSecretHere
+	}
 	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
 	p.input.Secret, p.input.Now = p.sensitive, a.inputNow(base)
 	p.input.Owner = func(key string) string { return a.owner(f, key) }

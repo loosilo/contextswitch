@@ -25,7 +25,7 @@ stdout '^Switched to region$'
 stdout '^  AWS +local$'
 stdout '^  kubectl +rancher-desktop'
 stdout '^  namespace +orders'
-stdout '^Changed in this terminal only: env.A_RATHER_LONG_NAME='
+stdout '^Changed in this terminal only: A_RATHER_LONG_NAME='
 
 # Also exercise the actual 96-column screen.
 env TERMINAL_COLUMNS=96

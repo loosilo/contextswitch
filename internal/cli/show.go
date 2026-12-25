@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +130,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	}
 	drift := a.state.Drift(a.lookup)
 	outranked := a.outranked(p)
+	overrides := a.overridden(p)
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
 		if !c.removed {
@@ -142,8 +144,12 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		}
 		out := map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
 			"settings": a.rows(p), "lanes": a.laneRows(p), "drift": append(drift, fileDrift...)}
-		if len(outranked) > 0 {
-			out["outranked"] = outranked
+		if all := slices.Concat(outranked, slices.Concat(slices.Collect(maps.Values(overrides))...)); len(all) > 0 {
+			slices.Sort(all)
+			out["outranked"] = all
+		}
+		if len(p.effect.Missing) > 0 {
+			out["missing"] = p.effect.Missing
 		}
 		return a.json(out)
 	}
@@ -184,7 +190,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		a.columns(rows)
 	}
 	for _, d := range drift {
-		if slices.Contains(outranked, d) && !a.state.Sets(d) {
+		if (slices.Contains(outranked, d) || slices.ContainsFunc(slices.Collect(maps.Values(overrides)), func(names []string) bool { return slices.Contains(names, d) })) && !a.state.Sets(d) {
 			continue // use unsets it rather than setting it again: told below
 		}
 		fmt.Fprintf(a.stderr, "%s %s was changed outside coswitch. `coswitch use %s` sets it again.\n", a.paint("31", "✗"), d, terminal.Quote(f.Context))
@@ -192,7 +198,16 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	for _, d := range fileDrift {
 		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), d)
 	}
+	for _, key := range sortedKeys(p.effect.Missing) {
+		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), p.effect.Missing[key])
+	}
 	a.printOutranked(p, outranked, drift)
+	for _, key := range slices.Sorted(maps.Keys(overrides)) {
+		for _, name := range overrides[key] {
+			fmt.Fprintf(a.stderr, "%s %s can override %s.\n", a.paint("31", "✗"), name, a.reg.Label(key))
+		}
+		fmt.Fprintln(a.stderr, "  To fix: unset "+strings.Join(overrides[key], " "))
+	}
 	return nil
 }
 

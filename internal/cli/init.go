@@ -134,7 +134,7 @@ Nothing runs on cd.`,
 					}
 				}
 				a.bashInitNote(shell)
-				fmt.Fprintln(a.stderr, "Open a new terminal, then run coswitch doctor")
+				fmt.Fprintln(a.stderr, "Open a new terminal and type coswitch. If anything is off, coswitch doctor says what.")
 			}
 			return nil
 		},

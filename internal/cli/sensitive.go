@@ -44,7 +44,7 @@ func sensitive(s config.Settings, key string, reg *plugins.Registry) bool {
 				continue
 			}
 			full, err := reg.Resolve(name)
-			if err == nil && (strings.HasPrefix(full, "secrets.") || reg.LooksSecret(full) || leads(full)) {
+			if err == nil && (strings.HasPrefix(full, "secrets.") || reg.LooksSecret(full) || reg.Leaks(full, s[full]) || leads(full)) {
 				return true
 			}
 		}
@@ -60,10 +60,18 @@ func sensitiveVar(name string, secret bool) bool {
 }
 
 func (a *app) sensitive(s config.Settings, key string) bool {
-	return sensitive(s, key, a.reg)
+	return sensitive(s, key, a.reg) || a.reg.Leaks(key, s[key])
 }
 
-func (p *plan) sensitive(key string) bool { return sensitive(p.raw, key, p.reg) }
+func (p *plan) sensitive(key string) bool {
+	value := p.settings[key]
+	return sensitive(p.raw, key, p.reg) || p.reg.Leaks(key, value) && (p.asIs == nil || p.asIs(value))
+}
+
+// learn finds out what of some settings a script of the person's makes a secret, before they are said.
+func (a *app) learn(s config.Settings) {
+	a.reg.Learn(&plugins.Input{World: a.world}, s)
+}
 
 // shown is setting key of the plan, with its ${...} filled in, as coswitch may show it.
 func (p *plan) shown(key string) string {

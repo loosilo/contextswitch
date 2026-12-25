@@ -2,4 +2,6 @@ about: The database psql and other Postgres tools connect to
 sets: PGSERVICE
 help: "a service of ~/.pg_service.conf: its host, database and user"
 example: acme-dev
+check: cat "${PGSERVICEFILE:-$HOME/.pg_service.conf}" "$PGSYSCONFDIR/pg_service.conf" 2>/dev/null | grep -qxF "[$VALUE]"
+missing: ~/.pg_service.conf has no service $VALUE
 choices: "sed -n 's/^\\[\\(.*\\)\\]$/\\1/p' ~/.pg_service.conf 2>/dev/null"

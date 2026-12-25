@@ -1,9 +1,11 @@
 package plugins
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/secret"
@@ -111,7 +113,11 @@ func (Git) Apply(in *Input, out *Effect) error {
 		if !fileExists(key) {
 			return fmt.Errorf("git.ssh_key: there is no file %s\n%s", in.Shown("git.ssh_key"), in.repair("git.ssh_key", "`ls ~/.ssh` lists your keys"))
 		}
-		out.Set("GIT_SSH_COMMAND", "ssh -i "+terminal.Quote(key)+" -o IdentitiesOnly=yes", "git.ssh_key")
+		command, copied := sshCommand(in, key)
+		if copied != nil {
+			out.Files = append(out.Files, *copied)
+		}
+		out.Set("GIT_SSH_COMMAND", command, "git.ssh_key")
 	}
 	if v := in.Get("git", "signing_key"); v != "" {
 		out.Set("GIT_CONFIG_COUNT", "1", "git.signing_key")
@@ -132,14 +138,34 @@ type Docker struct{}
 func (Docker) Name() string  { return "docker" }
 func (Docker) About() string { return "The Docker engine docker talks to" }
 func (Docker) Keys() []Key {
-	return []Key{{Name: "context", Help: "Docker context (see `docker context ls`)", Changes: "DOCKER_CONTEXT", Example: "colima"}}
+	return []Key{{Name: "context", Help: "Docker context (see `docker context ls`)", Changes: "DOCKER_CONTEXT; unsets DOCKER_HOST", Example: "colima"}}
 }
+
+func (Docker) Outranking(string) []string { return []string{"DOCKER_HOST"} }
 
 func (Docker) Apply(in *Input, out *Effect) error {
 	if v := in.Get("docker", "context"); v != "" {
 		out.Set("DOCKER_CONTEXT", v, "docker.context")
+		unsetOutranking(in, out, []string{"DOCKER_HOST"}, "docker.context")
+		noteMissing(Docker{}, in, out, "docker", "context")
 	}
 	return nil
+}
+
+// Missing looks where docker keeps its contexts, each in a folder named by the hash of its name.
+func (Docker) Missing(in *Input, _ string) string {
+	name := in.Get("docker", "context")
+	if name == "" || name == "default" {
+		return ""
+	}
+	dir, _ := in.Base("DOCKER_CONFIG")
+	if dir == "" {
+		dir = filepath.Join(in.World.Home, ".docker")
+	}
+	if fileExists(filepath.Join(dir, "contexts", "meta", fmt.Sprintf("%x", sha256.Sum256([]byte(name))))) {
+		return ""
+	}
+	return "docker has no context " + in.Shown("docker.context")
 }
 
 func (Docker) Now(lookup func(string) (string, bool), _ string) string {

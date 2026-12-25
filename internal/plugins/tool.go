@@ -2,6 +2,8 @@ package plugins
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -11,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -37,8 +40,11 @@ type Tool struct {
 type toolKey struct {
 	Key
 	vars    []string // the variables it sets
+	unsets  []string // the variables the tool would listen to first
 	path    bool     // the value is a path: ~ is the home directory
 	choices string   // a shell command that prints what the value can be, one per line
+	check   string   // a quick shell command that fails when there is no $VALUE
+	missing string   // what is said then
 }
 
 // toolName is the key of a tool that has one setting.
@@ -71,6 +77,43 @@ func (t *Tool) Apply(in *Input, out *Effect) error {
 		}
 		for _, name := range k.vars {
 			out.Set(name, v, t.name+"."+k.Name)
+		}
+		own := func(name string) bool { // a key beside it, as gcloud's project is, sets it
+			return slices.ContainsFunc(t.keys, func(k toolKey) bool { return in.Get(t.name, k.Name) != "" && slices.Contains(k.vars, name) })
+		}
+		unsetOutranking(in, out, slices.DeleteFunc(slices.Clone(k.unsets), own), t.name+"."+k.Name)
+		noteMissing(t, in, out, t.name, k.Name)
+	}
+	return nil
+}
+
+func (t *Tool) Missing(in *Input, key string) string {
+	v := in.Get(t.name, key)
+	for _, k := range t.keys {
+		if k.Name != key || v == "" {
+			continue
+		}
+		if k.path && !fileExists(ExpandHome(v, in.World.Home)) {
+			return in.Shown(t.name+"."+key) + " is not there yet"
+		}
+		if k.check != "" {
+			ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+			defer stop()
+			cmd := exec.CommandContext(ctx, "sh", "-c", k.check)
+			cmd.Env = append(os.Environ(), "VALUE="+v)
+			var failed *exec.ExitError
+			if err := cmd.Run(); errors.As(err, &failed) && failed.ExitCode() > 0 { // one that was cut short says nothing
+				return strings.ReplaceAll(cmp.Or(k.missing, "there is no $VALUE"), "$VALUE", in.Shown(t.name+"."+key))
+			}
+		}
+	}
+	return ""
+}
+
+func (t *Tool) Outranking(key string) []string {
+	for _, k := range t.keys {
+		if k.Name == key {
+			return k.unsets
 		}
 	}
 	return nil
@@ -126,7 +169,9 @@ func (b *Broken) Apply(in *Input, _ *Effect) error {
 func ParseTool(name string, b []byte) (*Tool, error) {
 	type setting struct {
 		Help, Label, Example, Choices, Then string
+		Check, Missing                      string
 		Sets                                yaml.Node
+		Unsets                              []string
 		Path                                bool
 	}
 	var file struct {
@@ -155,11 +200,19 @@ func ParseTool(name string, b []byte) (*Tool, error) {
 				return fmt.Errorf("sets: %s cannot be set this way", v)
 			}
 		}
-		k := toolKey{vars: vars, path: s.Path, choices: s.Choices}
+		for _, v := range s.Unsets {
+			if !IsVariable(v) || v == "PATH" || strings.HasPrefix(v, "COSWITCH_") || slices.Contains(vars, v) {
+				return fmt.Errorf("unsets: %q cannot be unset this way; name the variables the tool would listen to first", v)
+			}
+		}
+		k := toolKey{vars: vars, unsets: s.Unsets, path: s.Path, choices: s.Choices, check: s.Check, missing: s.Missing}
 		k.Key = Key{Name: key, Label: s.Label, Then: s.Then, Help: s.Help, Changes: strings.Join(vars, ", "), Example: s.Example}
 		k.Secret = slices.ContainsFunc(vars, LooksSecret)
 		if k.Help == "" {
 			k.Help = "sets " + k.Changes
+		}
+		if len(s.Unsets) > 0 {
+			k.Changes += "; unsets " + strings.Join(s.Unsets, ", ")
 		}
 		if k.Example == "" {
 			k.Example = "acme-dev"
@@ -204,7 +257,7 @@ func decodeStrict(b []byte, into any) error {
 	var wrong *yaml.TypeError
 	if errors.As(err, &wrong) { // yaml's words name Go types
 		if m := unknownField.FindStringSubmatch(wrong.Errors[0]); m != nil {
-			return fmt.Errorf("line %s: no plugin file has %q; it takes about, sets, help, example, choices, path, label, then and keys", m[1], m[2])
+			return fmt.Errorf("line %s: no plugin file has %q; it takes about, sets, unsets, help, example, choices, check, missing, path, label, then and keys", m[1], m[2])
 		}
 	}
 	if errors.Is(err, io.EOF) {

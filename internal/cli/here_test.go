@@ -343,8 +343,8 @@ func TestHereListsTheContextsUsedLastThenEveryOtherOneAndMarksProduction(t *test
 		}
 		return strings.Join(out, " ")
 	}
-	if got := names(recent); got != "ledger checkout-prod" {
-		t.Errorf("recent = %q: last used first, each once, never this terminal's own context or one that is gone", got)
+	if got := names(recent); got != "ledger checkout-prod checkout-staging" {
+		t.Errorf("recent = %q: last used first, each once, never this terminal's own context or one that is gone, and the few others after them", got)
 	}
 	if got := names(all); got != "ledger checkout-prod checkout-staging docs" {
 		t.Errorf("all = %q", got)

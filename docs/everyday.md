@@ -6,7 +6,7 @@
 
 | Key | |
 | --- | --- |
-| `1`–`5` | a recent context |
+| `1`–`5` | one of the contexts shown: all of them when they are few, else those you used last |
 | `/` | find any, from a few letters |
 | `l` | switch one lane alone |
 | `r` | put a changed lane back |

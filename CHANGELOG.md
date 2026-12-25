@@ -41,6 +41,7 @@ A context is whatever a piece of work needs, and every tool is a plugin.
 - `${context}` in a lane taken from another context is that context's name.
 - A setting is masked when a variable it sets is named like a secret, whatever the setting is called.
 - Run without the shell function, as in a script, `coswitch use` points to `coswitch run`.
+- Here shows your contexts, each a number key away, from the first time you open it.
 - On Here, `l` switches any lane alone, in place of `a` and `k`, and the form can add every lane there is.
 - Settings are shown in the order the context's file has them.
 - `coswitch doctor` checks a tool only when something here uses it.

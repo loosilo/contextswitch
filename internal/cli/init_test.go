@@ -217,7 +217,7 @@ func TestInitRefusesAnEditMadeWhileConfirming(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	a := &app{home: home, stdout: &out, stderr: &out}
+	a := &app{reg: plugins.NewRegistry(nil), home: home, stdout: &out, stderr: &out}
 	cmd := a.initCmd()
 	cmd.SetIn(editOnRead{rc})
 	if err := cmd.Execute(); err == nil {
@@ -296,7 +296,7 @@ func TestInitRefusesBinaryMissingOrDifferentOnPath(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			a := &app{home: home, stdout: &out, stderr: &out}
+			a := &app{reg: plugins.NewRegistry(nil), home: home, stdout: &out, stderr: &out}
 			cmd := a.initCmd()
 			cmd.SetArgs([]string{})
 			cmd.SetIn(strings.NewReader("y\n"))
@@ -338,7 +338,7 @@ func TestInitRecognizesREADMEPasteAndUninstallKeepsIt(t *testing.T) {
 				if err := os.WriteFile(rc, []byte(original), 0600); err != nil {
 					t.Fatal(err)
 				}
-				a := &app{home: home}
+				a := &app{reg: plugins.NewRegistry(nil), home: home}
 				if ok, description, _ := a.rcCheck(); !ok {
 					t.Fatalf("README line missing: %s", description)
 				}
@@ -396,7 +396,7 @@ func TestInitPathRefusalNamesToolOnce(t *testing.T) {
 	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("COSWITCH_SHELL", "")
 	t.Setenv("PATH", t.TempDir())
-	a := &app{home: t.TempDir()}
+	a := &app{reg: plugins.NewRegistry(nil), home: t.TempDir()}
 	cmd := a.initCmd()
 	cmd.SetArgs([]string{})
 	err := cmd.Execute()
@@ -415,7 +415,7 @@ func TestUninstallRemovesOnlyManagedLineBesideREADMEPaste(t *testing.T) {
 	if err := os.WriteFile(rc, []byte(plain+initLine("bash")+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{home: home}
+	a := &app{reg: plugins.NewRegistry(nil), home: home}
 	if ok, _, fix := a.rcCheck(); ok || fix != "coswitch init --uninstall && coswitch init" {
 		t.Fatalf("duplicate line not repairable: %v %s", ok, fix)
 	}
@@ -486,7 +486,7 @@ func TestInitRecognizesHandwrittenForms(t *testing.T) {
 					t.Fatalf("%v: %s", err, out)
 				}
 			}
-			if ok, description, _ := (&app{home: home}).rcCheck(); !ok {
+			if ok, description, _ := (&app{reg: plugins.NewRegistry(nil), home: home}).rcCheck(); !ok {
 				t.Fatal(description)
 			}
 			if _, err := initCommand(t, home, "", "--uninstall"); err != nil {
@@ -518,7 +518,7 @@ func TestInitAndDoctorOnlyWarnWhenBashrcIsNotSourced(t *testing.T) {
 				if strings.Contains(out, "bash login shells") {
 					t.Fatalf("wrong warning: %s", out)
 				}
-				_, description, fix := (&app{home: home}).functionCheck()
+				_, description, fix := (&app{reg: plugins.NewRegistry(nil), home: home}).functionCheck()
 				if strings.Contains(description, "bash login shells") || strings.Contains(fix, "printf") {
 					t.Fatalf("wrong doctor repair: %s %s", description, fix)
 				}
@@ -588,7 +588,7 @@ func TestContextsHomeChoiceAndExistingFiles(t *testing.T) {
 			t.Setenv("COSWITCH_CONFIG", "")
 			t.Setenv("XDG_CONFIG_HOME", "")
 			var out bytes.Buffer
-			a := &app{home: home, stderr: &out}
+			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
 			if err := a.initContextsHome(bufio.NewReader(strings.NewReader(choice + "\n"))); err != nil {
 				t.Fatal(err)
 			}
@@ -635,7 +635,7 @@ func TestContextsHomeChoiceAndExistingFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			a := &app{home: home, stderr: &out}
+			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
 			if err := a.initContextsHome(bufio.NewReader(strings.NewReader("ignored\n"))); err != nil {
 				t.Fatal(err)
 			}
@@ -676,7 +676,7 @@ func TestContextsHomeFailuresKeepExistingData(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			a := &app{home: home, stderr: &out}
+			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
 			err := a.initContextsHome(bufio.NewReader(strings.NewReader(input)))
 			if (err == nil) != (scenario == "existing-config") {
 				t.Fatalf("unexpected result %v", err)
@@ -707,7 +707,7 @@ func TestContextsHomeExpandsHomeSpellings(t *testing.T) {
 				input = filepath.Dir(want)
 			}
 			var out bytes.Buffer
-			a := &app{home: home, stderr: &out}
+			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
 			if err := a.initContextsHome(bufio.NewReader(strings.NewReader(input + "\n"))); err != nil {
 				t.Fatal(err)
 			}
@@ -729,7 +729,7 @@ func TestContextsHomeRejectsRelativeFoldersWithoutWriting(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", "")
 			t.Chdir(cwd)
 			var out bytes.Buffer
-			a := &app{home: home, stderr: &out}
+			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
 			err := a.initContextsHome(bufio.NewReader(strings.NewReader(input + "\n")))
 			if err == nil || !strings.Contains(err.Error(), "absolute path") {
 				t.Fatalf("got %v", err)
@@ -761,7 +761,7 @@ func TestContextsHomeUsesFolderOfFileAnswer(t *testing.T) {
 				}
 			}
 			var out bytes.Buffer
-			a := &app{home: home, stderr: &out}
+			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
 			if err := a.initContextsHome(bufio.NewReader(strings.NewReader(input + "\n"))); err != nil {
 				t.Fatal(err)
 			}
@@ -788,7 +788,7 @@ func TestContextsHomeRelativeHintUsesAnswer(t *testing.T) {
 	t.Setenv("COSWITCH_CONFIG", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	var out bytes.Buffer
-	a := &app{home: home, stderr: &out}
+	a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
 	err := a.initContextsHome(bufio.NewReader(strings.NewReader("dotfiles/cs\n")))
 	if err == nil || !strings.Contains(err.Error(), "~/dotfiles/cs") {
 		t.Fatalf("hint does not use answer: %v", err)

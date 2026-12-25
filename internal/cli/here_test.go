@@ -140,11 +140,17 @@ func (w *hereWorld) switchTo(frame terminal.Frame) {
 	}
 }
 
+// plain is a lane without what the form and an empty value need, which every lane of its key has alike.
+func plain(l ui.HereLane) ui.HereLane {
+	l.Key, l.Empty = "", ""
+	return l
+}
+
 func lane(t *testing.T, lanes []ui.HereLane, label string) ui.HereLane {
 	t.Helper()
 	for _, l := range lanes {
 		if l.Label == label {
-			return l
+			return plain(l)
 		}
 	}
 	t.Fatalf("no %s lane in %+v", label, lanes)
@@ -169,7 +175,7 @@ func TestHereChecksEveryLaneOfATerminalAsItWasSwitched(t *testing.T) {
 		t.Fatalf("lanes = %+v", got.Lanes)
 	}
 	for i, l := range want {
-		if !reflect.DeepEqual(got.Lanes[i], l) {
+		if !reflect.DeepEqual(plain(got.Lanes[i]), l) {
 			t.Errorf("lane %d = %+v, want %+v", i, got.Lanes[i], l)
 		}
 	}
@@ -399,7 +405,7 @@ func TestHereBringsBackWhatTheTerminalHadBeforeForALaneTheContextDoesNotSet(t *t
 }
 
 func TestHerePreviewsNoContextInsteadOfTheSharedNamespace(t *testing.T) {
-	w := newHereWorld(t)
+	w := noCluster(t, newHereWorld(t))
 	shared := filepath.Join(w.a.home, ".kube", "config")
 	data, err := os.ReadFile(shared)
 	if err != nil {
@@ -412,7 +418,7 @@ func TestHerePreviewsNoContextInsteadOfTheSharedNamespace(t *testing.T) {
 	}
 	w.switchTo(terminal.Frame{Context: "checkout-staging"})
 
-	got := (&hereData{a: w.a}).Bring("docs") // docs sets no kubectl: its owned empty file blocks the shared context
+	got := (&hereData{a: w.a}).Bring("docs") // docs sets no cluster: its owned empty file blocks the shared context
 	k, n := lane(t, got.Lanes, "kubectl"), lane(t, got.Lanes, "namespace")
 	if k.Value != "" || k.Was != "payments-staging" || n.Value != "" || n.Was != "checkout" {
 		t.Errorf("kubectl = %+v, namespace = %+v", k, n)
@@ -479,8 +485,43 @@ func TestPuttingBackFromHereSaysWhatChangedAndWhatItWas(t *testing.T) {
 	}
 }
 
-func TestContextWithoutKubectlUsesOnlyAnOwnedEmptyConfig(t *testing.T) {
+// noCluster makes docs a context that sets the kube context to nothing, which is how one asks for no
+// cluster at all.
+func noCluster(t *testing.T, w *hereWorld) *hereWorld {
+	t.Helper()
+	w.a.cfg.Set("docs", "kubernetes.context", "")
+	if err := w.a.cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(w.a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.a.cfg = cfg
+	return w
+}
+
+func TestAContextTouchesOnlyWhatItNames(t *testing.T) {
 	w := newHereWorld(t)
+	w.env["KUBERNETES_MASTER"] = "mine"
+	for _, l := range (&hereData{a: w.a}).Bring("docs").Lanes {
+		if l.Label == "kubectl" || l.Label == "AWS" {
+			t.Errorf("switching to docs says it changes %+v", l)
+		}
+	}
+	w.switchTo(terminal.Frame{Context: "docs"}) // says nothing about kubectl or AWS
+	for _, name := range []string{"KUBECONFIG", "AWS_PROFILE", "AWS_REGION"} {
+		if value, ok := w.env[name]; ok {
+			t.Errorf("%s = %q", name, value)
+		}
+	}
+	if ctx, _, _ := w.a.kubeNow(); ctx != "rancher-desktop" || w.env["KUBERNETES_MASTER"] != "mine" {
+		t.Errorf("kubectl is on %q", ctx)
+	}
+}
+
+func TestNoClusterUsesOnlyAnOwnedEmptyConfig(t *testing.T) {
+	w := noCluster(t, newHereWorld(t))
 	global := filepath.Join(w.a.home, ".kube", "config")
 	original, err := os.ReadFile(global)
 	if err != nil {
@@ -525,7 +566,7 @@ func TestContextWithoutKubectlUsesOnlyAnOwnedEmptyConfig(t *testing.T) {
 }
 
 func TestNoClusterRejectsASecretKubeconfigOverride(t *testing.T) {
-	w := newHereWorld(t)
+	w := noCluster(t, newHereWorld(t))
 	w.a.cfg.Set("docs", "secrets.KUBECONFIG", "docs/KUBECONFIG")
 	if err := w.a.cfg.Save(); err != nil {
 		t.Fatal(err)
@@ -546,7 +587,7 @@ func TestNoClusterRejectsASecretKubeconfigOverride(t *testing.T) {
 func TestNoClusterClearsAndRestoresServerOverrides(t *testing.T) {
 	for _, key := range []string{"KUBERNETES_MASTER", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"} {
 		t.Run(key, func(t *testing.T) {
-			w := newHereWorld(t)
+			w := noCluster(t, newHereWorld(t))
 			w.env[key] = "saved-value"
 			w.switchTo(terminal.Frame{Context: "docs"})
 			if value := w.env[key]; value != "" {
@@ -563,7 +604,7 @@ func TestNoClusterClearsAndRestoresServerOverrides(t *testing.T) {
 func TestNoClusterRejectsSavedServerOverrides(t *testing.T) {
 	for _, key := range []string{"KUBERNETES_MASTER", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"} {
 		t.Run(key, func(t *testing.T) {
-			w := newHereWorld(t)
+			w := noCluster(t, newHereWorld(t))
 			w.a.cfg.Set("docs", "env."+key, "saved-value")
 			if err := w.a.cfg.Save(); err != nil {
 				t.Fatal(err)
@@ -581,7 +622,7 @@ func TestNoClusterRejectsSavedServerOverrides(t *testing.T) {
 }
 
 func TestHereShowsAClusterIntroducedOutsideNone(t *testing.T) {
-	w := newHereWorld(t)
+	w := noCluster(t, newHereWorld(t))
 	w.switchTo(terminal.Frame{Context: "docs"})
 	if got := w.a.hereTerminal(); got.Putback {
 		t.Fatal("unchanged none needs put-back")
@@ -634,8 +675,8 @@ func TestHandWrittenKubeconfigWinsWithoutAKubectlLane(t *testing.T) {
 
 func TestHereReportCallsEmptyKubectlNone(t *testing.T) {
 	var out bytes.Buffer
-	a := &app{stderr: &out}
-	a.printReport(&hereReport{title: "Saved desk", lanes: []ui.HereLane{{Label: "kubectl"}}}, nil)
+	a := &app{reg: plugins.NewRegistry(nil), stderr: &out}
+	a.printReport(&hereReport{title: "Saved desk", lanes: []ui.HereLane{{Label: "kubectl", Empty: "none"}}}, nil)
 	if !strings.Contains(out.String(), "kubectl    none") {
 		t.Fatal(out.String())
 	}

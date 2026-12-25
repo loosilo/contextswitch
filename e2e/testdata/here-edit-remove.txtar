@@ -1,8 +1,8 @@
 # Explicit none overrides inherited lanes and keeps hand-written comments.
 env TERMINAL_COLUMNS=60
-terminal -tty zsh clear.sh 'edit' '=e' 'enter fill' '={enter}' 'Which AWS role?' 'none' 'enter fill' '={enter}' 'Which kube context?' 'none' 'enter fill' '={down}{enter}' 'Which folder?' 'none' 'save & switch' '={enter}'
+terminal -tty zsh clear.sh 'edit' '=e' 'enter fill' '={down}{enter}' 'Which AWS role?' 'none' 'delete remove' '={enter}' 'kube context?' 'none' 'delete remove' '={enter}' 'Which folder?' 'none' 'enter fill' '={down}{down}{enter}'
 stdout '^== cleared rc=0 aws= folder=desk$'
-stdout '^== edited-none current-context-exit=1$'
+stdout '^== edited-none current-context-exit=0$'
 grep 'extends: base # parent' home/.config/coswitch/config.yaml
 grep 'KEEP: hand # personal' home/.config/coswitch/config.yaml
 grep 'profile: null' home/.config/coswitch/config.yaml
@@ -12,10 +12,10 @@ grep 'folder: null' home/.config/coswitch/config.yaml
 
 # A single key removes a selected variable. Cancelling leaves the file alone.
 cp home/.config/coswitch/config.yaml before.yaml
-terminal -tty zsh cancel.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '=' 'add variable' '={esc}' 'esc cancel' '={esc}' 'new' '=q'
+terminal -tty zsh cancel.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '=' 'add variable' '={esc}' 'esc cancel' '={esc}' 'new' '=q'
 stdout '^== cancelled rc=2$'
 cmp before.yaml home/.config/coswitch/config.yaml
-terminal -tty zsh remove.sh 'edit' '=e' 'enter fill' '={down}{down}{enter}' 'delete remove' '=' 'add variable' '={esc}' 'esc cancel' '={down}{down}{enter}'
+terminal -tty zsh remove.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '=' 'add variable' '={esc}' 'esc cancel' '={down}{down}{down}{enter}'
 stdout '^== removed rc=0 keep=$'
 ! grep 'KEEP: hand' home/.config/coswitch/config.yaml
 

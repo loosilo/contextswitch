@@ -1,6 +1,7 @@
-// Package plugins turns settings into changes to one terminal. Each part of a context (aws,
-// kubernetes, versions, ...) is a Plugin; a user's own plugins are executables adapted to the same
-// interface (see external.go).
+// Package plugins turns settings into changes to one terminal. Each part of a context (variables, git,
+// docker, aws, ...) is a Plugin, and the rest of coswitch treats them all alike. Most tools need no
+// code: a few lines of YAML say which variable a setting sets (see tool.go), for the ones coswitch
+// brings and for the user's own. A plugin can also be an executable (see external.go).
 package plugins
 
 import (
@@ -22,6 +23,23 @@ type Plugin interface {
 	About() string // one line: what the plugin is for
 	Keys() []Key
 	Apply(in *Input, out *Effect) error
+}
+
+// Part is what a plugin's settings are called when they are shown and switched as one.
+type Part struct {
+	Name  string   // what `coswitch take`, `lane` and `reset` call it
+	Label string   // what the screen calls it
+	Also  []string // other words for it
+	Main  string   // the key one value stands for, as in `docker: colima`; "" when none leads
+}
+
+// Parter is a plugin that names its part. One that does not is called by its own name, and its first
+// key leads.
+type Parter interface{ Part() Part }
+
+// Reader is a plugin that can say what a terminal has for a key, from its variables; "" for nothing.
+type Reader interface {
+	Now(lookup func(string) (string, bool), key string) string
 }
 
 // Chooser is a plugin that can list what a key may be set to, for pickers.
@@ -50,7 +68,13 @@ const AnyName = "NAME"
 
 // Key describes one setting for `coswitch set`, Here, --help and the default config.
 type Key struct {
-	Name    string
+	Name  string
+	Label string // what the screen calls it: "git email"; "" for the plugin's name and the key's
+	Ask   string // the question the form puts, when "What should <label> be?" will not do
+	Then  string // the key the form asks for after this one
+	// With are the keys that mean nothing without this one: they go when it is removed.
+	With    []string
+	Empty   bool   // "" is a value of its own here, not the same as leaving it out
 	Help    string // what it does
 	Changes string // what it changes in the terminal
 	Example string

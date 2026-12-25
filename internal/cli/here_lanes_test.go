@@ -195,15 +195,24 @@ func TestTakingALaneBackFromTheTerminalsOwnProductionContextDoesNotAskWhy(t *tes
 	}
 }
 
+func byHand(t *testing.T, a *app, cur terminal.Frame, lane, value string) terminal.Frame {
+	t.Helper()
+	f, err := a.laneFrame(cur, lane, value, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
 // A terminal with no context can switch a lane by hand and then save the mix: nothing extends, and
 // nothing is looked up under an empty name.
 func TestSavingAMixInATerminalWithNoContextDoesNotLookUpAnEmptyContext(t *testing.T) {
 	w := newHereWorld(t)
-	byHand := laneFrame(terminal.Frame{}, config.Settings{}, "aws", "payments-staging/Developer", "")
-	if note := w.a.guardNote(byHand, "solo", true); note != "" {
+	ordinary := byHand(t, w.a, terminal.Frame{}, "aws", "payments-staging/Developer")
+	if note := w.a.guardNote(ordinary, "solo", true); note != "" {
 		t.Errorf("guardNote = %q for an ordinary profile", note)
 	}
-	prod := laneFrame(terminal.Frame{}, config.Settings{}, "aws", "payments-prod/ReadOnly", "")
+	prod := byHand(t, w.a, terminal.Frame{}, "aws", "payments-prod/ReadOnly")
 	if note := w.a.guardNote(prod, "solo", true); note != "aws is payments-prod/ReadOnly, which looks like production" {
 		t.Errorf("guardNote = %q for a production profile", note)
 	}
@@ -240,7 +249,7 @@ func TestAnUnsetNamespaceIsDefaultInWhatSavePrintsAndIsLeftOutOfWhatItWrites(t *
 	w := newHereWorld(t)
 	w.switchTo(terminal.Frame{Context: "ledger"}) // ledger sets namespace jobs
 	// kubectl switched by hand to a cluster, with no namespace: the cluster's own
-	w.switchTo(laneFrame(w.a.state.Frame, w.a.savedSettings("ledger"), "kubectl", "ledger-dev", ""))
+	w.switchTo(byHand(t, w.a, w.a.state.Frame, "kubectl", "ledger-dev"))
 	if err := w.a.save([]string{"solo"}, true, true); err != nil {
 		t.Fatal(err)
 	}

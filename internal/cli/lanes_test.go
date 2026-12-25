@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
@@ -18,7 +19,9 @@ func TestTakingALaneRecordsOnlyWhatDiffersAndWhereItCameFrom(t *testing.T) {
 	if f.Lanes["kubectl"] != "acme-prod" || len(f.Lanes) != 1 {
 		t.Errorf("Lanes = %v", f.Lanes)
 	}
-	if got := laneSources(f); got != "kubectl from acme-prod; aws, variables and folder from acme-dev" {
+	a := &app{reg: plugins.NewRegistry(nil)}
+	p := &plan{frame: f, raw: config.Settings{"aws.profile": "dev", "kubernetes.context": "prod-cluster", "env.APP_ENV": "dev"}}
+	if got := a.laneSources(p); got != "kubectl from acme-prod; variables and aws from acme-dev" {
 		t.Errorf("laneSources = %q", got)
 	}
 }
@@ -50,5 +53,20 @@ func TestALaneChangedByHandIsNotFromAContext(t *testing.T) {
 	}
 	if kind, from := f.LaneSource("aws"); kind != "context" || from != "acme-dev" {
 		t.Errorf("aws is %q from %q", kind, from)
+	}
+}
+
+// Taking variables takes all of them: one the other context lacks is left out, not set to nothing, and a
+// secret of the context left behind is not looked up.
+func TestTakingVariablesLeavesOutWhatTheOtherContextLacks(t *testing.T) {
+	saved := config.Settings{"env.API_URL": "a", "env.DEBUG": "1", "secrets.TOKEN": "a/TOKEN", "git.email": "a@a.example"}
+	theirs := config.Settings{"env.API_URL": "b", "env.EMPTY": ""}
+	f := (terminal.Frame{Context: "a"}).WithLane(terminal.Variables, theirs, saved, "b")
+	got := f.SettingsWithOverrides(saved)
+	if len(got) != 3 || got["env.API_URL"] != "b" || got["git.email"] != "a@a.example" {
+		t.Errorf("settings = %v", got)
+	}
+	if _, has := got["env.EMPTY"]; !has {
+		t.Error("a variable the other context sets to nothing is lost")
 	}
 }

@@ -16,10 +16,11 @@ import (
 )
 
 // External is a plugin the user wrote: an executable in ~/.config/coswitch/plugins, or coswitch-<name>
-// on PATH. It is asked two things:
+// on PATH. It is asked three things:
 //
 //	<plugin> describe   prints one line per key: the key, a tab, what it does (optional)
 //	<plugin> apply      gets its settings as COSWITCH_<KEY> variables and prints NAME=value lines
+//	<plugin> choices KEY  prints what KEY can be, one per line, for pickers (optional)
 //
 // It sets variables only, so `coswitch back` and `coswitch off` undo it like any other plugin.
 type External struct {
@@ -30,6 +31,9 @@ type External struct {
 
 func (e *External) Name() string  { return e.name }
 func (e *External) About() string { return "Your plugin, " + e.path }
+
+// Part does not say which key leads: that would run the plugin. Registry.Main asks when it is needed.
+func (e *External) Part() Part { return Part{Name: e.name, Label: e.name} }
 func (e *External) Keys() []Key {
 	e.once.Do(func() { e.keys = describe(e.path) })
 	return e.keys
@@ -81,6 +85,15 @@ func (e *External) Apply(in *Input, out *Effect) error {
 	return nil
 }
 
+// Choices is what the plugin says a key can be. A plugin that does not answer has none to offer.
+func (e *External) Choices(_ *Input, key string) ([]Choice, error) {
+	b, err := exec.Command(e.path, "choices", key).Output()
+	if err != nil {
+		return nil, nil
+	}
+	return lines(b), nil
+}
+
 func envKey(k string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' {
@@ -93,12 +106,43 @@ func envKey(k string) string {
 	}, k)
 }
 
-// FindExternal lists the user's plugins: executables in dir, then coswitch-<name> on PATH.
-func FindExternal(dir string) []Plugin {
+// FindUser lists the user's plugins: the tools written in YAML in dir, the executables there, then
+// coswitch-<name> on PATH. problems are the files it could not read.
+func FindUser(dir string) (found []Plugin, problems []error) {
+	seen := map[string]bool{}
+	files, _ := filepath.Glob(filepath.Join(globQuote(dir), "*.yaml"))
+	for _, path := range files {
+		b, err := os.ReadFile(path)
+		if err == nil {
+			var t *Tool
+			if t, err = ParseTool(strings.TrimSuffix(filepath.Base(path), ".yaml"), b); err == nil {
+				t.path = path
+				seen[t.name] = true
+				found = append(found, t)
+				continue
+			}
+		}
+		problems = append(problems, fmt.Errorf("%s: %w", path, err))
+	}
+	for _, p := range findExternal(dir) {
+		if !seen[p.Name()] {
+			found = append(found, p)
+		}
+	}
+	return found, problems
+}
+
+// globQuote is dir as a pattern that matches only it.
+func globQuote(dir string) string {
+	return strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`).Replace(dir)
+}
+
+// findExternal lists the executables in dir, then coswitch-<name> on PATH.
+func findExternal(dir string) []Plugin {
 	found := map[string]string{}
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, e := range entries {
-			if p := filepath.Join(dir, e.Name()); isExecutable(p) {
+			if p := filepath.Join(dir, e.Name()); filepath.Ext(p) != ".yaml" && isExecutable(p) {
 				found[strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))] = p
 			}
 		}

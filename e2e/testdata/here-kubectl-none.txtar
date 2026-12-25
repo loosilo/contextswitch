@@ -1,12 +1,12 @@
 cp shared-kube.yaml home/.kube/config
 cp home/.kube/config before.yaml
-# A context setting only one variable must not inherit the shared production cluster.
+# A context that sets one variable touches only that variable: kubectl stays as it was.
 terminal zsh variable-only.sh
-stdout '^== variable-only value=one current-context-exit=1$'
+stdout '^== variable-only value=one context=shared-prod kubeconfig=unset$'
 stdout '^== variable-back context=shared-prod$'
 cmp before.yaml home/.kube/config
 terminal bash variable-only.sh
-stdout '^== variable-only value=one current-context-exit=1$'
+stdout '^== variable-only value=one context=shared-prod kubeconfig=unset$'
 stdout '^== variable-back context=shared-prod$'
 cmp before.yaml home/.kube/config
 terminal zsh compatibility.sh
@@ -51,13 +51,7 @@ cmp before.yaml home/.kube/config
 
 -- variable-only.sh --
 coswitch use variable-only >/dev/null 2>&1 || exit
-kubectl config current-context >/dev/null 2>&1
-rc=$?
-echo "== variable-only value=$ONLY current-context-exit=$rc"
-[ "$rc" = 1 ] && [ "$ONLY" = one ] || exit 1
-case "$KUBECONFIG" in "$HOME"/.local/state/coswitch/kube/*.yaml) ;; *) exit 1;; esac
-case "$KUBECONFIG" in *:*) exit 1;; esac
-[ -f "$KUBECONFIG" ] || exit 1
+echo "== variable-only value=$ONLY context=$(kubectl config current-context) kubeconfig=${KUBECONFIG-unset}"
 coswitch back >/dev/null 2>&1 || exit
 echo "== variable-back context=$(kubectl config current-context)"
 -- unsafe.sh --
@@ -132,6 +126,7 @@ echo "== explicit restored=$restored context=$(kubectl config current-context)"
 contexts:
   variable-only: {env: {ONLY: one}}
   unsafe-override:
+    kubernetes: {context: ''}
     env: {KUBERNETES_MASTER: 'https://production.example.invalid'}
   env-selected:
     env: {KUBECONFIG: '${HOME}/.kube/client-a.yaml'}
@@ -142,10 +137,10 @@ contexts:
     env: {KUBECONFIG: '${HOME}/.kube/client-a.yaml'}
   cleared:
     extends: with-kube
-    kubernetes: {context: null, namespace: null}
+    kubernetes: {context: "", namespace: null}
   with-kube:
     kubernetes: {context: dev, namespace: default}
-  no-cluster: {}
+  no-cluster: {kubernetes: {context: ""}}
 -- shared-kube.yaml --
 apiVersion: v1
 kind: Config

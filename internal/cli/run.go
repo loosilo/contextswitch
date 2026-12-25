@@ -22,7 +22,7 @@ func (a *app) runCmd() *cobra.Command {
 		Long: `Run one command in a context. The command starts from this terminal as it was
 before coswitch, with the context's variables and secrets; the terminal itself
 is not changed.`,
-		Example:           "  coswitch run acme-dev -- kubectl get pods",
+		Example:           "  coswitch run acme-dev -- npm test",
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dash := cmd.ArgsLenAtDash()

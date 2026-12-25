@@ -4,7 +4,6 @@ package cli
 
 import (
 	"os"
-	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -28,10 +27,11 @@ func (a *app) kubeContexts() kube.Files {
 
 // firstContextHint is how this person can get a first context. discover needs an [sso-session].
 func (a *app) firstContextHint() string {
+	hint := "run `coswitch` and press +, or run `coswitch edit`"
 	if cfg, err := aws.Load(a.home); err == nil && len(cfg.Sessions) > 0 {
-		return "run `coswitch discover`, or run `coswitch edit`"
+		hint += "\n`coswitch discover` makes one for each of your AWS SSO roles"
 	}
-	return "run `coswitch` and press +, or run `coswitch edit`"
+	return hint
 }
 
 // everyKey follows the starting config's example.
@@ -40,29 +40,20 @@ const everyKey = "  # Every key a context can set:\n"
 // starterExample is a first context made of what this machine has, commented out. Removing "# "
 // from its lines makes a context that works.
 func (a *app) starterExample() string {
-	context := map[string]map[string]string{}
-	if cfg, err := aws.Load(a.home); err == nil && len(cfg.Order) > 0 {
-		i := slices.IndexFunc(cfg.Order, func(name string) bool { return name != "default" })
-		context["aws"] = map[string]string{"profile": cfg.Order[max(i, 0)]}
+	context := yaml.Node{Kind: yaml.MappingNode}
+	add := func(key, value string) {
+		value = strings.ReplaceAll(value, "${", "$${") // a name is not a reference
+		context.Content = append(context.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, &yaml.Node{Kind: yaml.ScalarNode, Value: value})
 	}
-	if files := a.kubeContexts(); len(files.Order) > 0 {
-		name := files.Current
-		if _, ok := files.Contexts[name]; !ok {
-			name = files.Order[0]
-		}
-		context["kubernetes"] = map[string]string{"context": name}
-	}
-	from := ", from what this machine has."
-	if len(context) == 0 {
-		context["env"] = map[string]string{"APP_ENV": "dev"}
-		from = "."
-	}
-	for _, keys := range context {
-		for k, v := range keys {
-			keys[k] = strings.ReplaceAll(v, "${", "$${") // a name is not a reference
+	add("APP_ENV", "dev")
+	from := "."
+	for _, pl := range a.reg.List {
+		if value := a.part(pl.Name()).example(); value != "" {
+			add(pl.Name(), value)
+			from = ", with what this machine has."
 		}
 	}
-	b, err := yaml.Marshal(map[string]any{"my-context": context})
+	b, err := yaml.Marshal(map[string]*yaml.Node{"my-context": &context})
 	if err != nil {
 		return ""
 	}

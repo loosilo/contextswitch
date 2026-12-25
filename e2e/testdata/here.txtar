@@ -64,9 +64,9 @@ stdout '^== left rc=2 context=acme-dev env=dev$'
 
 # with nothing set up, it says what a context is
 rm home/.config/coswitch/config.yaml
-terminal -tty zsh empty.sh 'discover' '=q'
-stdout 'A context is what this terminal points at'
-stdout '\+ new context   d discover   q quit'
+terminal -tty zsh empty.sh 'import from AWS' '=q'
+stdout 'A context is everything a terminal needs'
+stdout '\+ new context   i import from AWS   q quit'
 stdout '^== left rc=2 context= env=$'
 
 -- setup.sh --

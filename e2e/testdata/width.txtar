@@ -22,7 +22,7 @@ env TERMINAL_COLUMNS=60
 terminal -tty zsh lanes.sh
 ! stdout '^.{61}'
 stdout '^Switched to region$'
-stdout '^  AWS +local +was not set$'
+stdout '^  AWS +local$'
 stdout '^  kubectl +rancher-desktop'
 stdout '^  namespace +orders'
 stdout '^Changed in this terminal only: env.A_RATHER_LONG_NAME='

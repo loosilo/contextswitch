@@ -1,0 +1,366 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
+	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
+)
+
+// Every plugin's settings are a part of a context, and every command and the screen treat all parts
+// alike: they are shown, checked, taken, switched alone and put back by the same code, which is plainPart
+// and this file. A tool written in YAML gets all of it with no code. Two built-in parts know more than
+// their settings say, and add it here: part_aws.go and part_kubernetes.go.
+type part interface {
+	kind() string                                                  // what a value of it is, on the screen: "role"
+	lanes(p *plan, live bool) []ui.HereLane                        // its lanes, as plan p has them
+	now() []ui.HereLane                                            // its lanes in a terminal with no context
+	value(raw config.Settings) string                              // what it points at, in one line
+	word(key string, raw config.Settings) string                   // what an empty setting is called, "" for "not set"
+	typed(want config.Settings, value string, more []string) error // `coswitch lane PART value more`
+	search(raw config.Settings) string                             // more words to find a context by
+	words(value string) string                                     // more words to find a value by
+	production(value string) string                                // another name of a value that may say it is production
+	goesTo(p *plan, l *ui.HereLane) bool                           // l after a switch to p, which does not set it; false: not known
+	switched(p *plan, lanes []ui.HereLane)                         // after the switch: what the lanes told before may say now
+	check(p *plan) error                                           // why the plan must not be made
+	validate(key, value, shown string, choices func() ([]ui.Item, error)) error
+	example() string // a value this machine has, for the starting config
+}
+
+// plainPart is a part that knows no more than its settings.
+type plainPart struct {
+	of   *app
+	name string // the plugin's
+}
+
+func (a *app) part(plugin string) part {
+	plain := plainPart{a, plugin}
+	switch plugin {
+	case "aws":
+		return awsPart{plain, a}
+	case "kubernetes":
+		return kubePart{plain, a}
+	}
+	return plain
+}
+
+// parts are the parts of the plugins in use, in their order.
+func (a *app) parts() []part {
+	var out []part
+	for _, pl := range a.reg.List {
+		out = append(out, a.part(pl.Name()))
+	}
+	return out
+}
+
+func (t plainPart) kind() string {
+	if main := t.main(); main != "" && main != "name" {
+		return main
+	}
+	return t.name
+}
+
+func (t plainPart) main() string { return t.of.reg.Main(t.of.reg.Get(t.name)) }
+
+func (t plainPart) lanes(*plan, bool) []ui.HereLane { return nil }
+
+func (t plainPart) now() []ui.HereLane {
+	reader, ok := t.of.reg.Get(t.name).(plugins.Reader)
+	if !ok {
+		return nil
+	}
+	var out []ui.HereLane
+	for _, k := range t.of.reg.Get(t.name).Keys() {
+		if v := reader.Now(t.of.lookup, k.Name); v != "" {
+			key := t.name + "." + k.Name
+			out = append(out, ui.HereLane{Key: key, Label: t.of.reg.Label(key), Value: t.of.shortValue(v)})
+		}
+	}
+	return out
+}
+
+// value is the leading setting, or every one with its name when none leads. Variables are counted: the
+// changes a switch prints say which.
+func (t plainPart) value(raw config.Settings) string {
+	main := t.name + "." + t.main()
+	if raw[main] != "" {
+		return t.of.shown(raw, main)
+	}
+	var parts []string
+	for _, k := range sortedKeys(raw) {
+		if strings.HasPrefix(k, t.name+".") && raw[k] != "" {
+			parts = append(parts, strings.TrimPrefix(k, t.name+".")+" "+t.of.shown(raw, k))
+		}
+	}
+	if len(parts) == 0 {
+		return "not set"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (t plainPart) word(string, config.Settings) string { return "" }
+
+func (t plainPart) typed(want config.Settings, value string, more []string) error {
+	if len(more) > 0 {
+		return fmt.Errorf("%s takes one value: coswitch lane %s %s", t.name, t.name, shellWord(value))
+	}
+	want[t.name+"."+t.main()] = value
+	return nil
+}
+
+func (t plainPart) search(raw config.Settings) string {
+	var out []string
+	for _, k := range sortedKeys(raw) {
+		if strings.HasPrefix(k, t.name+".") && terminal.LaneOfSetting(k) != terminal.Variables {
+			out = append(out, t.of.shown(raw, k))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func (t plainPart) words(string) string                                        { return "" }
+func (t plainPart) production(string) string                                   { return "" }
+func (t plainPart) goesTo(*plan, *ui.HereLane) bool                            { return true }
+func (t plainPart) switched(*plan, []ui.HereLane)                              {}
+func (t plainPart) check(*plan) error                                          { return nil }
+func (t plainPart) example() string                                            { return "" }
+func (t plainPart) validate(_, _, _ string, _ func() ([]ui.Item, error)) error { return nil }
+
+// lanePlugins are the plugins whose settings a lane holds: one, or env and secrets for variables. The
+// plugin's own name is taken too, so `take kubernetes` is `take kubectl`.
+func (a *app) lanePlugins(lane string) (name string, found []string) {
+	for _, pl := range a.reg.List {
+		part := a.reg.Part(pl)
+		if part.Name == lane || pl.Name() == lane || slices.Contains(part.Also, lane) {
+			name, found = part.Name, append(found, pl.Name())
+		}
+	}
+	if name == terminal.Variables {
+		found = []string{"env", "secrets"}
+	}
+	return name, found
+}
+
+// laneNames lists what can be switched alone, variables first, as the messages and completion say them.
+func (a *app) laneNames() []string {
+	out := []string{terminal.Variables}
+	for _, pl := range a.reg.List {
+		if name := a.reg.Part(pl).Name; !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// lanesIn are the lanes some settings have, in the order of laneNames.
+func (a *app) lanesIn(settings ...config.Settings) []string {
+	have := map[string]bool{}
+	for _, s := range settings {
+		for k := range s {
+			have[terminal.LaneOfSetting(k)] = true
+		}
+	}
+	return slices.DeleteFunc(a.laneNames(), func(lane string) bool { return !have[lane] })
+}
+
+// leading is the setting one value of a lane goes to, "" for a lane with none that leads.
+func (a *app) leading(lane string) string {
+	if _, of := a.lanePlugins(lane); len(of) == 1 {
+		if main := a.reg.Main(a.reg.Get(of[0])); main != "" {
+			return of[0] + "." + main
+		}
+	}
+	return ""
+}
+
+// lanePart is the part of a lane that has one plugin. The variables have two, and count as env.
+func (a *app) lanePart(lane string) part {
+	_, of := a.lanePlugins(lane)
+	if len(of) == 0 {
+		return plainPart{a, lane}
+	}
+	return a.part(of[0])
+}
+
+// laneValue is what a lane points at, from the settings that apply.
+func (a *app) laneValue(lane string, raw config.Settings) string {
+	if lane != terminal.Variables {
+		return a.lanePart(lane).value(raw)
+	}
+	n := 0
+	for k := range raw {
+		if terminal.LaneOfSetting(k) == lane {
+			n++
+		}
+	}
+	if n == 0 {
+		return "none"
+	}
+	return count(n, "variable", "variables")
+}
+
+// word is a setting's value as coswitch says it, so that an empty one has one name everywhere.
+func (a *app) word(key, value string, raw config.Settings) string {
+	if value != "" {
+		return value
+	}
+	plugin, _, _ := strings.Cut(key, ".")
+	if said := a.part(plugin).word(key, raw); said != "" {
+		return said
+	}
+	return "not set"
+}
+
+// written is the settings of plan p in the order the context's file has them, then the ones only this
+// terminal has: what a person wrote first, they see first.
+func (a *app) written(p *plan) []string {
+	var out []string
+	if p.context != nil {
+		out = slices.DeleteFunc(slices.Clone(p.context.Written), func(k string) bool { _, ok := p.settings[k]; return !ok })
+	}
+	a.reg.EachSet(p.settings, func(_ plugins.Plugin, _ plugins.Key, key string) {
+		if _, ok := p.settings[key]; ok && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
+	})
+	return out
+}
+
+// hereLanes is what a plan sets, as lanes in the order it is written, then the folder. With live, each one
+// is read from this terminal and checked: the lane shows what the terminal has, and what it should be when
+// that is not the context's value.
+func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
+	var out []ui.HereLane
+	asked := map[string]bool{}
+	special := map[string][]ui.HereLane{}
+	for _, pl := range a.reg.List {
+		if lanes := a.part(pl.Name()).lanes(p, live); lanes != nil {
+			special[pl.Name()] = lanes
+		}
+	}
+	add := func(plugin string) {
+		if asked[plugin] {
+			return
+		}
+		asked[plugin] = true
+		for i, l := range special[plugin] {
+			if l.Key == "" {
+				l.Key = plugin + "."
+			}
+			if i == 0 {
+				l.Source = laneSource(p.frame, terminal.LaneOfSetting(l.Key))
+			}
+			out = append(out, l)
+		}
+	}
+	for _, key := range a.written(p) {
+		plugin, _, _ := strings.Cut(key, ".")
+		if _, knows := a.part(plugin).(plainPart); !knows {
+			add(plugin)
+			continue
+		}
+		l := a.plainLane(p, key, live)
+		if _, changed := p.frame.Set[key]; changed {
+			l.Source = laneSource(p.frame, terminal.LaneOfSetting(key))
+		}
+		out = append(out, l)
+	}
+	for _, pl := range a.reg.List { // what a variable of the context points it at
+		add(pl.Name())
+	}
+	if p.context != nil && p.context.Folder != "" {
+		l := ui.HereLane{Label: "folder", Value: p.context.Folder}
+		if live {
+			if dir, err := a.folderMove(p); err != nil {
+				l.Off, l.Note = true, err.Error()
+			} else if dir != nil {
+				was, _ := os.Getwd()
+				l.Off, l.Value, l.Note = true, a.short(was), "should be "+p.context.Folder
+			}
+		}
+		out = append(out, l)
+	}
+	for i := range out {
+		out[i].Check = live && !out[i].Off
+	}
+	return out
+}
+
+// plainLane is one setting as a lane.
+func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
+	plugin, name, _ := strings.Cut(key, ".")
+	l := ui.HereLane{Key: key, Label: a.reg.Label(key), Value: p.shown(key)}
+	if plugin == "secrets" {
+		l.Value = mask
+	}
+	if !live || !a.changedOutside(p, key) {
+		return l
+	}
+	l.Off, l.Note = true, "changed outside coswitch"
+	var have string
+	if reader, ok := a.reg.Get(plugin).(plugins.Reader); ok {
+		have = reader.Now(a.lookup, name)
+	} else if plugin == "env" {
+		have, _ = a.lookup(name)
+	} else {
+		return l
+	}
+	l.Note, l.Value = "should be "+l.Value, a.shortValue(have)
+	if sensitiveVar(name, p.sensitive(key)) {
+		l.Note, l.Value = "should be "+mask, mask
+	}
+	return l
+}
+
+// changedOutside says whether a variable that a setting of plan p set has another value now.
+func (a *app) changedOutside(p *plan, key string) bool {
+	drift := a.state.Drift(a.lookup)
+	return slices.ContainsFunc(p.vars(), func(v terminal.Var) bool { return v.From == key && slices.Contains(drift, v.Name) })
+}
+
+// masked hides a lane whose setting is sensitive, the value the terminal has instead of it too.
+func (p *plan) masked(key string, l ui.HereLane) ui.HereLane {
+	l.Key = key
+	if !p.sensitive(key) {
+		return l
+	}
+	if l.Value != "" {
+		l.Value = mask
+	}
+	if l.Role = ""; l.Note != "" {
+		l.Note = "should be " + mask
+	}
+	return l
+}
+
+// bareLanes is a terminal with no context: what it has, which nothing is checking. A part it has nothing
+// of is not spoken of.
+func (a *app) bareLanes() []ui.HereLane {
+	var out []ui.HereLane
+	for _, part := range a.parts() {
+		out = append(out, part.now()...)
+	}
+	if wd, err := os.Getwd(); err == nil {
+		out = append(out, ui.HereLane{Label: "folder", Value: a.short(wd)})
+	}
+	return out
+}
+
+// laneSource says where a lane that differs from the heading's context comes from, as Here shows it:
+// "from acme-prod" (taken from that context) or "by hand". A lane that is the context's own says nothing,
+// since the heading already does.
+func laneSource(f terminal.Frame, lane string) string {
+	switch kind, from := f.LaneSource(lane); kind {
+	case "other":
+		return "from " + from
+	case "hand":
+		return "by hand"
+	}
+	return ""
+}

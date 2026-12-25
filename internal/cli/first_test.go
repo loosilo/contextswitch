@@ -89,19 +89,19 @@ func TestDoctorSpeaksOnlyOfWhatThePersonUses(t *testing.T) {
 	}{
 		{name: "SSO session", aws: session, contexts: "contexts: {}\n", tools: []string{"aws", "kubectl"},
 			want: []string{"ok  AWS SSO sessions configured", "aws sso login --sso-session 'acme'",
-				"next: no contexts yet; run `coswitch discover`, or run `coswitch edit`\n"},
+				"next: no contexts yet; run `coswitch` and press +, or run `coswitch edit`\n`coswitch discover` makes one for each"},
 			not: []string{"configure sso"}},
 		{name: "plain profiles", aws: plainProfiles, contexts: "contexts: {}\n", tools: []string{"aws", "kubectl"},
 			want: []string{"ok  3 AWS profiles in ~/.aws/config", form},
 			not:  []string{"SSO", "sso", "discover"}},
 		{name: "plain profiles without the AWS CLI", aws: plainProfiles, contexts: "contexts: {}\n",
-			want: []string{"ok  aws: not installed; nothing here needs it\n"}, not: []string{"SSO", "sso", "awscli"}},
+			want: []string{form}, not: []string{"SSO", "sso", "aws:"}},
 		{name: "plain profiles with AWS CLI v1", aws: plainProfiles, contexts: "contexts: {}\n", tools: []string{"aws v1"},
-			want: []string{"ok  aws: no working AWS CLI v2; nothing here needs it\n"}, not: []string{"!   aws"}},
+			want: []string{form}, not: []string{"aws:"}},
 		{name: "only kubectl, beside an AWS CLI v1", kube: twoClusters, contexts: "contexts: {}\n", tools: []string{"aws v1", "kubectl"},
-			want: []string{"ok  aws: no working AWS CLI v2; nothing here needs it\n", form}, not: []string{"!   aws", "awscli"}},
+			want: []string{form}, not: []string{"aws"}},
 		{name: "a kubectl nobody needs does not work", aws: plainProfiles, contexts: "contexts: {}\n", tools: []string{"broken kubectl"},
-			want: []string{"ok  kubectl: not working; nothing here needs it\n"}, not: []string{"!   kubectl"}},
+			want: []string{form}, not: []string{"kubectl"}},
 		{name: "SSO with AWS CLI v1", aws: session, contexts: "contexts: {}\n", tools: []string{"aws v1"},
 			want: []string{"!   aws: missing or unusable (requires AWS CLI v2)"}},
 		{name: "an EKS cluster without the AWS CLI", kube: eksCluster, contexts: "contexts: {}\n", tools: []string{"kubectl"},
@@ -111,11 +111,11 @@ func TestDoctorSpeaksOnlyOfWhatThePersonUses(t *testing.T) {
 		{name: "an EKS cluster with AWS CLI v1", kube: eksCluster, contexts: "contexts: {}\n", tools: []string{"aws v1", "kubectl"},
 			want: []string{"ok  aws: aws-cli/1.32.0\n"}, not: []string{"!   aws"}},
 		{name: "only kubectl", kube: twoClusters, contexts: "contexts: {}\n", tools: []string{"kubectl"},
-			want: []string{"ok  aws: not installed; nothing here needs it\n", "ok  kubectl: Client", form},
-			not:  []string{"SSO", "sso", "discover", "awscli", "awscliv2"}},
+			want: []string{"ok  kubectl: Client", form},
+			not:  []string{"SSO", "sso", "discover", "aws", "AWS"}},
 		{name: "neither tool", contexts: "contexts: {}\n",
-			want: []string{"ok  aws: not installed", "ok  kubectl: not installed; nothing here needs it\n", form},
-			not:  []string{"SSO", "sso", "brew", "curl"}},
+			want: []string{form},
+			not:  []string{"SSO", "sso", "brew", "curl", "aws", "AWS", "kube"}},
 		{name: "a context needs a missing tool", aws: session, contexts: "contexts:\n  a: {aws: {region: eu-west-1}}\n  b: {kubernetes: {namespace: x}}\n",
 			want: []string{"!   aws: missing", "!   kubectl: missing"}, not: []string{"next:"}},
 		{name: "kube contexts without kubectl", kube: twoClusters, contexts: "contexts: {}\n",
@@ -169,11 +169,11 @@ func TestEditShowsAnExampleOfThisMachine(t *testing.T) {
 		name, aws, kube string
 		want            map[string]string
 	}{
-		{"profiles and clusters", plainProfiles, twoClusters, map[string]string{"aws.profile": "demo-shop", "kubernetes.context": "demo-data"}},
-		{"only profiles", plainProfiles, "", map[string]string{"aws.profile": "demo-shop"}},
-		{"only kubectl", "", twoClusters, map[string]string{"kubernetes.context": "demo-data"}},
+		{"profiles and clusters", plainProfiles, twoClusters, map[string]string{"env.APP_ENV": "dev", "aws.profile": "demo-shop", "kubernetes.context": "demo-data"}},
+		{"only profiles", plainProfiles, "", map[string]string{"env.APP_ENV": "dev", "aws.profile": "demo-shop"}},
+		{"only kubectl", "", twoClusters, map[string]string{"env.APP_ENV": "dev", "kubernetes.context": "demo-data"}},
 		{"neither", "", "", map[string]string{"env.APP_ENV": "dev"}},
-		{"a name YAML would misread", "[profile *ops: #1]\n", "", map[string]string{"aws.profile": "*ops: #1"}},
+		{"a name YAML would misread", "[profile *ops: #1]\n", "", map[string]string{"env.APP_ENV": "dev", "aws.profile": "*ops: #1"}},
 	} {
 		for _, start := range []string{"contexts: {}\n", ""} {
 			t.Run(tt.name+" from "+start, func(t *testing.T) {
@@ -257,7 +257,7 @@ func TestEditLeavesAFileOfThePersonsOwn(t *testing.T) {
 func TestNoContextsYetPointsWhereThePersonCanGo(t *testing.T) {
 	for _, tt := range []struct{ aws, want string }{
 		{plainProfiles, "run `coswitch` and press +, or run `coswitch edit`"},
-		{"[sso-session acme]\n", "run `coswitch discover`, or run `coswitch edit`"},
+		{"[sso-session acme]\n", "run `coswitch` and press +, or run `coswitch edit`\n`coswitch discover` makes one for each of your AWS SSO roles"},
 	} {
 		a, out := machine(t, tt.aws, "", "contexts: {}\n")
 		if err := runCommand(a, "list"); err != nil {
@@ -287,7 +287,7 @@ func TestEditOpensAtTheExample(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 	line, err := os.ReadFile(filepath.Join(dir, "line"))
-	if err != nil || string(line) != "  #     profile: demo-shop\n" {
+	if err != nil || string(line) != "  #   aws: demo-shop\n" {
 		at, _ := os.ReadFile(filepath.Join(dir, "at"))
 		t.Fatalf("opened at %q: %q %v", at, line, err)
 	}

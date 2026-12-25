@@ -1,0 +1,13 @@
+about: The gcloud configuration and project
+keys:
+  config:
+    label: gcloud
+    sets: CLOUDSDK_ACTIVE_CONFIG_NAME
+    help: "gcloud configuration: its account, project and region (see `gcloud config configurations list`)"
+    example: acme-dev
+    choices: "gcloud config configurations list --format='value(name)' 2>/dev/null"
+  project:
+    sets: CLOUDSDK_CORE_PROJECT
+    help: "project, when it should differ from the configuration's"
+    example: acme-dev-1234
+    choices: "gcloud projects list --format='value(projectId)' 2>/dev/null"

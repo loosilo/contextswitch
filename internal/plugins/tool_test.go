@@ -1,0 +1,143 @@
+package plugins
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestToolsCoswitchBringsAreWhole(t *testing.T) {
+	tools := builtinTools()
+	if len(tools) < 7 {
+		t.Fatalf("%d tools", len(tools))
+	}
+	for _, p := range tools {
+		if p.About() == "" || strings.HasPrefix(p.About(), "Your plugin") {
+			t.Errorf("%s does not say what it is for", p.Name())
+		}
+		for _, k := range p.Keys() {
+			if strings.HasPrefix(k.Help, "sets ") || k.Example == "acme-dev" && p.Name() == "azure" {
+				t.Errorf("%s.%s has no help of its own", p.Name(), k.Name)
+			}
+		}
+	}
+}
+
+func TestToolSetsItsVariables(t *testing.T) {
+	one, err := ParseTool("heroku", []byte("about: The Heroku app\nsets: [HEROKU_APP, HEROKU_NAME]\npath: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e Effect
+	if err := one.Apply(input(World{Home: "/home/ada"}, map[string]string{"heroku.name": "~/x"}), &e); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Vars) != 2 || *e.Vars[0].Value != "/home/ada/x" || e.Vars[1].Name != "HEROKU_NAME" || e.Vars[0].From != "heroku.name" {
+		t.Errorf("vars %+v", e.Vars)
+	}
+	many, err := ParseTool("acme", []byte("keys:\n  second: {sets: B}\n  first: {sets: A}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys := many.Keys(); keys[0].Name != "second" || keys[1].Changes != "A" { // the file's order: the first one leads
+		t.Errorf("keys %+v", keys)
+	}
+}
+
+func TestToolSaysWhatIsWrongWithItsFile(t *testing.T) {
+	for text, want := range map[string]string{
+		"about: x":                        "say which variable it sets",
+		"sets: heroku_app":                "not a variable name",
+		"sets: PATH":                      "cannot be set this way",
+		"sets: COSWITCH_STATE":            "cannot be set this way",
+		"set: HEROKU_APP":                 "line 1: no plugin file has \"set\"",
+		"keys: {a: {set: A}}":             "a: ",
+		"keys: {a: {sets: A}}\nsets: B":   "use sets: for a tool with one setting",
+		"keys: {}":                        "keys must be a map",
+		"keys: {a.b: {sets: A}}":          "cannot be a setting's name",
+		"":                                "the file is empty",
+		"sets: A\nsets: B":                "already defined",
+		"keys: {a: {sets: A, path: yep}}": "a: ",
+	} {
+		if _, err := ParseTool("x", []byte(text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
+		}
+	}
+}
+
+func TestFindUserReadsToolsAndPrograms(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", "/usr/bin:/bin")
+	write := func(name, text string, mode os.FileMode) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("heroku.yaml", "sets: HEROKU_APP\n", 0o600)
+	write("broken.yaml", "set: X\n", 0o600)
+	write("docker.yaml", "sets: MINE\n", 0o600)
+	write("folder.yaml", "sets: MINE\n", 0o600)
+	write("vault", "#!/bin/sh\n", 0o700)
+	write("notes.txt", "nothing\n", 0o600)
+	found, problems := FindUser(dir)
+	var names []string
+	for _, p := range found {
+		names = append(names, p.Name())
+	}
+	if got := strings.Join(names, " "); got != "docker folder heroku vault" {
+		t.Errorf("found %s", got)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0].Error(), "broken.yaml: ") {
+		t.Errorf("problems %v", problems)
+	}
+	r := NewRegistry(found)
+	if _, mine := r.Get("docker").(*Tool); mine {
+		t.Error("a user's plugin replaced a built-in")
+	}
+	if r.Get("folder") != nil {
+		t.Error("a plugin took the name of a context's own key")
+	}
+}
+
+func TestShortNamesAndLabels(t *testing.T) {
+	tool, _ := ParseTool("heroku", []byte("sets: HEROKU_APP"))
+	r := NewRegistry([]Plugin{tool})
+	for name, want := range map[string]string{
+		"docker": "docker.context", "git": "git.email", "node": "versions.node", "API_URL": "env.API_URL", "heroku": "heroku.name",
+		"aws": "aws.profile", "kubernetes": "kubernetes.context", "k8s": "kubernetes.context", "gcloud": "gcloud.config",
+		"versions": "", "env": "", "nope": "",
+	} {
+		if got := r.Short(name); got != want {
+			t.Errorf("Short(%s) = %q, want %q", name, got, want)
+		}
+	}
+	for full, want := range map[string]string{
+		"docker.context": "docker", "git.email": "git", "git.name": "git name", "versions.node": "node", "env.API_URL": "API_URL",
+		"secrets.TOKEN": "TOKEN", "heroku.name": "heroku", "gcloud.project": "gcloud project", "gcloud.config": "gcloud",
+		"kubernetes.namespace": "namespace",
+	} {
+		if got := r.Label(full); got != want {
+			t.Errorf("Label(%s) = %q, want %q", full, got, want)
+		}
+	}
+	if r.Said("heroku.name") != "heroku" || r.Said("git.name") != "git.name" || r.Said("gcloud.config") != "gcloud.config" {
+		t.Error("Said")
+	}
+}
+
+func TestGitSSHKey(t *testing.T) {
+	home := t.TempDir()
+	in := input(World{Home: home}, map[string]string{"git.ssh_key": "~/id work"})
+	if err := (Git{}).Apply(in, &Effect{}); err == nil || !strings.Contains(err.Error(), "there is no file ~/id work") {
+		t.Errorf("missing key: %v", err)
+	}
+	os.WriteFile(filepath.Join(home, "id work"), nil, 0o600)
+	var e Effect
+	if err := (Git{}).Apply(in, &e); err != nil {
+		t.Fatal(err)
+	}
+	if got := *e.Vars[0].Value; got != "ssh -i '"+home+"/id work' -o IdentitiesOnly=yes" {
+		t.Errorf("GIT_SSH_COMMAND = %s", got)
+	}
+}

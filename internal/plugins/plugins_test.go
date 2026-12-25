@@ -20,7 +20,7 @@ func TestResolve(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"context":       "context is ambiguous: say kubernetes.context or docker.context",
+		"context":       "context is ambiguous: say docker.context or kubernetes.context",
 		"namspace":      "namspace is not a setting. Did you mean namespace?",
 		"kubernetes.ns": "kubernetes.ns is not a setting: kubernetes has context, namespace",
 		"kubernets.x":   `no plugin "kubernets". Did you mean kubernetes?`,
@@ -106,22 +106,22 @@ func TestEnvWinsAndSaysSo(t *testing.T) {
 
 func TestExternalPlugin(t *testing.T) {
 	dir := t.TempDir()
-	script := "#!/bin/sh\ncase $1 in\n  describe) printf 'workspace\\tTerraform workspace\\n' ;;\n  apply) echo \"TF_WORKSPACE=$COSWITCH_WORKSPACE\" ;;\nesac\n"
-	os.WriteFile(filepath.Join(dir, "terraform"), []byte(script), 0o755)
+	script := "#!/bin/sh\ncase $1 in\n  describe) printf 'workspace\\tworkspace\\n' ;;\n  apply) echo \"VAULT_WORKSPACE=$COSWITCH_WORKSPACE\" ;;\nesac\n"
+	os.WriteFile(filepath.Join(dir, "vault"), []byte(script), 0o755)
 	t.Setenv("PATH", "/usr/bin:/bin")
-	found := FindExternal(dir)
-	if len(found) != 1 || found[0].Name() != "terraform" || found[0].Keys()[0].Name != "workspace" {
+	found, _ := FindUser(dir)
+	if len(found) != 1 || found[0].Name() != "vault" || found[0].Keys()[0].Name != "workspace" {
 		t.Fatalf("found %v", found)
 	}
 	r := NewRegistry(found)
-	if full, err := r.Resolve("workspace"); err != nil || full != "terraform.workspace" {
+	if full, err := r.Resolve("workspace"); err != nil || full != "vault.workspace" {
 		t.Errorf("Resolve = %q %v", full, err)
 	}
 	var e Effect
-	if err := found[0].Apply(input(World{}, map[string]string{"terraform.workspace": "staging"}), &e); err != nil {
+	if err := found[0].Apply(input(World{}, map[string]string{"vault.workspace": "staging"}), &e); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.Vars) != 1 || *e.Vars[0].Value != "staging" || e.Vars[0].From != "terraform.workspace" {
+	if len(e.Vars) != 1 || *e.Vars[0].Value != "staging" || e.Vars[0].From != "vault.workspace" {
 		t.Errorf("vars %+v", e.Vars)
 	}
 }

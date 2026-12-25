@@ -22,12 +22,12 @@ import (
 
 func (a *app) doctorCmd() *cobra.Command {
 	return &cobra.Command{
-		Use: "doctor", Short: "Check shell setup, AWS CLI v2, SSO sign-ins and kubectl",
-		Long: `Check the binary on PATH, the function in this shell and the rc line. Check AWS
-CLI v2 when ~/.aws/config uses SSO, and kubectl when a kubeconfig or a context
-needs it; a kubeconfig that signs in with plain aws needs an aws too. Check SSO
-sign-ins when you use SSO. Print the report and repair commands to stdout, and
-with no contexts yet, how to make the first. Nothing is changed or signed in.
+		Use: "doctor", Short: "Check the shell setup, your plugins and the tools you use",
+		Long: `Check the binary on PATH, the function in this shell, the rc line and your own
+plugins. Check a tool only when something here needs it: the AWS CLI and its
+sign-ins when ~/.aws/config uses SSO, kubectl when a kubeconfig or a context
+does. Print the report and repair commands to stdout, and with no contexts yet,
+how to make the first. Nothing is changed or signed in.
 Exit status is 0 when all checks pass, 1 when anything is missing.`,
 		Example: "  coswitch doctor",
 		Args:    cobra.NoArgs,
@@ -82,6 +82,12 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		a.functionCheck,
 		a.rcCheck,
 	}
+	for _, problem := range a.pluginProblems {
+		checks = append(checks, func() (bool, string, string) {
+			path, _, _ := strings.Cut(problem.Error(), ".yaml: ")
+			return false, "plugin " + a.shortValue(problem.Error()), "${EDITOR:-vi} " + terminal.Quote(path+".yaml")
+		})
+	}
 	cfg, err := aws.Load(a.home)
 	kubes := a.kubeContexts()
 	// Only what runs the AWS CLI needs it: SSO sign-ins and discover need version 2, and an EKS
@@ -96,20 +102,16 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 			}
 		}
 	}
-	checks = append(checks,
-		func() (bool, string, string) {
-			if signsIn != "" && !needsV2 {
-				return signInCheck(ctx, signsIn)
-			}
-			return neededTool(needsV2, "aws", "no working AWS CLI v2", func() (bool, string, string) {
-				return toolCheck(ctx, "aws", "--version")
-			})
-		},
-		func() (bool, string, string) {
-			return neededTool(needsKubectl, "kubectl", "not working", func() (bool, string, string) {
-				return toolCheck(ctx, "kubectl", "version", "--client")
-			})
-		})
+	// A tool nothing here needs is not spoken of.
+	switch {
+	case needsV2:
+		checks = append(checks, func() (bool, string, string) { return toolCheck(ctx, "aws", "--version") })
+	case signsIn != "":
+		checks = append(checks, func() (bool, string, string) { return signInCheck(ctx, signsIn) })
+	}
+	if needsKubectl {
+		checks = append(checks, func() (bool, string, string) { return toolCheck(ctx, "kubectl", "version", "--client") })
+	}
 	if err != nil {
 		return append(checks, func() (bool, string, string) {
 			return false, fmt.Sprintf("read AWS config: %v", err), "${EDITOR:-vi} " + terminal.Quote(aws.ConfigPath(a.home))
@@ -172,19 +174,6 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 func installed(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
-}
-
-// neededTool is a tool's check, which counts only when something here runs the tool: a failed
-// check of one nothing needs is said, not reported as a problem.
-func neededTool(needed bool, name, broken string, check func() (bool, string, string)) (bool, string, string) {
-	if !needed && !installed(name) {
-		return true, name + ": not installed; nothing here needs it", ""
-	}
-	ok, description, fix := check()
-	if !ok && !needed {
-		return true, name + ": " + broken + "; nothing here needs it", ""
-	}
-	return ok, description, fix
 }
 
 func usesSSO(cfg *aws.Config) bool {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"github.com/spf13/cobra"
+	"slices"
 
 	"github.com/loosilo/contextswitch/internal/plugins"
 )
@@ -21,11 +22,17 @@ func (a *app) completeContexts(cmd *cobra.Command, args []string, _ string) ([]s
 func (a *app) completeTake(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 	var out []string
 	switch {
+	case len(args) > 1 || a.load() != nil:
 	case len(args) == 0:
-		out = switchableLanes
-	case len(args) == 1 && a.load() == nil:
+		for _, lane := range a.laneNames() { // a part no context has cannot be taken
+			if slices.ContainsFunc(a.cfg.Order, func(n string) bool { return a.hasLane(n, lane) == nil }) {
+				out = append(out, lane)
+			}
+		}
+	default:
+		lane, _ := a.lanePlugins(args[0])
 		for _, n := range a.cfg.Order {
-			if a.hasLane(n, args[0]) == nil {
+			if a.hasLane(n, lane) == nil {
 				out = append(out, n+"\t"+a.cfg.Contexts[n].Description)
 			}
 		}
@@ -42,7 +49,7 @@ func (a *app) completeKeysEq() []string {
 	for _, p := range a.reg.List {
 		for _, k := range p.Keys() {
 			if k.Name != plugins.AnyName {
-				out = append(out, p.Name()+"."+k.Name+"=\t"+k.Help)
+				out = append(out, a.reg.Said(p.Name()+"."+k.Name)+"=\t"+k.Help)
 			}
 		}
 	}

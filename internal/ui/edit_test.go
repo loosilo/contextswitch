@@ -24,9 +24,23 @@ func editKeys(m *editor, keys ...string) {
 		m.Update(msg)
 	}
 }
+
+// editRow opens the row of a setting, or adds the setting when the context has none.
+func editRow(m *editor, label string) {
+	for i, r := range m.rows() {
+		if r.label == label {
+			m.row = i
+			editKeys(m, "enter")
+			return
+		}
+	}
+	m.goTo(rowAdd, "")
+	editKeys(m, "enter", label, "enter")
+}
+
 func TestEditStagesVariablesAndMasksValues(t *testing.T) {
 	m := newEditor(EditDraft{}, nil)
-	editKeys(m, "local", "enter", "down", "down", "enter", "API_TOKEN=hidden-value", "enter")
+	editKeys(m, "local", "enter", "enter", "API_TOKEN=hidden-value", "enter")
 	if strings.Contains(m.View().Content, "hidden-value") {
 		t.Fatal("value exposed")
 	}
@@ -55,7 +69,7 @@ func TestEditFramesFitAndHonorNoColor(t *testing.T) {
 		for w := 40; w <= 120; w++ {
 			m := newEditor(EditDraft{Name: strings.Repeat("界", 70), Values: map[string]string{"folder": strings.Repeat("long/", 80)}}, nil)
 			m.width = w
-			editKeys(m, "down", "down", "enter", "PASSWORD=hidden-value")
+			editKeys(m, "enter", "PASSWORD=hidden-value")
 			for _, line := range strings.Split(m.View().Content, "\n") {
 				if ansi.StringWidth(line) > w {
 					t.Fatalf("width %d: %s", w, line)
@@ -73,7 +87,7 @@ func TestEditFramesFitAndHonorNoColor(t *testing.T) {
 
 func TestEditProductionChoiceIsNeverPreselected(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local"}, editFixture{})
-	editKeys(m, "enter")
+	editRow(m, "AWS")
 	if m.pick.cursor != 1 {
 		t.Fatalf("production preselected: %d", m.pick.cursor)
 	}
@@ -94,6 +108,16 @@ func TestEditProductionChoiceIsNeverPreselected(t *testing.T) {
 type editFixture struct{}
 
 func (editFixture) Names() []string { return nil }
+func (editFixture) Settings() []EditSetting {
+	return []EditSetting{
+		{Key: "git.email", Label: "git", Help: "Who git commits as", Example: "ada@work.example"},
+		{Key: "aws.profile", Label: "AWS", Ask: "Which AWS role?", With: []string{"aws.region"}},
+		{Key: "aws.region", Label: "AWS region"},
+		{Key: "kubernetes.context", Label: "kubectl", Then: "kubernetes.namespace", With: []string{"kubernetes.namespace", "kubernetes.kubectl_namespace"}},
+		{Key: "kubernetes.namespace", Label: "namespace"},
+		{Key: "kubernetes.kubectl_namespace", Label: "kubectl kubectl_namespace"},
+	}
+}
 func (editFixture) Choices(string, map[string]string) ([]Item, error) {
 	return []Item{{Value: "harbor-prod/ReadOnly"}, {Value: "harbor-dev/Developer"}}, nil
 }
@@ -102,19 +126,21 @@ func (editFixture) Save(EditDraft) error                              { return n
 
 func TestEditKubeAsksNamespaceBeforeChangingSelection(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local"}, editFixture{})
-	editKeys(m, "down", "enter", "dev", "enter")
-	if m.pickKey != "kubernetes.namespace" || m.row != 1 {
+	editRow(m, "kubectl")
+	editKeys(m, "dev", "enter")
+	if m.pickKey != "kubernetes.namespace" || len(m.draft.Changes) != 0 {
 		t.Fatal("namespace not offered after cluster")
 	}
 	editKeys(m, "jobs", "enter")
-	if m.draft.Changes["kubernetes.context"] != "harbor-dev/Developer" || m.draft.Changes["kubernetes.namespace"] != "jobs" || m.row != 2 {
+	if m.draft.Changes["kubernetes.context"] != "harbor-dev/Developer" || m.draft.Changes["kubernetes.namespace"] != "jobs" || m.rows()[m.row].kind != rowAdd {
 		t.Fatalf("kube draft: %+v row=%d", m.draft, m.row)
 	}
 }
 
 func TestEditCancellingNamespaceKeepsOriginalPair(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local", Values: map[string]string{"kubernetes.context": "old", "kubernetes.namespace": "old-ns"}}, editFixture{})
-	editKeys(m, "down", "enter", "dev", "enter", "esc")
+	editRow(m, "kubectl")
+	editKeys(m, "dev", "enter", "esc")
 	if len(m.draft.Changes) != 0 || m.draft.Values["kubernetes.context"] != "old" {
 		t.Fatalf("partial change retained: %+v", m.draft)
 	}
@@ -122,7 +148,7 @@ func TestEditCancellingNamespaceKeepsOriginalPair(t *testing.T) {
 func TestEditAcceptsBracketedPaste(t *testing.T) {
 	m := newEditor(EditDraft{}, nil)
 	m.Update(tea.PasteMsg{Content: "pasted-name"})
-	editKeys(m, "enter", "down", "down", "enter")
+	editKeys(m, "enter", "enter")
 	m.Update(tea.PasteMsg{Content: "API_TOKEN=pasted-value"})
 	editKeys(m, "enter", "y")
 	if m.draft.Name != "pasted-name" || m.draft.Secrets["API_TOKEN"] != "pasted-value" {
@@ -139,8 +165,9 @@ func (refusedFolder) Validate(string, string, map[string]string) error {
 }
 func TestEditInvalidFolderStaysInPicker(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local"}, refusedFolder{})
-	editKeys(m, "down", "down", "down", "enter", "dat", "enter")
-	if m.mode != "pick" || m.row != 3 || m.draft.Changes["folder"] != "" {
+	editRow(m, "folder")
+	editKeys(m, "dat", "enter")
+	if m.mode != "pick" || m.draft.Changes["folder"] != "" {
 		t.Fatalf("invalid folder accepted: %+v", m.draft)
 	}
 	if !strings.Contains(ansi.Strip(m.View().Content), "~/code/data-lake") {
@@ -159,7 +186,8 @@ func (namespaceFailure) Choices(key string, values map[string]string) ([]Item, e
 func TestEditShowsWholeNamespaceFailure(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local"}, namespaceFailure{})
 	m.width = 60
-	editKeys(m, "down", "enter", "dev", "enter")
+	editRow(m, "kubectl")
+	editKeys(m, "dev", "enter")
 	text := ansi.Strip(m.View().Content)
 	if !strings.Contains(text, "kubectl is missing from PATH") {
 		t.Fatalf("namespace failure lost its reason:\n%s", text)
@@ -179,7 +207,7 @@ func (kubeSourceFixture) Choices(string, map[string]string) ([]Item, error) {
 func TestEditAlignsKubeSources(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local"}, kubeSourceFixture{})
 	m.width = 60
-	editKeys(m, "down", "enter")
+	editRow(m, "kubectl")
 	first, second := -1, -1
 	for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 		if strings.Contains(line, "~/.kube/config") {
@@ -196,7 +224,7 @@ func TestEditAlignsKubeSources(t *testing.T) {
 
 func TestEditRemovesSelectedVariableWithDelete(t *testing.T) {
 	m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.APP_ENV": "dev", "secrets.TOKEN": "item"}}, nil)
-	editKeys(m, "down", "down", "enter")
+	editKeys(m, "enter")
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 	if _, ok := m.draft.Values["env.APP_ENV"]; ok {
 		t.Fatal("variable retained")
@@ -205,16 +233,48 @@ func TestEditRemovesSelectedVariableWithDelete(t *testing.T) {
 		t.Fatal("removal not staged")
 	}
 }
-func TestEditNoneClearsWholeKubeLane(t *testing.T) {
-	m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"kubernetes.context": "old", "kubernetes.namespace": "jobs"}}, nil)
-	editKeys(m, "down", "enter", "none", "enter")
-	if m.mode != "" || m.draft.Changes["kubernetes.context"] != "" || m.draft.Values["kubernetes.namespace"] != "" {
-		t.Fatalf("lane retained: %+v", m.draft)
-	}
-	if len(m.draft.Changes) != 1 {
-		t.Fatal("form staged individual kubectl keys instead of its lane")
+func TestEditNoneTakesOutASettingAndWhatGoesWithIt(t *testing.T) {
+	for _, keys := range [][]string{{"enter", "none", "enter"}, {"backspace"}} {
+		m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"kubernetes.context": "old", "kubernetes.namespace": "jobs", "git.email": "a@b.example"}}, editFixture{})
+		m.goTo(rowSetting, "kubernetes.context")
+		for _, k := range keys {
+			if k == "backspace" {
+				m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+			} else {
+				editKeys(m, k)
+			}
+		}
+		_, one := m.draft.Changes["kubernetes.context"]
+		_, two := m.draft.Changes["kubernetes.namespace"]
+		if m.mode != "" || !one || !two || len(m.draft.Changes) != 2 || len(m.draft.Values) != 1 {
+			t.Fatalf("%v: cluster kept, or more than it taken out: %+v", keys, m.draft)
+		}
 	}
 }
+
+func TestEditAddsAnyPart(t *testing.T) {
+	m := newEditor(EditDraft{Name: "desk"}, noChoices{})
+	if text := ansi.Strip(m.View().Content); !strings.Contains(text, "+ add      git, AWS") {
+		t.Fatalf("what can be added is not said:\n%s", text)
+	}
+	editRow(m, "git")
+	if text := ansi.Strip(m.View().Content); !strings.Contains(text, "Type it, like ada@work.example") {
+		t.Fatalf("no example of what to type:\n%s", text)
+	}
+	editKeys(m, "me@home.example", "enter")
+	if m.draft.Changes["git.email"] != "me@home.example" || m.rows()[1].label != "git" {
+		t.Fatalf("not added: %+v", m.draft)
+	}
+	editKeys(m, "enter")
+	if text := ansi.Strip(m.View().Content); strings.Contains(text, "Who git commits as") {
+		t.Fatal("a part the context has is offered again")
+	}
+}
+
+type noChoices struct{ editFixture }
+
+func (noChoices) Choices(string, map[string]string) ([]Item, error) { return nil, nil }
+
 func TestEditCountsVariablesWhenTheyDoNotFit(t *testing.T) {
 	m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.A": strings.Repeat("a", 50), "env.B": "b"}}, nil)
 	m.width = 60
@@ -225,7 +285,8 @@ func TestEditCountsVariablesWhenTheyDoNotFit(t *testing.T) {
 
 func TestEditRefusedProfileOffersListedRows(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local"}, refusedFolder{})
-	editKeys(m, "enter", "typo", "enter")
+	editRow(m, "AWS")
+	editKeys(m, "typo", "enter")
 	if m.pick.filter != "" || len(m.pick.shown) == 0 {
 		t.Fatal("repair rows are still filtered away")
 	}
@@ -233,7 +294,7 @@ func TestEditRefusedProfileOffersListedRows(t *testing.T) {
 
 func TestEditCanAddAfterDeletingTheLastVariable(t *testing.T) {
 	m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.A": "one"}}, nil)
-	editKeys(m, "down", "down", "enter")
+	editKeys(m, "enter")
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyDelete})
 	editKeys(m, "enter", "B=two", "enter", "n")
@@ -245,7 +306,7 @@ func TestEditCanAddAfterDeletingTheLastVariable(t *testing.T) {
 func TestEditEmptyTerminalSizeDoesNotExposeValues(t *testing.T) {
 	m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"secrets.TOKEN": "private-item"}}, nil)
 	m.Update(tea.WindowSizeMsg{Width: 0, Height: 0})
-	editKeys(m, "down", "down", "enter")
+	editKeys(m, "enter")
 	if strings.Contains(m.View().Content, "private-item") {
 		t.Fatal("secret exposed at zero size")
 	}
@@ -323,7 +384,8 @@ func (productionRepairFixture) Validate(_ string, value string, _ map[string]str
 func (productionRepairFixture) Suggestion(string, string, map[string]string) string { return "live" }
 func TestEditProductionRepairKeepsMetadataAndRequiresAnExplicitChoice(t *testing.T) {
 	m := newEditor(EditDraft{Name: "desk"}, productionRepairFixture{})
-	editKeys(m, "enter", "lvie", "enter")
+	editRow(m, "AWS")
+	editKeys(m, "lvie", "enter")
 	if m.pick.items[0].Value != "live" || m.pick.items[0].Note != "harbor-prod" {
 		t.Fatal("production repair lost metadata")
 	}
@@ -340,11 +402,14 @@ func TestEditProductionRepairKeepsMetadataAndRequiresAnExplicitChoice(t *testing
 	}
 }
 
-func TestEditKeepsLaneClearIntentWhenChoosingAReplacement(t *testing.T) {
+func TestEditReplacingACluster(t *testing.T) {
 	m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"kubernetes.context": "old", "kubernetes.kubectl_namespace": "jobs"}}, editFixture{})
-	editKeys(m, "down", "enter", "none", "enter", "up", "enter", "dev", "enter", "payments", "enter")
-	if !m.draft.ClearedLanes["kubernetes"] {
-		t.Fatal("choosing a replacement lost lane-clear intent")
+	editRow(m, "kubectl")
+	editKeys(m, "none", "enter")
+	editRow(m, "kubectl")
+	editKeys(m, "dev", "enter", "payments", "enter")
+	if left, ok := m.draft.Changes["kubernetes.kubectl_namespace"]; !ok || left != "" {
+		t.Fatal("choosing a new cluster brought back what went with the old one")
 	}
 	if m.draft.Changes["kubernetes.namespace"] != "payments" {
 		t.Fatal("replacement namespace lost")
@@ -359,7 +424,8 @@ func TestEditNoRepairSelectsFirstSafeRowWithoutRepeatingHint(t *testing.T) {
 		t.Fatalf("no repair left Enter without a selected safe row: %d", m.pick.cursor)
 	}
 	m = newEditor(EditDraft{Name: "desk"}, repairFixture{})
-	editKeys(m, "enter", "locla", "enter")
+	editRow(m, "AWS")
+	editKeys(m, "locla", "enter")
 	if strings.Contains(m.problem, "use local") {
 		t.Fatal("selected repair repeated in an amber hint")
 	}
@@ -372,26 +438,11 @@ func (noRepairFixture) Validate(string, string, map[string]string) error {
 }
 func (noRepairFixture) Suggestion(string, string, map[string]string) string { return "" }
 
-func TestEditKubectlNoneIsSaidNotBlank(t *testing.T) {
-	row := func(m *editor) string {
-		for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
-			if strings.Contains(line, "kubectl") {
-				return line
-			}
-		}
-		return ""
-	}
-	if got := row(newEditor(EditDraft{Name: "local"}, nil)); strings.Contains(got, "none") {
-		t.Fatalf("untouched row: %q", got)
-	}
-	// Cleared in the file: the context inherits a kube context and sets it to nothing.
-	if got := row(newEditor(EditDraft{Name: "child", Values: map[string]string{"kubernetes.context": ""}}, nil)); !strings.Contains(got, "none") {
-		t.Fatalf("cleared row: %q", got)
-	}
-	m := newEditor(EditDraft{Name: "local"}, nil)
-	editKeys(m, "down", "enter", "enter") // the only choice is "none"
-	if got := row(m); !strings.Contains(got, "none") {
-		t.Fatalf("chosen none: %q", got)
+func TestEditSettingSetToNothingIsSaidNotBlank(t *testing.T) {
+	// The context inherits a kube context and sets it to nothing.
+	m := newEditor(EditDraft{Name: "child", Values: map[string]string{"kubernetes.context": ""}}, editFixture{})
+	if text := ansi.Strip(m.View().Content); !strings.Contains(text, "kubectl    none") {
+		t.Fatalf("cleared row:\n%s", text)
 	}
 }
 
@@ -415,7 +466,7 @@ func TestEditKeepsReplacesOrClearsAHiddenValue(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{tt.key: "saved"}}, editFixture{})
-			editKeys(m, "down", "down", "enter", "enter")
+			editKeys(m, "enter", "enter")
 			for _, k := range tt.keys {
 				if k == "backspace" {
 					m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
@@ -451,7 +502,7 @@ func TestEditFieldShowsAMaskOnlyOverAValue(t *testing.T) {
 		}
 		return ""
 	}
-	editKeys(m, "down", "down", "enter", "enter")
+	editKeys(m, "enter", "enter")
 	if got := field(); got != "› API_TOKEN=••••▏" {
 		t.Errorf("saved: %q", got)
 	}

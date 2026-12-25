@@ -5,8 +5,8 @@
 cp home/.kube/config kube.before
 terminal zsh switch.sh
 stdout '^Switched to dev$'
-stdout '^  kubectl          rancher-desktop$'
-stdout '^  namespace        orders$'
+stdout '^  kubectl        rancher-desktop$'
+stdout '^  namespace      orders$'
 stdout '^  \+ KUBECONFIG=~/.local/state/coswitch/kube/\$\$.yaml:~/.kube/config +kubernetes.context$'
 stdout '^  \+ APP_NAMESPACE=orders +env.APP_NAMESPACE = \$\{kubernetes.namespace\}$'
 stdout '^  ~ PATH \+~/.pyenv/versions/3.11.9/bin +versions.python 3.11.9 \(pyenv\)$'
@@ -31,21 +31,16 @@ exec sed '/kube\/\$\$\.yaml/s/   */   /g' bash.raw
 cmp stdout zsh.out
 cmp home/.kube/config kube.before
 
-# show <context> prints the changes use would make, without making them. Leaving a cluster says
-# what Here says: kubectl has no context, with only this terminal's empty file.
+# show <context> prints the changes use would make, without making them. A context that says nothing
+# for kubectl leaves it as it was before coswitch.
 terminal zsh preview.sh
 grep '^  \+ A=b ' preview.txt
 grep '^  - APP_NAMESPACE \(was orders\) ' preview.txt
-grep '^  ~ KUBECONFIG=~/.local/state/coswitch/kube/[0-9]+.yaml \(was ' preview.txt
-grep 'kubectl has no context' preview.txt
-! grep 'back to ~/.kube/config' preview.txt
+grep '^  - KUBECONFIG back to ~/.kube/config' preview.txt
 # use does what show said it would
 grep '^Switched to plain$' use.txt
-grep '^  kubectl +none +was rancher-desktop$' use.txt
-grep '^after A=b APP=unset kube=none$' use.txt
-grep '"about": "kubectl has no context"' preview.json
-grep '"removed": false' preview.json
-! grep '"removed": true' preview.json
+! grep 'kubectl +none' use.txt
+grep '^after A=b APP=unset kube=rancher-desktop$' use.txt
 
 # save writes what set changed into the context, and keeps the file's comments.
 terminal zsh save.sh

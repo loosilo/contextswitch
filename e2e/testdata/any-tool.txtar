@@ -1,0 +1,112 @@
+# A context is whatever a piece of work needs. This machine has no cloud and no cluster: variables, a git
+# identity, tools coswitch brings, and one a person adds with a single command, all switch alike.
+rm home/.aws/config
+rm home/.kube/config
+terminal zsh add.sh
+stdout '^Wrote ~/.config/coswitch/plugins/heroku.yaml$'
+stdout '^coswitch: there is a heroku lane already; `coswitch plugin` lists them$'
+stdout '^variables +Any environment variable, plain or kept in the system keychain$'
+stdout '^terraform +The Terraform or OpenTofu workspace$'
+stdout '^heroku +The Heroku app, ~/.config/coswitch/plugins/heroku.yaml$'
+exists home/.config/coswitch/plugins/heroku.yaml
+
+# in zsh and in bash, whole contexts first
+terminal zsh use.sh
+cmp stdout use.out
+terminal bash use.sh
+cmp stdout use.out
+
+# then one lane at a time, by hand or from another context, and back
+terminal zsh lanes.sh
+stdout '^Switched terraform alone, in this terminal only.\n  staging → sandbox\n  ~ TF_WORKSPACE=sandbox \(was staging\) +terraform$'
+stdout '^== lane app=client-a-staging tf=sandbox url=https://staging.client-a.test debug=1 prompt=client-a\*$'
+stdout '^Took variables from shop, in this terminal only.\n  - DEBUG \(was 1\) .*\n  ~ API_URL=http://localhost:4000 .*$'
+stdout '^== take app=client-a-staging tf=sandbox url=http://localhost:4000 debug=unset prompt=client-a\*$'
+stdout '^  lanes: variables from shop; terraform by hand; git, gcloud, postgres and heroku from client-a$'
+stdout '^coswitch: heroku client-a-prod asks why before switching \(production\); add --reason "..."$'
+stdout '^== off app=unset tf=mine url=unset debug=unset prompt=$'
+
+stdout '^== mix app=client-a-staging tf=sandbox url=http://localhost:4000 debug=unset prompt=mix$'
+grep '^    DEBUG: null$' home/.config/coswitch/config.yaml
+
+# what differs between two contexts, and nothing about what neither of them has
+terminal zsh diff.sh
+cmp stdout diff.out
+
+# a name no tool has says how to add it, and a broken plugin file says what is wrong with it
+terminal zsh unknown.sh
+stdout 'client-a: fly is not a lane coswitch knows\nif it is a tool, `coswitch plugin new fly --sets VARIABLE` adds it$'
+stdout 'plugins/fly.yaml: line 1: no plugin file has "set"; it takes about, sets, help'
+
+-- add.sh --
+coswitch plugin new heroku --sets HEROKU_APP --about 'The Heroku app'
+coswitch plugin new heroku --sets HEROKU_APP
+coswitch plugin
+-- use.sh --
+coswitch use shop
+coswitch use client-a
+echo "== app=$HEROKU_APP tf=$TF_WORKSPACE pg=$PGSERVICE gcloud=$CLOUDSDK_ACTIVE_CONFIG_NAME git=$GIT_AUTHOR_EMAIL"
+echo "== aws=${AWS_PROFILE-unset} kube=${KUBECONFIG-unset}"
+coswitch off >/dev/null 2>&1
+echo "== off ${HEROKU_APP-unset} ${API_URL-unset}"
+-- use.out --
+Switched to shop
+  API_URL    http://localhost:4000
+  git        ada@home.example
+Switched to client-a
+  API_URL    https://staging.client-a.test  was http://localhost:4000
+  DEBUG      1
+  git        ada@client-a.example  was ada@home.example
+  terraform  staging
+  gcloud     client-a
+  postgres   client-a
+  heroku     client-a-staging
+== app=client-a-staging tf=staging pg=client-a gcloud=client-a git=ada@client-a.example
+== aws=unset kube=unset
+== off unset unset
+-- lanes.sh --
+export TF_WORKSPACE=mine
+state() { echo "== $1 app=${HEROKU_APP-unset} tf=${TF_WORKSPACE-unset} url=${API_URL-unset} debug=${DEBUG-unset} prompt=$COSWITCH_PROMPT"; }
+coswitch use client-a >/dev/null 2>&1
+coswitch lane terraform sandbox; state lane
+coswitch take variables shop; state take
+coswitch show
+coswitch save mix --yes
+coswitch off >/dev/null 2>&1
+coswitch use mix >/dev/null 2>&1; state mix
+coswitch lane heroku client-a-prod
+coswitch off >/dev/null 2>&1; state off
+-- diff.sh --
+coswitch diff client-a client-a-live
+-- diff.out --
+             client-a                       client-a-live
+terraform    staging                        prod
+env.API_URL  https://staging.client-a.test  https://client-a.test
+-- unknown.sh --
+cp ~/.config/coswitch/config.yaml kept.yaml
+printf '    fly: x\n' > line
+sed '/heroku: client-a-staging/r line' kept.yaml > ~/.config/coswitch/config.yaml
+coswitch use client-a
+printf 'set: FLY_APP\n' > ~/.config/coswitch/plugins/fly.yaml
+coswitch use client-a
+coswitch plugin >/dev/null
+rm ~/.config/coswitch/plugins/fly.yaml
+cp kept.yaml ~/.config/coswitch/config.yaml
+-- home/.config/coswitch/config.yaml --
+contexts:
+  shop:
+    API_URL: http://localhost:4000
+    git: ada@home.example
+  client-a:
+    API_URL: https://staging.client-a.test
+    DEBUG: "1"
+    git: ada@client-a.example
+    terraform: staging
+    gcloud: client-a
+    postgres: client-a
+    heroku: client-a-staging
+  client-a-live:
+    extends: client-a
+    API_URL: https://client-a.test
+    terraform: prod
+    confirm: true

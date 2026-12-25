@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"io"
 	"os"
 	"path/filepath"
@@ -38,7 +39,7 @@ contexts:
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &editData{original: "local", a: &app{cfg: cfg, home: t.TempDir(), stderr: io.Discard}}
+	d := &editData{original: "local", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, home: t.TempDir(), stderr: io.Discard}}
 	err = d.Save(ui.EditDraft{Name: "local", Changes: map[string]string{"env.APP_ENV": "staging"}})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +71,7 @@ func TestEditProductionProfileRetainsGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &editData{a: &app{cfg: cfg, stderr: io.Discard}}
+	d := &editData{a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
 	if err := d.Save(ui.EditDraft{Name: "work", Changes: map[string]string{"aws.profile": "harbor-prod/ReadOnly"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestEditRefusesOppositeInheritedVariableKind(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			d := &editData{original: "work", a: &app{cfg: cfg, stderr: io.Discard}}
+			d := &editData{original: "work", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
 			draft := ui.EditDraft{Name: "work"}
 			if kind == "secrets" {
 				draft.Changes = map[string]string{"env.TOKEN": "replacement"}
@@ -128,7 +129,7 @@ func TestEditSaveFailureKeepsExistingBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(dir, 0700)
-	d := &editData{original: "local", a: &app{cfg: cfg, stderr: io.Discard}}
+	d := &editData{original: "local", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
 	if err := d.Save(ui.EditDraft{Name: "local", Changes: map[string]string{"env.APP_ENV": "changed"}}); err == nil {
 		t.Fatal("unwritable save succeeded")
 	}
@@ -162,7 +163,7 @@ func TestEditProductionGuardIncludesAWSAccountMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			d := &editData{a: &app{cfg: cfg, home: home, stderr: io.Discard}}
+			d := &editData{a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, home: home, stderr: io.Discard}}
 			if err := d.Save(ui.EditDraft{Name: "work", Changes: map[string]string{"aws.profile": "live"}}); err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +190,7 @@ func TestEditUnreadableAWSMetadataKeepsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &editData{original: "local", a: &app{cfg: cfg, home: dir, stderr: io.Discard}}
+	d := &editData{original: "local", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, home: dir, stderr: io.Discard}}
 	err = d.Save(ui.EditDraft{Name: "local", Changes: map[string]string{"aws.profile": "live"}})
 	if err == nil || !strings.Contains(err.Error(), "read AWS profiles") {
 		t.Fatalf("unreadable account metadata accepted: %v", err)
@@ -244,7 +245,7 @@ func TestEditInitFileBecomesIndented(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := &editData{a: &app{cfg: cfg, stderr: io.Discard}}
+		d := &editData{a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
 		if err := d.Save(ui.EditDraft{Name: name, Changes: map[string]string{"env.APP_ENV": name}}); err != nil {
 			t.Fatal(err)
 		}
@@ -277,8 +278,8 @@ func TestEditNoneClearsLocalAndInheritedNamespacePins(t *testing.T) {
 			if err := cfg.Save(); err != nil {
 				t.Fatal(err)
 			}
-			d := &editData{original: "desk", a: &app{cfg: cfg, stderr: io.Discard}}
-			if err := d.Save(ui.EditDraft{Name: "desk", Changes: map[string]string{"kubernetes.context": "", "kubernetes.namespace": ""}}); err != nil {
+			d := &editData{original: "desk", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
+			if err := d.Save(ui.EditDraft{Name: "desk", Changes: map[string]string{"kubernetes.context": "", "kubernetes.namespace": "", "kubernetes.kubectl_namespace": "", "kubernetes.kubectl": ""}}); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err = config.Load(path)
@@ -308,7 +309,7 @@ func TestEditRemovalKeepsSecretWhenFileCannotBeSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := memorySecrets{"desk/TOKEN": "kept"}
-	a := &app{cfg: cfg, stderr: io.Discard, openSecrets: func() (secret.Store, error) { return store, nil }}
+	a := &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard, openSecrets: func() (secret.Store, error) { return store, nil }}
 	if err := os.Chmod(dir, 0500); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +335,7 @@ func TestEditRemovalSavesWhenSecretStoreIsUnavailable(t *testing.T) {
 	}
 	var out strings.Builder
 	store := memorySecrets{"desk/TOKEN": "kept"}
-	a := &app{cfg: cfg, stderr: &out, openSecrets: func() (secret.Store, error) { return unavailableRemovalSecrets{store}, nil }}
+	a := &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: &out, openSecrets: func() (secret.Store, error) { return unavailableRemovalSecrets{store}, nil }}
 	d := &editData{original: "desk", a: a}
 	if err := d.Save(ui.EditDraft{Name: "desk", Removed: map[string]bool{"TOKEN": true}}); err != nil {
 		t.Fatal(err)
@@ -366,8 +367,12 @@ func TestEditNoneOnlyWritesNullForInheritedLaneKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			d := &editData{original: "desk", a: &app{cfg: cfg, stderr: io.Discard}}
-			if err := d.Save(ui.EditDraft{Name: "desk", Changes: map[string]string{"aws.profile": "", "kubernetes.context": "", "folder": ""}}); err != nil {
+			d := &editData{original: "desk", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
+			changes := map[string]string{"aws.profile": "", "kubernetes.context": "", "folder": ""}
+			if !parent { // the form clears what goes with a setting too, when it is there
+				changes["aws.region"], changes["kubernetes.namespace"] = "", ""
+			}
+			if err := d.Save(ui.EditDraft{Name: "desk", Changes: changes}); err != nil {
 				t.Fatal(err)
 			}
 			cfg, err = config.Load(path)
@@ -432,7 +437,7 @@ func TestEditClearThenReplaceDoesNotRestoreNamespacePin(t *testing.T) {
 			}
 			w.a.cfg = cfg
 			d := &editData{a: w.a, original: "desk"}
-			err = d.Save(ui.EditDraft{Name: "desk", Changes: map[string]string{"kubernetes.context": "rancher-desktop", "kubernetes.namespace": "payments"}, ClearedLanes: map[string]bool{"kubernetes": true}})
+			err = d.Save(ui.EditDraft{Name: "desk", Changes: map[string]string{"kubernetes.context": "rancher-desktop", "kubernetes.namespace": "payments", "kubernetes.kubectl_namespace": ""}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -501,7 +506,7 @@ func TestEditClearKeepsExistingLaneOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &editData{original: "desk", a: &app{cfg: cfg, stderr: io.Discard}}
+	d := &editData{original: "desk", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
 	if err := d.Save(ui.EditDraft{Name: "desk", Changes: map[string]string{"folder": "", "aws.profile": "", "kubernetes.context": ""}}); err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +540,7 @@ func TestEditReportsSaveBeforeWrappedSecretCleanup(t *testing.T) {
 	}
 	var out bytes.Buffer
 	store := memorySecrets{item: "private"}
-	a := &app{cfg: cfg, stderr: &out, width: 60, openSecrets: func() (secret.Store, error) { return store, nil }}
+	a := &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: &out, width: 60, openSecrets: func() (secret.Store, error) { return store, nil }}
 	if err := (&editData{original: "api-staging", a: a}).Save(ui.EditDraft{Name: "api-staging", Removed: map[string]bool{"DB_PASSWORD": true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +566,7 @@ func TestEditCanSaveTheOfferedHomeFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &editData{a: &app{cfg: cfg, home: home, stderr: io.Discard}}
+	d := &editData{a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, home: home, stderr: io.Discard}}
 	if err := d.Save(ui.EditDraft{Name: "home", Changes: map[string]string{"folder": "~"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -589,7 +594,7 @@ func TestEditFolderRepairUsesTheActualAnchoredParent(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "tree", "branch"), filepath.Join(root, "link")); err != nil {
 		t.Fatal(err)
 	}
-	d := &editData{a: &app{home: home}}
+	d := &editData{a: &app{reg: plugins.NewRegistry(nil), home: home}}
 	parent, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		t.Fatal(err)
@@ -616,7 +621,7 @@ func TestEditCleanupFailureFitsNarrowTerminal(t *testing.T) {
 	}
 	var out bytes.Buffer
 	store := memorySecrets{item: "private"}
-	a := &app{cfg: cfg, stderr: &out, width: 60, openSecrets: func() (secret.Store, error) { return unavailableRemovalSecrets{store}, nil }}
+	a := &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: &out, width: 60, openSecrets: func() (secret.Store, error) { return unavailableRemovalSecrets{store}, nil }}
 	if err := (&editData{original: "api-staging", a: a}).Save(ui.EditDraft{Name: "api-staging", Removed: map[string]bool{"DB_PASSWORD": true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +646,7 @@ func TestEditClearsAnInheritedSecretInTheChildOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := &editData{original: "child", a: &app{cfg: cfg, stderr: io.Discard}}
+	d := &editData{original: "child", a: &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: io.Discard}}
 	if err := d.Save(ui.EditDraft{Name: "child", Changes: map[string]string{"env.DB_PASSWORD": ""}}); err != nil {
 		t.Fatal(err)
 	}

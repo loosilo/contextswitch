@@ -240,6 +240,12 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 				l.Note = "should be " + joinShown(a.awsShown(profile))
 			}
 		}
+		if live {
+			if names := a.outranked(p); len(names) > 0 {
+				l.Off, l.Outranked = true, names
+				l.Fix, l.Unset = a.outrankedFix(p, names)
+			}
+		}
 		l = checked(l)
 		if left := a.signedIn(profile); left != "" && !l.Off {
 			l.Note = strings.TrimSpace(l.Note + "  " + left)

@@ -1,0 +1,241 @@
+# Variables exported after a switch can outrank the context's AWS profile. Here drops its ✓ and show
+# warns, each naming them, never their values, with a command that puts it right. The accounts are
+# read from the real aws CLI: Floci answers a 12-digit access key as that account.
+[!floci] skip 'needs Floci: e2e/floci/start.sh'
+
+# exported after a switch: show names each, and the command it gives brings aws back, in zsh and bash
+terminal zsh after.sh
+cmp stdout after.golden
+terminal bash after.sh
+cmp stdout after.golden
+
+# exported again after a switch that had unset them: show and use tell the same story, one line each
+terminal zsh again.sh
+stdout -count=1 '^✗ AWS_ACCESS_KEY_ID can override aws.profile\.$'
+stdout -count=1 '^✗ AWS_SECRET_ACCESS_KEY can override aws.profile\.$'
+stdout -count=1 '^  To fix: unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY$'
+stdout -count=2 '^  note: unset AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY$'
+! stdout 'sets it again|set again|changed outside|made-up-secret|111111111111'
+
+# where unsetting is not enough, the command is one of coswitch's, and it keeps a mix
+terminal zsh both.sh
+cmp stdout both.golden
+
+# a context that sets keys beside its profile is warned about too, and the commands bring aws back
+terminal zsh keyed.sh
+cmp stdout keyed.golden
+
+# two steps where the context has keys of its own and the profile was changed too: reset brings the
+# keys back, Here still gives no ✓ on AWS but the unset, and that leaves aws on the profile's account.
+# Each command typed is the one the screen before it showed.
+env TERMINAL_COLUMNS=60
+terminal -tty zsh twosteps.sh '?' '=q' '?' '=q' '?' '=q' '?' '=q'
+stdout '(?s)== 1 as switched: 333333333333.*unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY.*== 2 unset: 222222222222.*AWS_DEFAULT_PROFILE.*coswitch reset.*== 3 reset: 333333333333.*unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY.*== 4 unset: 222222222222'
+! stdout '(?s)== 1 .*AWS *[a-z0-9-]+ *✓.*== 4 '
+# the last screen has the ✓ again, so the line above would have seen one
+stdout '(?s)== 4 .*AWS *payments *✓'
+env TERMINAL_COLUMNS=
+
+# long names, at 60 columns: every command Here shows is whole; one too long for it is left to show
+env TERMINAL_COLUMNS=60
+terminal -tty zsh long.sh '?' '=q'
+stdout 'coswitch reset'
+! stdout 'coswitch use'
+terminal -tty zsh longmix.sh '?' '=q'
+stdout 'for the command, run:'
+stdout 'coswitch show'
+! stdout 'coswitch set'
+# and the command show prints there, whole, repairs the profile and keeps the mix
+terminal -tty zsh longshow.sh '?' '=q' '?' '=q'
+stdout 'To fix: coswitch set aws.profile=payments-production-administrator-access-eu-west-1\r?$'
+stdout '(?s)== before: 111111111111.*== after: 444444444444 http://localhost'
+stdout '(?s)== after: .*lanes: aws by hand'
+stdout '(?s)== after: .*AWS *payments-production-administrator[a-z0-9-]*…? *✓'
+env TERMINAL_COLUMNS=
+
+# a context without aws.profile is as before: nothing is said of the keys
+terminal zsh without.sh
+! stdout 'can override|To fix|✗'
+
+# Here, at 60 columns without colour: no ✓ on AWS, the variables and the command whole
+env NO_COLOR=1 TERMINAL_COLUMNS=60
+terminal -tty zsh here.sh '?' '=q'
+stdout 'AWS tools may not use this profile; run:'
+stdout 'unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY'
+! stdout '✓|made-up-secret|111111111111'
+# more variables than fit a line are more commands, each whole
+terminal -tty zsh many.sh '?' '=q'
+stdout 'unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY[^A-Z_]'
+stdout 'unset AWS_SESSION_TOKEN AWS_BEARER_TOKEN_BEDROCK'
+# ? says how to leave
+terminal -tty zsh here.sh '?' '=?' 'leave' '={esc}' '?' '=q'
+stdout 'q esc  leave, from the main screen'
+# r puts it right too
+terminal -tty zsh r.sh 'put back' '=r'
+stdout '^== account 222222222222 keys=unset$'
+env NO_COLOR= TERMINAL_COLUMNS=
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  payments:
+    aws: {profile: payments}
+  ledger:
+    aws: {profile: ledger}
+  keyed:
+    aws: {profile: payments}
+    env: {AWS_ACCESS_KEY_ID: "333333333333", AWS_SECRET_ACCESS_KEY: made-up-secret}
+  payments-production-administrator-access-eu-west-1-ro:
+    aws: {profile: payments}
+  plain:
+    env: {A: b}
+-- profiles.sh --
+grep -q 'profile payments' ~/.aws/config || printf '[profile payments]\nregion = eu-west-1\naws_access_key_id = 222222222222\naws_secret_access_key = test\n[profile ledger]\nregion = eu-west-1\naws_access_key_id = 333333333333\naws_secret_access_key = test\n[profile payments-production-administrator-access-eu-west-1]\nregion = eu-west-1\naws_access_key_id = 444444444444\naws_secret_access_key = test\n' >> ~/.aws/config
+account() { aws sts get-caller-identity --query Account --output text; }
+export_keys() { export AWS_ACCESS_KEY_ID=111111111111 AWS_SECRET_ACCESS_KEY=made-up-secret; }
+fix() { coswitch show 2>&1 | sed -n 's/^  To fix: //p'; }
+long=payments-production-administrator-access-eu-west-1
+-- after.sh --
+. ./profiles.sh
+export_keys
+coswitch use payments >/dev/null 2>&1
+echo "before the first switch: $(account) '$(fix)'"
+export_keys
+echo "exported after it: $(account)"
+coswitch show 2>&1 | grep -e '^✗' -e 'To fix'
+eval "$(fix)"
+echo "fixed: $(account) '$(fix)'"
+coswitch use ledger >/dev/null 2>&1
+export_keys
+echo "after a second switch: $(account)"
+eval "$(fix)"
+echo "fixed: $(account) '$(fix)'"
+coswitch off >/dev/null 2>&1
+-- after.golden --
+before the first switch: 222222222222 ''
+exported after it: 111111111111
+✗ AWS_ACCESS_KEY_ID can override aws.profile.
+✗ AWS_SECRET_ACCESS_KEY can override aws.profile.
+  To fix: unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+fixed: 222222222222 ''
+after a second switch: 111111111111
+fixed: 333333333333 ''
+-- again.sh --
+. ./profiles.sh
+export_keys
+coswitch use payments >/dev/null 2>&1
+coswitch use ledger >/dev/null 2>&1
+export_keys
+coswitch show
+coswitch use ledger
+export_keys
+coswitch use payments
+-- both.sh --
+. ./profiles.sh
+{
+coswitch use payments
+export_keys
+export AWS_PROFILE=ledger
+echo "profile too: $(fix)"
+eval "$(fix)"
+echo "fixed: $(account) '$(fix)'"
+coswitch set aws.profile=ledger API_URL=http://localhost
+export_keys
+export AWS_PROFILE=payments
+echo "with a mix: $(fix)"
+eval "$(fix)"
+echo "fixed: $(account) $API_URL '$(fix)'"
+} 2>/dev/null
+-- both.golden --
+profile too: coswitch reset
+fixed: 222222222222 ''
+with a mix: coswitch set aws.profile=ledger
+fixed: 333333333333 http://localhost ''
+-- keyed.sh --
+. ./profiles.sh
+{
+coswitch use keyed
+echo "as switched: $(account)"
+coswitch show 2>&1 | grep -e '^✗' -e 'To fix' -e 'to stop that' -e '^    coswitch edit'
+eval "$(fix)"
+echo "fixed: $(account) '$(fix)'"
+coswitch use keyed
+export AWS_PROFILE=ledger
+fix
+eval "$(fix)"
+echo "fixed: $(account) '$(fix)'"
+} 2>/dev/null
+-- keyed.golden --
+as switched: 333333333333
+✗ AWS_ACCESS_KEY_ID can override aws.profile.
+✗ AWS_SECRET_ACCESS_KEY can override aws.profile.
+  To fix: unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+  keyed sets AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY; to stop that:
+    coswitch edit keyed
+fixed: 222222222222 ''
+coswitch reset
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+fixed: 222222222222 ''
+-- long.sh --
+. ./profiles.sh
+coswitch use $long-ro >/dev/null 2>&1
+export_keys
+export AWS_PROFILE=ledger
+coswitch || true
+-- longmix.sh --
+. ./profiles.sh
+coswitch use ledger >/dev/null 2>&1
+coswitch set aws.profile=$long >/dev/null 2>&1
+export_keys
+export AWS_PROFILE=ledger
+coswitch || true
+-- longshow.sh --
+. ./profiles.sh
+long=payments-production-administrator-access-eu-west-1
+coswitch use ledger >/dev/null 2>&1
+coswitch set aws.profile=$long API_URL=http://localhost >/dev/null 2>&1
+export_keys
+export AWS_PROFILE=ledger
+echo "== before: $(account)"
+coswitch || true
+coswitch show
+coswitch set aws.profile=payments-production-administrator-access-eu-west-1 >/dev/null 2>&1
+echo "== after: $(account) $API_URL"
+coswitch show
+coswitch || true
+-- twosteps.sh --
+. ./profiles.sh
+coswitch use keyed >/dev/null 2>&1
+echo "== 1 as switched: $(account)"
+coswitch || true
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+echo "== 2 unset: $(account)"
+export AWS_PROFILE=ledger AWS_DEFAULT_PROFILE=ledger
+coswitch || true
+coswitch reset >/dev/null 2>&1
+echo "== 3 reset: $(account)"
+coswitch || true
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+echo "== 4 unset: $(account)"
+coswitch || true
+-- without.sh --
+. ./profiles.sh
+coswitch use plain
+export_keys
+coswitch show
+-- here.sh --
+. ./profiles.sh
+coswitch use payments >/dev/null 2>&1
+export_keys
+coswitch || true
+-- many.sh --
+. ./profiles.sh
+coswitch use payments >/dev/null 2>&1
+export_keys
+export AWS_SESSION_TOKEN=made-up-secret AWS_BEARER_TOKEN_BEDROCK=made-up-secret
+coswitch || true
+-- r.sh --
+. ./profiles.sh
+coswitch use payments >/dev/null 2>&1
+export_keys
+coswitch
+echo "== account $(account) keys=${AWS_ACCESS_KEY_ID-unset}"

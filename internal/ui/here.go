@@ -53,6 +53,24 @@ type HereLane struct {
 	// Source is where a switched lane's value comes from, dim, before the note: "from acme-prod" or
 	// "by hand". It is empty while the terminal is as its context has it.
 	Source string
+	// Outranked names the variables in the terminal that can make AWS tools ignore this lane's profile,
+	// and what puts that right is Fix, a coswitch command when one is needed first, then unsetting Unset.
+	Outranked []string
+	Fix       string
+	Unset     []string
+}
+
+// Unset is the commands that unset names, each at most width cells wide when a name alone fits.
+func Unset(names []string, width int) []string {
+	var out []string
+	for _, name := range names {
+		if n := len(out) - 1; n >= 0 && (width <= 0 || len(out[n])+1+len(name) <= width) {
+			out[n] += " " + name
+		} else {
+			out = append(out, "unset "+name)
+		}
+	}
+	return out
 }
 
 // HereContext is a context as the lists show it.
@@ -578,7 +596,47 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 	} else if right != "" {
 		line += strings.Repeat(" ", max(1, inner-ansi.StringWidth(line)-ansi.StringWidth(right))) + right
 	}
-	return append([]string{line}, below...)
+	return append(append([]string{line}, below...), m.outrankedLines(l, labelW, inner)...)
+}
+
+// outrankedLines says under a lane that variables outrank it and what to run. Each command is one line,
+// since a command broken over two cannot be run as copied: they start under the lane's value, or at its
+// label when that is too narrow, and one too long even there is left to `coswitch show` to print.
+func (m *here) outrankedLines(l HereLane, labelW, inner int) []string {
+	if len(l.Outranked) == 0 {
+		return nil
+	}
+	commands := func(avail int) []string {
+		if l.Fix != "" {
+			return append([]string{l.Fix}, Unset(l.Unset, avail)...)
+		}
+		return Unset(l.Unset, avail)
+	}
+	tooWide := func(lines []string, avail int) bool {
+		return slices.ContainsFunc(lines, func(c string) bool { return ansi.StringWidth(c) > avail })
+	}
+	said := "AWS tools may not use this profile; run:"
+	indent, avail := strings.Repeat(" ", labelW), inner-labelW
+	run := commands(avail)
+	// Start at the label rather than split a command that fits whole from there.
+	if ansi.StringWidth(said) > avail || tooWide(run, avail) || len(commands(inner)) < len(run) {
+		indent, avail, run = "", inner, commands(inner)
+	}
+	if l.Fix != "" { // the names are not all in the commands
+		said = strings.Join(l.Outranked, ", ") + " can override this profile; run:"
+	}
+	if tooWide(run, avail) {
+		said = strings.Join(l.Outranked, ", ") + " can override this profile; for the command, run:"
+		run = []string{"coswitch show"}
+	}
+	var out []string
+	for _, line := range strings.Split(ansi.Wrap(said, avail, ""), "\n") {
+		out = append(out, indent+m.yellow(line))
+	}
+	for _, command := range run {
+		out = append(out, indent+command)
+	}
+	return out
 }
 
 // DisplayValue shows "none" for an empty kubectl lane and "not set" for other empty lanes.
@@ -626,7 +684,7 @@ func (m *here) lower(w, window int) []string {
 		if m.term.Putback {
 			rows = append(rows, m.cyan(bold("r"))+"  "+dim("put every lane back"))
 		}
-		return rows
+		return append(rows, m.cyan(bold("q esc"))+"  "+dim("leave, from the main screen"))
 	case hereName:
 		rows := []string{dim("Name of the new context"), m.cyan(bold("› ")) + clip(m.query, w-8) + m.cyan("▏")}
 		if m.problem != "" {

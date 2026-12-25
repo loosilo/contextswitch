@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,11 +93,14 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		}
 		notes := p.effect.Conflicts
 		notes = notes[:len(notes):len(notes)]
-		if gone := droppedCredentials(changes); len(gone) > 0 {
+		gone := droppedCredentials(changes)
+		if len(gone) > 0 {
 			notes = append(notes, "unset "+strings.Join(gone, ", "))
 		}
-		if len(o.report.again) > 0 {
-			notes = append(notes, "set again: "+strings.Join(o.report.again, ", "))
+		// What was just unset was not set again.
+		again := slices.DeleteFunc(slices.Clone(o.report.again), func(name string) bool { return slices.Contains(gone, name) })
+		if len(again) > 0 {
+			notes = append(notes, "set again: "+strings.Join(again, ", "))
 		}
 		if o.report.repair {
 			for _, c := range files {

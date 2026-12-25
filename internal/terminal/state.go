@@ -104,6 +104,12 @@ func (s *State) Pop() bool {
 // HoldsSecret says whether coswitch set the variable name from a secret.
 func (s *State) HoldsSecret(name string) bool { return hashed(s.Applied[name]) }
 
+// Sets says whether coswitch gave the variable name a value, rather than unsetting it or leaving it alone.
+func (s *State) Sets(name string) bool {
+	v, ok := s.Applied[name]
+	return ok && v != expect(nil, false)
+}
+
 // BaseLookup returns a variable as it was before coswitch changed it.
 func (s *State) BaseLookup(lookup func(string) (string, bool)) func(string) (string, bool) {
 	return func(k string) (string, bool) {

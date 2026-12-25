@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -168,7 +169,7 @@ func TestHereChecksEveryLaneOfATerminalAsItWasSwitched(t *testing.T) {
 		t.Fatalf("lanes = %+v", got.Lanes)
 	}
 	for i, l := range want {
-		if got.Lanes[i] != l {
+		if !reflect.DeepEqual(got.Lanes[i], l) {
 			t.Errorf("lane %d = %+v, want %+v", i, got.Lanes[i], l)
 		}
 	}
@@ -201,7 +202,7 @@ func TestHereShowsWhatIsReallyThereAndWhatItShouldBeWhenSomethingChangedOutsideC
 		"folder":    {Label: "folder", Value: "~", Off: true, Note: "should be ~/code/checkout"},
 		"kubectl":   {Label: "kubectl", Value: "payments-staging", Check: true},
 	} {
-		if l := lane(t, got.Lanes, label); l != want {
+		if l := lane(t, got.Lanes, label); !reflect.DeepEqual(l, want) {
 			t.Errorf("%s = %+v, want %+v", label, l, want)
 		}
 	}
@@ -281,7 +282,7 @@ func TestHereBringsWhatSwitchingWouldDoAndWhatItReplaces(t *testing.T) {
 		"AWS":     {Label: "AWS", Was: "payments-staging  Developer"},
 		"APP_ENV": {Label: "APP_ENV", Was: "staging"},
 	} {
-		if l := lane(t, got.Lanes, label); l != want {
+		if l := lane(t, got.Lanes, label); !reflect.DeepEqual(l, want) {
 			t.Errorf("%s = %+v, want %+v", label, l, want)
 		}
 	}
@@ -363,7 +364,7 @@ func TestHereShowsKubectlOnAnotherClusterAsChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := w.a.hereTerminal()
-	if l := lane(t, got.Lanes, "kubectl"); l != (ui.HereLane{Label: "kubectl", Value: "ledger-dev", Off: true, Note: "should be payments-staging"}) {
+	if l := lane(t, got.Lanes, "kubectl"); !reflect.DeepEqual(l, (ui.HereLane{Label: "kubectl", Value: "ledger-dev", Off: true, Note: "should be payments-staging"})) {
 		t.Errorf("kubectl = %+v", l)
 	}
 	if !got.Putback {
@@ -386,7 +387,7 @@ func TestHereBringsBackWhatTheTerminalHadBeforeForALaneTheContextDoesNotSet(t *t
 		"AWS":     {Label: "AWS", Value: "my-own-profile", Was: "payments-staging  Developer"},
 		"APP_ENV": {Label: "APP_ENV", Value: "mine", Was: "staging"},
 	} {
-		if l := lane(t, got.Lanes, label); l != want {
+		if l := lane(t, got.Lanes, label); !reflect.DeepEqual(l, want) {
 			t.Errorf("%s = %+v, want %+v", label, l, want)
 		}
 	}

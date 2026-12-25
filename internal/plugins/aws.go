@@ -12,13 +12,24 @@ import (
 )
 
 // overridesProfile are the variables that make at least one AWS tool act as someone other than
-// AWS_PROFILE says. Setting a profile unsets the ones the terminal has.
+// AWS_PROFILE says. Setting a profile unsets the ones the terminal has; Outranking tells which.
 var overridesProfile = []string{
 	"AWS_DEFAULT_PROFILE", // boto3 reads it before AWS_PROFILE
 	"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
 	"AWS_ACCESS_KEY", "AWS_SECRET_KEY", // the SDK for Go also reads these names for the keys
 	"AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE", // the CLI, boto3 and Go take this role over the profile
 	"AWS_BEARER_TOKEN_BEDROCK", // Amazon Bedrock calls use it instead of the profile
+}
+
+// Outranking is the variables of overridesProfile that a terminal has, empty ones included.
+func Outranking(lookup func(string) (string, bool)) []string {
+	var out []string
+	for _, k := range overridesProfile {
+		if _, ok := lookup(k); ok {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // AWS chooses the profile and region the AWS CLI and SDKs use in this terminal, and signs in to
@@ -66,10 +77,8 @@ func (AWS) Apply(in *Input, out *Effect) error {
 				tilde(cfg.Path, in.World.Home), name, hint, repair)
 		}
 		out.Set("AWS_PROFILE", name, "aws.profile")
-		for _, k := range overridesProfile {
-			if _, ok := in.Base(k); ok {
-				out.Unset(k, "aws.profile")
-			}
+		for _, k := range Outranking(in.Base) {
+			out.Unset(k, "aws.profile")
 		}
 		if key := cfg.TokenKey(p); key != "" {
 			t := aws.ReadToken(in.World.Home, key)

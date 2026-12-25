@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
 )
 
 func (a *app) showCmd() *cobra.Command {
@@ -129,6 +131,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		return fmt.Errorf("this terminal is %s, but %v", describe(f), err)
 	}
 	drift := a.state.Drift(a.lookup)
+	outranked := a.outranked(p)
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
 		if !c.removed {
@@ -140,8 +143,12 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		for k, v := range f.Set {
 			changed[k] = shownSetting(k, v)
 		}
-		return a.json(map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
-			"settings": a.rows(p), "lanes": laneRows(f), "drift": append(drift, fileDrift...)})
+		out := map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
+			"settings": a.rows(p), "lanes": laneRows(f), "drift": append(drift, fileDrift...)}
+		if len(outranked) > 0 {
+			out["outranked"] = outranked
+		}
+		return a.json(out)
 	}
 	head := "This terminal: " + describe(f)
 	if f.At > 0 {
@@ -176,12 +183,55 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		a.columns(rows)
 	}
 	for _, d := range drift {
+		if slices.Contains(outranked, d) && !a.state.Sets(d) {
+			continue // use unsets it rather than setting it again: told below
+		}
 		fmt.Fprintf(a.stderr, "%s %s was changed outside coswitch. `coswitch use %s` sets it again.\n", a.paint("31", "✗"), d, terminal.Quote(f.Context))
 	}
 	for _, d := range fileDrift {
 		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), d)
 	}
+	a.printOutranked(p, outranked, drift)
 	return nil
+}
+
+// printOutranked warns of each variable that can override the profile, then says what to run.
+func (a *app) printOutranked(p *plan, names, changed []string) {
+	if len(names) == 0 {
+		return
+	}
+	for _, name := range names {
+		if !a.state.Sets(name) || !slices.Contains(changed, name) { // else told as changed outside coswitch
+			fmt.Fprintf(a.stderr, "%s %s can override aws.profile.\n", a.paint("31", "✗"), name)
+		}
+	}
+	command, unset := a.outrankedFix(p, names)
+	if command != "" {
+		fmt.Fprintln(a.stderr, "  To fix: "+command)
+	}
+	width := 0
+	if a.width > 0 {
+		width = a.width - len("  To fix: ")
+	}
+	for _, line := range ui.Unset(unset, width) {
+		fmt.Fprintln(a.stderr, "  To fix: "+line)
+	}
+	// Unsetting what the context sets lasts until the next switch to it.
+	var owners []string
+	sets := map[string][]string{}
+	for _, v := range p.vars() {
+		if owner := a.owner(p.frame, v.From); owner != "" && v.Value != nil && slices.Contains(names, v.Name) {
+			if sets[owner] == nil {
+				owners = append(owners, owner)
+			}
+			sets[owner] = append(sets[owner], v.Name)
+		}
+	}
+	for _, owner := range owners {
+		said := a.fit(fmt.Sprintf("%s sets %s; to stop that:", owner, strings.Join(sets[owner], ", ")))
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(said, "\n", "\n  "))
+		fmt.Fprintln(a.stderr, "    coswitch edit "+shellWord(owner)) // whole, to be copied
+	}
 }
 
 // showContext prints what switching to f would do, from this terminal, without doing it.

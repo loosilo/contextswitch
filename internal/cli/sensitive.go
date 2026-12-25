@@ -25,10 +25,10 @@ import (
 const mask = plugins.Mask
 
 // sensitive says whether setting key of s is sensitive: its own name looks like a secret's
-// (env.API_TOKEN, vault.token), or its value refers, directly or through other settings, to a
+// (env.API_TOKEN, vault.token), as one of the variables it sets does, or its value refers, directly or through other settings, to a
 // setting or variable whose name does, or to a keychain secret. The values under secrets: are only
 // the names of items.
-func sensitive(s config.Settings, key string, resolve func(string) (string, error)) bool {
+func sensitive(s config.Settings, key string, reg *plugins.Registry) bool {
 	seen := map[string]bool{}
 	var leads func(string) bool
 	leads = func(key string) bool {
@@ -43,19 +43,14 @@ func sensitive(s config.Settings, key string, resolve func(string) (string, erro
 				}
 				continue
 			}
-			full, err := resolve(name)
-			if err == nil && (strings.HasPrefix(full, "secrets.") || sensitiveName(full) || leads(full)) {
+			full, err := reg.Resolve(name)
+			if err == nil && (strings.HasPrefix(full, "secrets.") || reg.LooksSecret(full) || leads(full)) {
 				return true
 			}
 		}
 		return false
 	}
-	return sensitiveName(key) || leads(key)
-}
-
-func sensitiveName(key string) bool {
-	plugin, name, _ := strings.Cut(key, ".")
-	return plugin != "secrets" && plugins.LooksSecret(name)
+	return reg.LooksSecret(key) || leads(key)
 }
 
 // sensitiveVar says whether a variable is sensitive. secret is whether it is already known to be:
@@ -65,10 +60,10 @@ func sensitiveVar(name string, secret bool) bool {
 }
 
 func (a *app) sensitive(s config.Settings, key string) bool {
-	return sensitive(s, key, a.reg.Resolve)
+	return sensitive(s, key, a.reg)
 }
 
-func (p *plan) sensitive(key string) bool { return sensitive(p.raw, key, p.resolve) }
+func (p *plan) sensitive(key string) bool { return sensitive(p.raw, key, p.reg) }
 
 // shown is setting key of the plan, with its ${...} filled in, as coswitch may show it.
 func (p *plan) shown(key string) string {

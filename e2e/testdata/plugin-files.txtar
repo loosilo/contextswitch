@@ -1,0 +1,99 @@
+# A plugin of the person's own comes before a tool coswitch brings, and none of theirs changes what a context's
+# own words mean. A file that breaks a rule is told by `plugin` and `doctor`, and stops only a context using it.
+chmod 755 home/.config/coswitch/plugins/terraform
+chmod 755 home/.config/coswitch/plugins/k8s
+terminal zsh files.sh
+stdout '^== mine tf=staging data=.tf-staging$'
+stdout '^== node v20.11.1 mine=unset$'
+stdout '^== other https://other$'
+stdout '^coswitch: broken: ~/.config/coswitch/plugins/fly.yaml: line 1: no plugin file has "set"; '
+stdout '^== broken exit=1 https://other$'
+stdout '^== taken exit=0 lane$'
+stdout '^not read: ~/.config/coswitch/plugins/fly.yaml: line 1: no plugin file has "set"; '
+stdout '^not read: ~/.config/coswitch/plugins/node.yaml: a context has a meaning for node already; rename the file$'
+stdout '^not read: ~/.config/coswitch/plugins/confirm.yaml: a context has a meaning for confirm already; rename the file$'
+stdout '^not read: ~/.config/coswitch/plugins/k8s: a context has a meaning for k8s already; rename the file$'
+stdout '^!   plugin ~/.config/coswitch/plugins/node.yaml: a context has a meaning for node already; rename the file$'
+stdout '^terraform +Your plugin, ~/.config/coswitch/plugins/terraform$'
+! stdout '^fly '
+
+# plugin new says it before it writes the file
+stdout -count=6 '^coswitch: a context has a meaning for (node|python|go|kube|folder|expires) already; choose another name$'
+! exists home/.config/coswitch/plugins/python.yaml
+
+# a key inside a plugin does not take a short name from what coswitch has
+stdout '^== who Bob region eu-west-1$'
+
+# a value for a variable named like a secret is one, whichever lane sets it
+terminal zsh secret.sh
+stdout '^== zz key set$'
+! stdout 'zz-[a-z]'
+stdout '^  not set → ••••••$'
+stdout '^  note: openai is stored in the file in plain text; `coswitch secret set OPENAI_API_KEY` keeps it in the keychain instead$'
+! grep 'zz-' home/.local/state/coswitch/history.jsonl
+
+-- files.sh --
+coswitch use mine >/dev/null 2>&1
+echo "== mine tf=$TF_WORKSPACE data=$TF_DATA_DIR"
+echo "== node $(node) mine=${MY_NODE-unset}"
+coswitch use other >/dev/null 2>&1
+echo "== other $API_URL"
+coswitch use broken
+echo "== broken exit=$? $API_URL"
+coswitch take variables broken >/dev/null 2>&1
+echo "== taken exit=$? $API_URL"
+coswitch plugin
+coswitch doctor
+for name in node python go kube folder expires; do coswitch plugin new $name --sets MINE; done
+coswitch use other >/dev/null 2>&1
+coswitch set name=Bob region=eu-west-1 >/dev/null 2>&1
+echo "== who $GIT_AUTHOR_NAME region $AWS_REGION"
+-- secret.sh --
+coswitch use other >/dev/null 2>&1
+coswitch plugin new openai --sets OPENAI_API_KEY
+coswitch lane openai zz-key
+[ "$OPENAI_API_KEY" = zz-key ] && echo '== zz key set'
+coswitch lane openai zz-key extra
+coswitch show
+coswitch show --json
+coswitch set
+coswitch save keyed --yes
+coswitch list --json
+coswitch diff other keyed
+coswitch history
+coswitch off
+OPENAI_API_KEY=zz-before
+export OPENAI_API_KEY
+coswitch use other
+coswitch use keyed
+coswitch use other
+rm ~/.config/coswitch/plugins/openai.yaml
+-- home/.config/coswitch/plugins/terraform --
+#!/bin/sh
+case $1 in
+describe) printf 'workspace\tthe workspace\n' ;;
+apply) echo "TF_WORKSPACE=$COSWITCH_WORKSPACE"; echo "TF_DATA_DIR=.tf-$COSWITCH_WORKSPACE" ;;
+esac
+-- home/.config/coswitch/plugins/k8s --
+#!/bin/sh
+-- home/.config/coswitch/plugins/fly.yaml --
+set: FLY_APP
+-- home/.config/coswitch/plugins/node.yaml --
+sets: MY_NODE
+-- home/.config/coswitch/plugins/confirm.yaml --
+sets: MY_CONFIRM
+-- home/.config/coswitch/plugins/acme.yaml --
+keys:
+  org: {sets: ACME_ORG}
+  node: {sets: ACME_NODE}
+  region: {sets: ACME_REGION}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  mine:
+    terraform: {workspace: staging}
+    node: "20"
+  other:
+    API_URL: https://other
+  broken:
+    API_URL: lane
+    fly: my-app

@@ -247,7 +247,7 @@ func (d *hereData) BringLane(lane string, c ui.HereContext) ui.HereTerminal {
 			return t
 		}
 	} else {
-		_, theirs, err := a.cfg.Resolve(c.Name)
+		theirs, err := a.theirs(c.Name)
 		if err != nil {
 			t.Problem = err.Error()
 			return t
@@ -317,7 +317,7 @@ func (d *hereData) LaneChoices(lane string) []ui.HereContext {
 	slices.SortStableFunc(items, func(x, y ui.Item) int { return strings.Compare(x.Value, y.Value) })
 	for _, it := range items {
 		out = append(out, ui.HereContext{Name: it.Value, Kind: part.kind(), Search: it.Note + " " + part.words(it.Value),
-			Production: it.Value != now[key] && a.productionValue(lane, it.Value)}) // `coswitch lane` does not ask for the value the lane already has
+			Production: !a.same(it.Value, now[key]) && a.productionValue(lane, it.Value)}) // `coswitch lane` does not ask for the value the lane already has
 	}
 	return out
 }

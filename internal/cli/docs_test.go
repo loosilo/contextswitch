@@ -26,7 +26,6 @@ func TestDocsAreTrue(t *testing.T) {
 	if len(pages) < 12 {
 		t.Fatalf("found only %v", pages)
 	}
-	config.Short, config.Unknown = nil, nil
 	for _, page := range pages {
 		b, err := os.ReadFile(page)
 		if err != nil {
@@ -80,7 +79,7 @@ func docContexts(t *testing.T, page, text string, tools ...plugins.Plugin) {
 		text += "\n  " + parent[1] + ": {}\n"
 	}
 	a := &app{reg: plugins.NewRegistry(tools)}
-	config.Short, config.Unknown = a.reg.Short, a.unknownPart
+	a.nameParts()
 	cfg, err := config.Parse(page, []byte(text))
 	if err != nil {
 		t.Errorf("%s: %v in:\n%s", page, err, text)
@@ -106,6 +105,7 @@ func docCommand(t *testing.T, page string, words []string) {
 	for _, word := range words {
 		if strings.HasPrefix(word, "-") {
 			cmd.InitDefaultHelpFlag()
+			cmd.InitDefaultVersionFlag()
 			name := strings.TrimLeft(word, "-")
 			if cmd.Flags().Lookup(name) == nil && (len(name) != 1 || cmd.Flags().ShorthandLookup(name) == nil) && cmd.InheritedFlags().Lookup(name) == nil {
 				if len(name) == 1 && cmd.InheritedFlags().ShorthandLookup(name) != nil {

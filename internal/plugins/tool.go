@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -66,7 +67,7 @@ func (t *Tool) Apply(in *Input, out *Effect) error {
 			continue
 		}
 		if k.path {
-			v = expandHome(v, in.World.Home)
+			v = ExpandHome(v, in.World.Home)
 		}
 		for _, name := range k.vars {
 			out.Set(name, v, t.name+"."+k.Name)
@@ -100,6 +101,25 @@ func (t *Tool) Choices(_ *Input, key string) ([]Choice, error) {
 		return lines(b), nil
 	}
 	return nil, nil
+}
+
+// Broken is a plugin of the person's whose file cannot be read. It keeps its name, so that a context using
+// it is told why, and every other context goes on.
+type Broken struct {
+	name, path string
+	err        error
+}
+
+func (b *Broken) Name() string  { return b.name }
+func (b *Broken) About() string { return "Your plugin, " + b.path }
+func (b *Broken) Part() Part    { return Part{Name: b.name, Label: b.name, Main: toolName} }
+func (b *Broken) Keys() []Key   { return nil }
+
+func (b *Broken) Apply(in *Input, _ *Effect) error {
+	if len(in.Section(b.name)) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", tilde(b.path, in.World.Home), b.err)
 }
 
 // ParseTool reads a tool's YAML.
@@ -137,6 +157,7 @@ func ParseTool(name string, b []byte) (*Tool, error) {
 		}
 		k := toolKey{vars: vars, path: s.Path, choices: s.Choices}
 		k.Key = Key{Name: key, Label: s.Label, Then: s.Then, Help: s.Help, Changes: strings.Join(vars, ", "), Example: s.Example}
+		k.Secret = slices.ContainsFunc(vars, LooksSecret)
 		if k.Help == "" {
 			k.Help = "sets " + k.Changes
 		}
@@ -227,6 +248,8 @@ func Source(p Plugin) string {
 	case *Tool:
 		return p.path
 	case *External:
+		return p.path
+	case *Broken:
 		return p.path
 	}
 	return ""

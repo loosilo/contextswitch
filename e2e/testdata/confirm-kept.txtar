@@ -1,0 +1,46 @@
+# What was taken from a context that asks why keeps asking after one value of it is changed by hand: the mark
+# in the prompt stays, and the context it is saved as asks too. It goes when the lane is put back.
+terminal zsh kept.sh
+stdout '^== taken a\*! https://live$'
+stdout '^== edited a\*! https://live 1$'
+stdout '^  confirm: true \(variables comes from live, which asks why\)$'
+stdout '^== refused mix exit=1$'
+stdout '^== undone a\*! unset$'
+stdout '^== put back a https://a$'
+stdout '^== afterwards a\* 2$'
+stdout '^== replaced a\* https://other$'
+grep '^    confirm: true$' mix.yaml
+
+-- kept.sh --
+coswitch use a >/dev/null 2>&1
+coswitch take variables live --reason deploy >/dev/null 2>&1
+echo "== taken $COSWITCH_PROMPT $API_URL"
+coswitch set DEBUG=1 >/dev/null 2>&1
+echo "== edited $COSWITCH_PROMPT $API_URL $DEBUG"
+cp ~/.config/coswitch/config.yaml kept.yaml
+coswitch save mix --yes
+sed -n '/^  mix:/,$p' ~/.config/coswitch/config.yaml > mix.yaml
+coswitch off >/dev/null 2>&1
+coswitch use mix >/dev/null 2>&1
+echo "== refused mix exit=$?"
+cp kept.yaml ~/.config/coswitch/config.yaml
+coswitch use a >/dev/null 2>&1
+coswitch take variables live --reason deploy >/dev/null 2>&1
+coswitch set DEBUG=1 >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== undone $COSWITCH_PROMPT ${DEBUG-unset}"
+coswitch set DEBUG=1 >/dev/null 2>&1
+coswitch reset >/dev/null 2>&1
+echo "== put back $COSWITCH_PROMPT $API_URL"
+coswitch set DEBUG=2 >/dev/null 2>&1
+echo "== afterwards $COSWITCH_PROMPT $DEBUG"
+coswitch reset >/dev/null 2>&1
+coswitch take variables live --reason deploy >/dev/null 2>&1
+coswitch set DEBUG=1 >/dev/null 2>&1
+coswitch take variables other >/dev/null 2>&1
+echo "== replaced $COSWITCH_PROMPT $API_URL"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  a: {API_URL: https://a}
+  other: {API_URL: https://other}
+  live: {API_URL: https://live, confirm: true}

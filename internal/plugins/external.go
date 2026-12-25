@@ -107,29 +107,30 @@ func envKey(k string) string {
 }
 
 // FindUser lists the user's plugins: the tools written in YAML in dir, the executables there, then
-// coswitch-<name> on PATH. problems are the files it could not read.
-func FindUser(dir string) (found []Plugin, problems []error) {
+// coswitch-<name> on PATH. A file that cannot be read is found too, as Broken.
+func FindUser(dir string) (found []Plugin) {
 	seen := map[string]bool{}
 	files, _ := filepath.Glob(filepath.Join(globQuote(dir), "*.yaml"))
 	for _, path := range files {
+		name := strings.TrimSuffix(filepath.Base(path), ".yaml")
+		seen[name] = true
 		b, err := os.ReadFile(path)
 		if err == nil {
 			var t *Tool
-			if t, err = ParseTool(strings.TrimSuffix(filepath.Base(path), ".yaml"), b); err == nil {
+			if t, err = ParseTool(name, b); err == nil {
 				t.path = path
-				seen[t.name] = true
 				found = append(found, t)
 				continue
 			}
 		}
-		problems = append(problems, fmt.Errorf("%s: %w", path, err))
+		found = append(found, &Broken{name, path, err})
 	}
 	for _, p := range findExternal(dir) {
 		if !seen[p.Name()] {
 			found = append(found, p)
 		}
 	}
-	return found, problems
+	return found
 }
 
 // globQuote is dir as a pattern that matches only it.
@@ -151,6 +152,9 @@ func findExternal(dir string) []Plugin {
 		matches, _ := filepath.Glob(filepath.Join(d, "coswitch-*"))
 		for _, p := range matches {
 			name := strings.TrimPrefix(filepath.Base(p), "coswitch-")
+			if !plainName.MatchString(name) || strings.Contains(name, ".") {
+				continue // another version of coswitch, say: only a file in dir is meant as a plugin
+			}
 			if _, ok := found[name]; !ok && isExecutable(p) {
 				found[name] = p
 			}

@@ -31,18 +31,16 @@ var version = "dev"
 type app struct {
 	openSecrets func() (secret.Store, error)
 
-	home string
-	cfg  *config.Config
-	reg  *plugins.Registry
-	// pluginProblems are the files of the plugins folder that could not be read as a plugin.
-	pluginProblems []error
-	state          *terminal.State
-	world          plugins.World
-	stderr         io.Writer // what people read
-	stdout         io.Writer // data: --json, lists for scripts
-	lookup         func(string) (string, bool)
-	color          bool
-	width          int // columns of the terminal people read; 0 when it is not one
+	home   string
+	cfg    *config.Config
+	reg    *plugins.Registry
+	state  *terminal.State
+	world  plugins.World
+	stderr io.Writer // what people read
+	stdout io.Writer // data: --json, lists for scripts
+	lookup func(string) (string, bool)
+	color  bool
+	width  int // columns of the terminal people read; 0 when it is not one
 }
 
 func newApp() (*app, error) {
@@ -65,22 +63,21 @@ func newApp() (*app, error) {
 			return s, err
 		},
 	}
-	theirs, problems := plugins.FindUser(filepath.Join(confDir, "plugins"))
-	a.reg, a.pluginProblems = plugins.NewRegistry(theirs), problems
-	config.Short, config.Unknown = a.reg.Short, a.unknownPart
+	a.reg = plugins.NewRegistry(plugins.FindUser(filepath.Join(confDir, "plugins")))
+	a.nameParts()
 	a.state = terminal.Load(os.Getenv)
 	return a, nil
+}
+
+// nameParts tells the config which names of a context are whose.
+func (a *app) nameParts() {
+	config.Short, config.Plugin, config.Unknown = a.reg.Short, a.reg.Plugin, a.unknownPart
 }
 
 // unknownPart says what to do about a name in a context that no plugin has, "" for one that is there.
 func (a *app) unknownPart(name string) string {
 	if a.reg.Get(name) != nil {
 		return ""
-	}
-	for _, problem := range a.pluginProblems {
-		if path, _, _ := strings.Cut(problem.Error(), ".yaml: "); filepath.Base(path) == name {
-			return a.shortValue(problem.Error())
-		}
 	}
 	said := name + " is not a lane coswitch knows"
 	if near := plugins.Closest(name, a.laneNames()); near != "" {
@@ -335,8 +332,14 @@ compinit:
 
 // needShell is the error for a command that changes the terminal run without the shell function.
 // The next step depends on the shell file: a terminal opened before `coswitch init` has not read
-// its line yet, and adding that line a second time by hand would put it there twice.
+// its line yet, and adding that line a second time by hand would put it there twice. A script never
+// reads it: run is what works there.
 func (a *app) needShell() error {
+	return fmt.Errorf("%w\nin a script, use `coswitch run CONTEXT -- COMMAND`: it needs no shell function", a.loadShell())
+}
+
+// loadShell says how this terminal gets the shell function.
+func (a *app) loadShell() error {
 	msg := "this terminal has not loaded coswitch's shell function\n"
 	shell, err := shellName()
 	if err != nil {

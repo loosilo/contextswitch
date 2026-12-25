@@ -4,6 +4,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"strings"
 	"testing"
 )
@@ -56,6 +57,40 @@ func TestEditStagesVariablesAndMasksValues(t *testing.T) {
 		t.Fatal("explicit save did not finish")
 	}
 }
+
+// secretTool is a form with one tool, whose variable is named like a secret.
+type secretTool struct{ EditData }
+
+func (secretTool) Settings() []EditSetting {
+	return []EditSetting{{Key: "openai.name", Label: "openai", Secret: true}}
+}
+func (secretTool) Choices(string, map[string]string) ([]Item, error) { return nil, nil }
+func (secretTool) Validate(string, string, map[string]string) error  { return nil }
+func (secretTool) Shown(string, map[string]string) string            { return plugins.Mask }
+
+func TestASecretOfAToolIsNotDrawnWhileItIsTyped(t *testing.T) {
+	m := newEditor(EditDraft{Name: "local"}, secretTool{})
+	editRow(m, "openai")
+	for _, k := range "hidden" {
+		editKeys(m, string(k))
+		if s := ansi.Strip(m.View().Content); strings.Contains(s, "› h") || strings.Contains(s, "use h") {
+			t.Fatalf("value exposed:\n%s", s)
+		}
+	}
+	if s := ansi.Strip(m.View().Content); !strings.Contains(s, "› ••••••") {
+		t.Fatalf("nothing shows that something is typed:\n%s", s)
+	}
+	editKeys(m, "enter")
+	if m.draft.Changes["openai.name"] != "hidden" {
+		t.Fatalf("draft %+v", m.draft)
+	}
+	p := &picker{custom: true, secret: true, filter: "hidden"}
+	p.refilter()
+	if strings.Contains(p.render(), "hidden") {
+		t.Fatalf("the list exposes it:\n%s", p.render())
+	}
+}
+
 func TestEditCancelDoesNotSave(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local", Values: map[string]string{"env.APP_ENV": "dev"}}, nil)
 	editKeys(m, "esc")

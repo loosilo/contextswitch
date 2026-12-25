@@ -107,7 +107,7 @@ func (Git) Apply(in *Input, out *Effect) error {
 		out.Set("GIT_COMMITTER_EMAIL", v, "git.email")
 	}
 	if v := in.Get("git", "ssh_key"); v != "" {
-		key := expandHome(v, in.World.Home)
+		key := ExpandHome(v, in.World.Home)
 		if !fileExists(key) {
 			return fmt.Errorf("git.ssh_key: there is no file %s\n%s", in.Shown("git.ssh_key"), in.repair("git.ssh_key", "`ls ~/.ssh` lists your keys"))
 		}
@@ -116,7 +116,7 @@ func (Git) Apply(in *Input, out *Effect) error {
 	if v := in.Get("git", "signing_key"); v != "" {
 		out.Set("GIT_CONFIG_COUNT", "1", "git.signing_key")
 		out.Set("GIT_CONFIG_KEY_0", "user.signingkey", "git.signing_key")
-		out.Set("GIT_CONFIG_VALUE_0", expandHome(v, in.World.Home), "git.signing_key")
+		out.Set("GIT_CONFIG_VALUE_0", ExpandHome(v, in.World.Home), "git.signing_key")
 	}
 	return nil
 }

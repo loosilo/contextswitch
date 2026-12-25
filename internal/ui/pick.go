@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
 type Item struct {
@@ -19,9 +20,9 @@ type Item struct {
 const rows = 12
 
 // Pick lets the person choose one item, filtering as they type. With custom, what they typed can
-// be chosen even when it matches nothing. It returns "" when they cancel.
-func Pick(title string, items []Item, custom bool) (string, error) {
-	m := &picker{title: title, items: items, custom: custom}
+// be chosen even when it matches nothing; a secret one is not drawn. It returns "" when they cancel.
+func Pick(title string, items []Item, custom, secret bool) (string, error) {
+	m := &picker{title: title, items: items, custom: custom, secret: secret}
 	m.refilter()
 	if _, err := tea.NewProgram(alone{m}, tea.WithOutput(os.Stderr)).Run(); err != nil {
 		return "", err
@@ -53,6 +54,7 @@ type picker struct {
 	title         string
 	items         []Item
 	custom, multi bool
+	secret        bool // what is typed is not drawn
 	ticked        []bool
 	filter        string
 	shown         []int // indexes into items
@@ -171,6 +173,14 @@ func (m *picker) step(key tea.KeyPressMsg) bool {
 	return false
 }
 
+// typed is what the person typed, as it may be drawn.
+func (m *picker) typed() string {
+	if m.secret && m.filter != "" {
+		return plugins.Mask
+	}
+	return m.filter
+}
+
 func (m *picker) render() string {
 	var b strings.Builder
 	help := "type to filter · ↑↓ move · enter choose · esc cancel"
@@ -183,7 +193,7 @@ func (m *picker) render() string {
 	}
 	fmt.Fprintf(&b, "%s\n%s\n", title, dim(help))
 	if !m.multi {
-		fmt.Fprintf(&b, "> %s\n", m.filter)
+		fmt.Fprintf(&b, "> %s\n", m.typed())
 	}
 	width := 0
 	for _, i := range m.shown {
@@ -195,7 +205,7 @@ func (m *picker) render() string {
 			mark = "› "
 		}
 		if row >= len(m.shown) {
-			fmt.Fprintf(&b, "%suse %q\n", mark, m.filter)
+			fmt.Fprintf(&b, "%suse %q\n", mark, m.typed())
 			continue
 		}
 		it := m.items[m.shown[row]]

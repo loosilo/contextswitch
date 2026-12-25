@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -14,18 +15,18 @@ func (a *app) diffCmd() *cobra.Command {
 		Use:   "diff CONTEXT CONTEXT",
 		Short: "Show what differs between two contexts",
 		Long: `Show each setting that differs between two contexts, with the value of the first
-and of the second. Secret values are not read; what differs is which keychain
-item each context names.`,
+and of the second, and their folder, confirm and expires. Secret values are not
+read; what differs is which keychain item each context names.`,
 		Example:           "  coswitch diff acme-dev acme-staging",
 		Args:              cobra.ExactArgs(2),
-		ValidArgsFunction: a.completeContexts,
+		ValidArgsFunction: a.completeDiff,
 		RunE: func(_ *cobra.Command, args []string) error {
 			if err := a.load(); err != nil {
 				return err
 			}
 			var names [2]string
 			var settings [2]map[string]string
-			var folders [2]string
+			var own [3][2]string // the context's own keys: folder, confirm and expires
 			for i, arg := range args {
 				name, err := a.findContext(arg)
 				if err != nil {
@@ -35,7 +36,13 @@ item each context names.`,
 				if err != nil {
 					return err
 				}
-				names[i], settings[i], folders[i] = name, raw, ctx.Folder
+				names[i], settings[i], own[0][i] = name, raw, ctx.Folder
+				if ctx.Confirm {
+					own[1][i] = "true"
+				}
+				if ctx.Expires > 0 {
+					own[2][i] = human(ctx.Expires)
+				}
 			}
 			var rows [][3]string
 			add := func(key, one, other string) { rows = append(rows, [3]string{key, one, other}) }
@@ -54,14 +61,10 @@ item each context names.`,
 					add(a.reg.Said(key), said(0, key), said(1, key))
 				}
 			})
-			if folders[0] != folders[1] {
-				dash := func(s string) string {
-					if s == "" {
-						return "-"
-					}
-					return s
+			for i, key := range []string{"folder", "confirm", "expires"} {
+				if one, other := cmp.Or(own[i][0], "-"), cmp.Or(own[i][1], "-"); one != other {
+					add(key, one, other)
 				}
-				add("folder", dash(folders[0]), dash(folders[1]))
 			}
 			if len(rows) == 0 {
 				fmt.Fprintf(a.stderr, "%s and %s set the same.\n", names[0], names[1])

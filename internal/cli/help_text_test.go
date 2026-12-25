@@ -86,8 +86,12 @@ func TestAnEmptyValueHasOneName(t *testing.T) {
 		"kubernetes.namespace": "default",
 		"env.API_URL":          "not set",
 	} {
-		if got := a.word(key, "", nil); got != want {
+		if got := a.word(key, "", map[string]string{key: ""}); got != want {
 			t.Errorf("%s: %q, want %q", key, got, want)
 		}
+	}
+	// no cluster is asked for by name: a context that names none leaves kubectl alone
+	if got := a.word("kubernetes.context", "", nil); got != "not set" {
+		t.Errorf("a kube context left out is %q", got)
 	}
 }

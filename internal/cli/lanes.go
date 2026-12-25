@@ -30,7 +30,17 @@ func (a *app) laneMove(title, lane string, before, after config.Settings) []stri
 	if lane == terminal.Variables {
 		return []string{title}
 	}
-	return []string{title, "  " + a.laneValue(lane, before) + " → " + a.laneValue(lane, after)}
+	lines := []string{title, "  " + a.laneValue(lane, before) + " → " + a.laneValue(lane, after)}
+	var gone []string
+	for _, k := range sortedKeys(before) {
+		if terminal.LaneOfSetting(k) == lane && k != a.leading(lane) && !namespaceKey(k) && before[k] != "" && after[k] == "" {
+			gone = append(gone, a.reg.Label(k)+" "+a.shown(before, k))
+		}
+	}
+	if len(gone) > 0 {
+		lines = append(lines, "  cleared: "+strings.Join(gone, ", "))
+	}
+	return lines
 }
 
 // rawSettings are the settings a frame asks for, before ${...} is filled in.
@@ -96,18 +106,24 @@ func (a *app) laneRows(p *plan) []laneRow {
 	return out
 }
 
-// guardingLanes says, for each lane of f taken from a context that asks why, "aws comes from
-// acme-prod, which asks why", and for each one typed by hand that is production, "kubectl is
+// guardingLanes says, for each lane of f taken from a context that asks why, a value of it changed since or
+// not, "aws comes from acme-prod, which asks why", and for each one typed by hand that is production, "kubectl is
 // prod-eks, which looks like production".
 func (a *app) guardingLanes(f terminal.Frame) []string {
 	var parts []string
 	raw := a.rawSettings(f)
 	for _, lane := range a.laneNames() {
-		if from := f.Lanes[lane]; from != "" {
+		from := f.Lanes[lane]
+		if from == "" {
+			from = f.Edited[lane]
+		}
+		if from != "" {
 			if ctx, _, err := a.cfg.Resolve(from); err == nil && ctx.Confirm {
 				parts = append(parts, lane+" comes from "+from+", which asks why")
+				continue
 			}
-		} else if kind, _ := f.LaneSource(lane); kind == "hand" {
+		}
+		if kind, _ := f.LaneSource(lane); kind == "hand" {
 			if key := a.leading(lane); key != "" && a.productionValue(lane, raw[key]) {
 				parts = append(parts, lane+" is "+a.shown(raw, key)+", which looks like production")
 			}
@@ -124,11 +140,16 @@ func (a *app) productionValue(lane, value string) bool {
 	}
 	key := a.leading(lane)
 	for _, name := range a.cfg.Order {
-		if ctx, raw, err := a.cfg.Resolve(name); err == nil && ctx.Confirm && raw[key] == value {
+		if ctx, raw, err := a.cfg.Resolve(name); err == nil && ctx.Confirm && a.same(raw[key], value) {
 			return true
 		}
 	}
 	return a.looksProduction(lane, value)
+}
+
+// same says whether two values of a setting are one: a shell fills in the ~ that the file keeps.
+func (a *app) same(x, y string) bool {
+	return plugins.ExpandHome(x, a.home) == plugins.ExpandHome(y, a.home)
 }
 
 // looksProduction says whether a value's name, or another it has, says it is production.
@@ -180,8 +201,9 @@ it back and ` + "`coswitch back`" + ` undoes the switch.
 A value that is production, because a context with confirm: true uses it or its
 name says so, asks why first; the reason is kept in history. kubectl takes a
 namespace after the kube context, and uses the cluster's own without one.`,
-		Example: "  coswitch lane docker colima",
-		Args:    a.laneArgs,
+		Example:           "  coswitch lane docker colima",
+		Args:              a.laneArgs,
+		ValidArgsFunction: a.completeLane,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := a.load(); err != nil {
 				return err
@@ -221,7 +243,7 @@ func (a *app) laneAs(lane, value string, more []string, reason string, report *h
 	if err != nil {
 		return err
 	}
-	if a.productionValue(lane, value) && a.rawSettings(cur)[key] != value {
+	if a.productionValue(lane, value) && !a.same(a.rawSettings(cur)[key], value) {
 		why, err := a.askWhy(lane+" "+a.shown(a.rawSettings(next), key), "switching", "production", reason)
 		if err != nil {
 			return err
@@ -309,10 +331,23 @@ func (a *app) hasLane(context, lane string) error {
 	return nil
 }
 
+// theirs is what a context has for this terminal to take. ${context} in it stays the name of that context.
+func (a *app) theirs(from string) (config.Settings, error) {
+	_, raw, err := a.cfg.Resolve(from)
+	if err != nil || from == a.state.Context {
+		return raw, err
+	}
+	out := config.Settings{}
+	for k, v := range raw {
+		out[k] = config.Named(v, from)
+	}
+	return out, nil
+}
+
 // takeAs takes one lane from another context, asking why first when it is production. report is what
 // Here prints instead of the lines of the command.
 func (a *app) takeAs(lane, from, reason string, report *hereReport) error {
-	_, theirs, err := a.cfg.Resolve(from)
+	theirs, err := a.theirs(from)
 	if err != nil {
 		return err
 	}

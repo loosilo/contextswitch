@@ -74,8 +74,7 @@ func (w awsPart) typed(want config.Settings, value string, more []string) error 
 	if len(more) > 0 {
 		return fmt.Errorf("aws takes a profile only: coswitch lane aws %s", shellWord(value))
 	}
-	want["aws.profile"] = value
-	return nil
+	return w.plainPart.typed(want, value, nil)
 }
 
 func (w awsPart) search(raw config.Settings) string {

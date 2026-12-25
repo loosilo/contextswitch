@@ -32,6 +32,7 @@ type EditSetting struct {
 	Example    string   // for one with no list to choose from
 	Then       string   // the setting asked for right after it, "" for none
 	With       []string // the settings that go when it is removed
+	Secret     bool     // its value is never drawn
 	Extra      bool     // more of a part, offered after what every part is chosen for
 }
 
@@ -406,7 +407,7 @@ func (m *editor) openPick(key string) {
 		items = append(items, Item{Note: "none"})
 	}
 	m.pickKey, m.mode = key, "pick"
-	m.pick = &picker{items: items, custom: true}
+	m.pick = &picker{items: items, custom: true, secret: m.setting(key).Secret}
 	m.pick.refilter()
 	m.safePick()
 }
@@ -533,7 +534,7 @@ func (m *editor) View() tea.View {
 		case title == "":
 			title = "What should " + m.setting(m.pickKey).Label + " be?"
 		}
-		rows = append(rows, "    "+title, "    › "+clip(m.pick.filter, w-8)+"▏")
+		rows = append(rows, "    "+title, "    › "+clip(m.pick.typed(), w-8)+"▏")
 		rows = append(rows, problems...)
 		start := max(0, m.pick.cursor-4)
 		column := 0
@@ -545,7 +546,7 @@ func (m *editor) View() tea.View {
 			if i == m.pick.cursor {
 				mark = m.cyan("▸ ")
 			}
-			value := "use " + m.pick.filter
+			value := "use " + m.pick.typed()
 			if i < len(m.pick.shown) {
 				it := m.pick.items[m.pick.shown[i]]
 				value = pad(it.Value, column) + dim(it.Note)

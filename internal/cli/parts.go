@@ -37,10 +37,11 @@ type part interface {
 type plainPart struct {
 	of   *app
 	name string // the plugin's
+	key  string // the one key that is this lane, "" for all of the plugin's
 }
 
 func (a *app) part(plugin string) part {
-	plain := plainPart{a, plugin}
+	plain := plainPart{of: a, name: plugin}
 	switch plugin {
 	case "aws":
 		return awsPart{plain, a}
@@ -66,7 +67,12 @@ func (t plainPart) kind() string {
 	return t.name
 }
 
-func (t plainPart) main() string { return t.of.reg.Main(t.of.reg.Get(t.name)) }
+func (t plainPart) main() string {
+	if t.key != "" {
+		return t.key
+	}
+	return t.of.reg.Main(t.of.reg.Get(t.name))
+}
 
 func (t plainPart) lanes(*plan, bool) []ui.HereLane { return nil }
 
@@ -79,7 +85,11 @@ func (t plainPart) now() []ui.HereLane {
 	for _, k := range t.of.reg.Get(t.name).Keys() {
 		if v := reader.Now(t.of.lookup, k.Name); v != "" {
 			key := t.name + "." + k.Name
-			out = append(out, ui.HereLane{Key: key, Label: t.of.reg.Label(key), Value: t.of.shortValue(v)})
+			l := ui.HereLane{Key: key, Label: t.of.reg.Label(key), Value: t.of.shortValue(v)}
+			if t.of.reg.LooksSecret(key) {
+				l.Value = mask
+			}
+			out = append(out, l)
 		}
 	}
 	return out
@@ -91,6 +101,9 @@ func (t plainPart) value(raw config.Settings) string {
 	main := t.name + "." + t.main()
 	if raw[main] != "" {
 		return t.of.shown(raw, main)
+	}
+	if t.key != "" {
+		return "not set"
 	}
 	var parts []string
 	for _, k := range sortedKeys(raw) {
@@ -106,18 +119,27 @@ func (t plainPart) value(raw config.Settings) string {
 
 func (t plainPart) word(string, config.Settings) string { return "" }
 
+// typed makes the lane the value alone: what the context has beside it, another client's project or SSH
+// key, goes.
 func (t plainPart) typed(want config.Settings, value string, more []string) error {
+	key := t.name + "." + t.main()
+	lane := terminal.LaneOfSetting(key)
 	if len(more) > 0 {
-		return fmt.Errorf("%s takes one value: coswitch lane %s %s", t.name, t.name, shellWord(value))
+		return fmt.Errorf("%s takes one value: coswitch lane %s %s", lane, lane, shellWord(t.of.shown(config.Settings{key: value}, key)))
 	}
-	want[t.name+"."+t.main()] = value
+	for k := range want {
+		if terminal.LaneOfSetting(k) == lane {
+			delete(want, k)
+		}
+	}
+	want[key] = value
 	return nil
 }
 
 func (t plainPart) search(raw config.Settings) string {
 	var out []string
 	for _, k := range sortedKeys(raw) {
-		if strings.HasPrefix(k, t.name+".") && terminal.LaneOfSetting(k) != terminal.Variables {
+		if strings.HasPrefix(k, t.name+".") && (t.key == "" || k == t.name+"."+t.key) && terminal.LaneOfSetting(k) != terminal.Variables {
 			out = append(out, t.of.shown(raw, k))
 		}
 	}
@@ -137,6 +159,12 @@ func (t plainPart) validate(_, _, _ string, _ func() ([]ui.Item, error)) error {
 func (a *app) lanePlugins(lane string) (name string, found []string) {
 	for _, pl := range a.reg.List {
 		part := a.reg.Part(pl)
+		if part.Each {
+			if lane != "" && terminal.LaneOfSetting(pl.Name()+"."+lane) == lane && a.reg.Key(pl.Name()+"."+lane).Help != "" {
+				return lane, []string{pl.Name()}
+			}
+			continue
+		}
 		if part.Name == lane || pl.Name() == lane || slices.Contains(part.Also, lane) {
 			name, found = part.Name, append(found, pl.Name())
 		}
@@ -151,8 +179,13 @@ func (a *app) lanePlugins(lane string) (name string, found []string) {
 func (a *app) laneNames() []string {
 	out := []string{terminal.Variables}
 	for _, pl := range a.reg.List {
-		if name := a.reg.Part(pl).Name; !slices.Contains(out, name) {
-			out = append(out, name)
+		part := a.reg.Part(pl)
+		if part.Each {
+			for _, k := range pl.Keys() {
+				out = append(out, k.Name)
+			}
+		} else if !slices.Contains(out, part.Name) {
+			out = append(out, part.Name)
 		}
 	}
 	return out
@@ -172,6 +205,9 @@ func (a *app) lanesIn(settings ...config.Settings) []string {
 // leading is the setting one value of a lane goes to, "" for a lane with none that leads.
 func (a *app) leading(lane string) string {
 	if _, of := a.lanePlugins(lane); len(of) == 1 {
+		if a.reg.Part(a.reg.Get(of[0])).Each {
+			return of[0] + "." + lane
+		}
 		if main := a.reg.Main(a.reg.Get(of[0])); main != "" {
 			return of[0] + "." + main
 		}
@@ -183,7 +219,10 @@ func (a *app) leading(lane string) string {
 func (a *app) lanePart(lane string) part {
 	_, of := a.lanePlugins(lane)
 	if len(of) == 0 {
-		return plainPart{a, lane}
+		return plainPart{of: a, name: lane}
+	}
+	if a.reg.Part(a.reg.Get(of[0])).Each {
+		return plainPart{a, of[0], lane}
 	}
 	return a.part(of[0])
 }

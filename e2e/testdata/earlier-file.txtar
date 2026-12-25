@@ -1,5 +1,5 @@
 # A config an earlier build's discover wrote, then edited by hand, means the same in this build: each
-# context switches whole, no kubectl lane blocks shared-cluster fallback, a namespace set by hand still applies, a context extending another
+# context switches whole, a context without a cluster leaves kubectl as it was before coswitch, a namespace set by hand still applies, a context extending another
 # gets its settings, production asks why (and so does what extends it, and taking one of its lanes),
 # and the file is never written nor backed up, on the first run or the second. Its old timestamp shows
 # that no write happened, not even one of the same bytes.
@@ -11,8 +11,8 @@ stdout '^dev\ndev-administratoraccess\nprod\nstaging\norders\nprod-orders\n'
 stdout '^== dev aws=acme-dev/ReadOnly kube=acme-dev/api/payments env= prompt=dev$'
 stdout '^== orders aws=acme-dev/ReadOnly kube=acme-dev/api/orders env= prompt=orders$'
 stdout '^Switched to staging$'
-stdout '^== staging no-context-exit=1$'
-stdout '^== staging aws=acme-staging/AdministratorAccess kube=/ env=staging prompt=staging$'
+stdout '^== staging no-context-exit=0$'
+stdout '^== staging aws=acme-staging/AdministratorAccess kube=rancher-desktop/ env=staging prompt=staging$'
 stdout '^coswitch: prod asks why before switching \(confirm: true\); add --reason "\.\.\."\n== refused exit=1 prompt=staging$'
 stdout '^== prod aws=acme-prod/ReadOnly kube=acme-prod/api/ env= prompt=prod!$'
 stdout '^coswitch: prod-orders asks why before switching \(confirm: true\); add --reason "\.\.\."\n== refused exit=1 prompt=dev$'

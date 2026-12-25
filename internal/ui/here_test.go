@@ -54,6 +54,8 @@ func (hereFixture) Bring(name string) HereTerminal {
 }
 
 // The lanes of a terminal that has nothing to switch them to: no choices, no name taken.
+func (hereFixture) Lanes() []HereLane                          { return nil }
+func (hereFixture) Import() string                             { return "" }
 func (hereFixture) LaneChoices(string) []HereContext           { return nil }
 func (hereFixture) BringLane(string, HereContext) HereTerminal { return HereTerminal{} }
 func (hereFixture) CheckName(string) string                    { return "" }
@@ -315,6 +317,8 @@ func TestProductionIsToldInWordsAsWellAsColour(t *testing.T) {
 
 type empty struct{}
 
+func (empty) Lanes() []HereLane                          { return nil }
+func (empty) Import() string                             { return "import from AWS" }
 func (empty) Terminal() HereTerminal                     { return HereTerminal{} }
 func (empty) Contexts() (recent, all []HereContext)      { return nil, nil }
 func (empty) Bring(string) HereTerminal                  { return HereTerminal{} }
@@ -341,11 +345,11 @@ func (oneContextData) Contexts() (recent, all []HereContext) {
 	return nil, []HereContext{{Name: "checkout-staging"}}
 }
 
-func TestWithNoContextsItSaysWhatAContextIsAndOffersDiscoverAndNew(t *testing.T) {
+func TestWithNoContextsItSaysWhatAContextIsAndOffersNewAndImport(t *testing.T) {
 	m := newHere(empty{}, "")
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
 	s := screen(m)
-	for _, want := range []string{"A context is what this terminal points at", "+ new context", "d discover"} {
+	for _, want := range []string{"A context is everything a terminal needs", "+ new context", "i import from AWS"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the empty screen lacks %q:\n%s", want, s)
 		}
@@ -354,9 +358,9 @@ func TestWithNoContextsItSaysWhatAContextIsAndOffersDiscoverAndNew(t *testing.T)
 	if m.mode != hereMain {
 		t.Errorf("/ opened a find over nothing")
 	}
-	key(m, "d")
+	key(m, "i")
 	if m.result.Action != "discover" {
-		t.Errorf("d did %+v", m.result)
+		t.Errorf("i did %+v", m.result)
 	}
 	m = newHere(empty{}, "")
 	key(m, "+")
@@ -518,6 +522,10 @@ func (f laneFixture) Terminal() HereTerminal {
 	return t
 }
 
+func (laneFixture) Lanes() []HereLane {
+	return []HereLane{{Label: "aws", Value: "payments-staging"}, {Label: "kubectl", Value: "payments-staging"}}
+}
+
 func (laneFixture) LaneChoices(lane string) []HereContext {
 	if lane == "kubectl" {
 		return []HereContext{{Name: "ledger"}, {Name: "ledger-dev", Kind: "cluster"}}
@@ -550,7 +558,7 @@ func (laneFixture) CheckName(name string) string {
 
 func TestAOpensAFindOverWhatTheAWSLaneCanTake(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "a")
+	key(m, "l", "enter")
 	s := screen(m)
 	for _, want := range []string{"aws ›", "ledger", "ledger-dev/Developer", "role", "4 of 4"} {
 		if !strings.Contains(s, want) {
@@ -564,7 +572,7 @@ func TestAOpensAFindOverWhatTheAWSLaneCanTake(t *testing.T) {
 
 func TestChoosingAContextTakesTheLaneFromIt(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "a", "enter") // the first choice that is not production
+	key(m, "l", "enter", "enter") // the first choice that is not production
 	want := HereResult{Action: "take", Lane: "aws", Context: "ledger"}
 	if m.result != want {
 		t.Fatalf("result = %+v, want %+v", m.result, want)
@@ -573,7 +581,7 @@ func TestChoosingAContextTakesTheLaneFromIt(t *testing.T) {
 
 func TestChoosingARoleSwitchesTheLaneByHand(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "k", "down", "enter")
+	key(m, "l", "down", "enter", "down", "enter")
 	want := HereResult{Action: "lane", Lane: "kubectl", Value: "ledger-dev"}
 	if m.result != want {
 		t.Fatalf("result = %+v, want %+v", m.result, want)
@@ -582,7 +590,7 @@ func TestChoosingARoleSwitchesTheLaneByHand(t *testing.T) {
 
 func TestAProductionChoiceAsksWhyAndKeepsTheReason(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "a", "p", "a", "y", "m", "e", "n", "t", "s") // letters in the find only type
+	key(m, "l", "enter", "p", "a", "y", "m", "e", "n", "t", "s") // letters in the find only type
 	if m.sel != -1 {
 		t.Fatalf("a filter that only production matches selected %d", m.sel)
 	}
@@ -606,11 +614,11 @@ func TestAProductionChoiceAsksWhyAndKeepsTheReason(t *testing.T) {
 
 func TestEscapeFromAProductionLaneChoiceGoesBackToTheLaneFind(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "a", "down", "down", "down", "enter", "esc")
+	key(m, "l", "enter", "down", "down", "down", "enter", "esc")
 	if m.mode != hereFind || m.lane != "aws" {
 		t.Fatalf("mode %v lane %q", m.mode, m.lane)
 	}
-	key(m, "esc", "/")
+	key(m, "esc", "esc", "/") // back to the parts, then to the screen
 	if m.lane != "" || m.options[0].Name != "checkout-prod" || len(m.options) != 6 {
 		t.Fatalf("/ after the lane find lists %d things, lane %q", len(m.options), m.lane)
 	}
@@ -618,7 +626,7 @@ func TestEscapeFromAProductionLaneChoiceGoesBackToTheLaneFind(t *testing.T) {
 
 func TestTheLaneFindShowsWhatEnterBringsBeforeItIsPressed(t *testing.T) {
 	m := newTestHere(60, laneFixture{})
-	key(m, "a", "down")
+	key(m, "l", "enter", "down")
 	s := screen(m)
 	for _, want := range []string{"ledger-dev/Developer", "was payments-staging", "by hand"} {
 		if !strings.Contains(s, want) {
@@ -638,7 +646,7 @@ func TestEachLaneShowsWhereItsValueCameFromAndNothingElseIsAdded(t *testing.T) {
 	if strings.Contains(plain, "from ") || strings.Contains(plain, "by hand") {
 		t.Errorf("a terminal as its context has it shows a source:\n%s", plain)
 	}
-	// The keys line gains only `s save`, beside `r put back`: a and k are on `?`, not here.
+	// The keys line gains only `s save`, beside `r put back`.
 	last := func(s string) string { lines := strings.Split(s, "\n"); return lines[len(lines)-1] }
 	if !strings.Contains(last(mixed), "r put back   s save") {
 		t.Errorf("the mix's keys line lacks `s save` beside `r put back`: %q", last(mixed))
@@ -660,14 +668,14 @@ func TestQuestionMarkListsTheKeysTheMainScreenDoesNotShow(t *testing.T) {
 	m := newTestHere(60, laneFixture{mix: true})
 	key(m, "?")
 	s := screen(m)
-	for _, want := range []string{"a  switch AWS alone", "k  switch kubectl alone", "s  save", "esc back"} {
+	for _, want := range []string{"l  switch one lane alone", "s  save", "esc back"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("? lacks %q:\n%s", want, s)
 		}
 	}
-	key(m, "a") // a letter here is no command
+	key(m, "l") // a letter here is no command
 	if m.mode != hereHelp || m.result.Action != "" {
-		t.Fatalf("a in the key list opened mode %v, result %+v", m.mode, m.result)
+		t.Fatalf("p in the key list opened mode %v, result %+v", m.mode, m.result)
 	}
 	key(m, "esc")
 	if m.mode != hereMain {
@@ -715,7 +723,7 @@ func TestSAndTheLaneKeysDoNothingWhereThereIsNothingToDo(t *testing.T) {
 		t.Fatalf("s opened %v with nothing to save", m.mode)
 	}
 	m = newTestHere(60, hereFixture{}) // data that cannot switch a lane
-	key(m, "a", "k", "s")
+	key(m, "l", "enter", "k", "s")
 	if m.mode != hereMain || m.result.Action != "" {
 		t.Fatalf("mode %v result %+v", m.mode, m.result)
 	}
@@ -860,7 +868,7 @@ func TestTheExpiryLosesItsWordLeftBeforeItLeavesTheRow(t *testing.T) {
 
 func TestHereCallsEmptyKubectlNone(t *testing.T) {
 	m := &here{}
-	got := ansi.Strip(strings.Join(m.laneLines(HereLane{Label: "kubectl"}, 11, 0, 60), "\n"))
+	got := ansi.Strip(strings.Join(m.laneLines(HereLane{Label: "kubectl", Empty: "none"}, 11, 0, 60), "\n"))
 	if !strings.Contains(got, "kubectl    none") {
 		t.Fatal(got)
 	}
@@ -888,5 +896,21 @@ func TestProductionConfirmShowsTheWholeRoleAt60Columns(t *testing.T) {
 		if width := ansi.StringWidth(line); width > 60 {
 			t.Errorf("line width %d: %q", width, line)
 		}
+	}
+}
+
+func TestLettersGoToAPartByItsName(t *testing.T) {
+	m := newTestHere(60, laneFixture{})
+	key(m, "l", "k", "u")
+	if m.sel != 1 {
+		t.Fatalf("ku is on %d", m.sel)
+	}
+	key(m, "a", "z") // no part starts with az or z: the selection stays
+	if m.sel != 0 || m.mode != herePart {
+		t.Fatalf("a is on %d", m.sel)
+	}
+	key(m, "esc")
+	if m.mode != hereMain || m.query != "" {
+		t.Fatalf("esc left mode %v, query %q", m.mode, m.query)
 	}
 }

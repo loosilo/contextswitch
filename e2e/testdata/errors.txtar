@@ -4,7 +4,7 @@ stdout -count=5 '^exit 1$'
 stdout '^coswitch: no context "acme-dve" in ~/.config/coswitch/config.yaml. Did you mean acme-dev\?$'
 stdout '^coswitch: "acme" could be acme-dev, acme-prod; say which$'
 stdout '^coswitch: namspace is not a setting. Did you mean namespace\?$'
-stdout '^coswitch: context is ambiguous: say kubernetes.context or docker.context$'
+stdout '^coswitch: context is ambiguous: say docker.context or kubernetes.context$'
 stdout '^coswitch: this terminal has not loaded coswitch''s shell function\n~/.zshrc already has coswitch''s line: open a new terminal$'
 
 -- errors.sh --

@@ -252,25 +252,16 @@ func union(x, y map[string]string) map[string]string {
 // does. It is written from the plugins' own descriptions, so it cannot fall behind them.
 func (a *app) defaultConfig() string {
 	var b strings.Builder
-	b.WriteString(`# coswitch config. Each context sets what one terminal points at; each part of a context is
-# a plugin with its own keys. Uncomment what you need.
+	b.WriteString(`# Your contexts. A context is everything one piece of work needs in a terminal, and
+# ` + "`coswitch use NAME`" + ` switches to it.
 #
-#   coswitch set              lists every key and what it changes
 #   coswitch show NAME        prints what switching to a context would change
-#   coswitch use NAME         switches this terminal
+#   coswitch plugin           lists the lanes a context can have, and adds tools of your own
+#   coswitch set              lists every key and what it changes
 #
-# A value can use another setting, ${kubernetes.namespace} (or ${namespace} when the short
-# name is unique), the context's name, ${context}, or a variable, ${HOME}.
-
-# What ` + "`coswitch discover`" + ` reads.
-#   regions: where it looks for EKS clusters. Default: the region of each SSO session.
-#   sessions: the [sso-session]s of ~/.aws/config it reads, saved when it asks which. Default: the
-#             only one; with several, it asks in a terminal and stops in a script.
-#   offered:  written by discover: each account and the roles it has shown. Deleted contexts
-#             stay absent; remove an account's entry to import its missing roles again.
-# discover:
-#   regions: [eu-west-1]
-#   sessions: [acme]
+# A name in capitals is a variable. A lane takes one value (docker: colima), or a map when you
+# set more of it (git: {name: Ada, email: ada@work.example}). A value can use another setting,
+# ${git.email}, the context's name, ${context}, or a variable, ${HOME}.
 
 contexts:
 `)
@@ -295,5 +286,16 @@ contexts:
 			fmt.Fprintf(&b, "  #     %s: %s\n", k.Name, k.Example)
 		}
 	}
+	b.WriteString(`
+# What ` + "`coswitch discover`" + ` reads, for those who use AWS SSO.
+#   regions: where it looks for EKS clusters. Default: the region of each SSO session.
+#   sessions: the [sso-session]s of ~/.aws/config it reads, saved when it asks which. Default: the
+#             only one; with several, it asks in a terminal and stops in a script.
+#   offered:  written by discover: each account and the roles it has shown. Deleted contexts
+#             stay absent; remove an account's entry to import its missing roles again.
+# discover:
+#   regions: [eu-west-1]
+#   sessions: [acme]
+`)
 	return b.String()
 }

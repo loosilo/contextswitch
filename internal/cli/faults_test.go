@@ -79,8 +79,10 @@ func TestHereShowsNoClusterThatKubectlWouldReject(t *testing.T) {
 			if err := os.WriteFile(path, []byte("apiVersion: v1\nkind: Config\n"+current), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if l := lane(t, w.a.hereTerminal().Lanes, "kubectl"); l.Value != "" || l.Note != "" {
-				t.Errorf("kubectl = %+v", l)
+			for _, l := range w.a.hereTerminal().Lanes {
+				if l.Label == "kubectl" && (l.Value != "" || l.Note != "") {
+					t.Errorf("kubectl = %+v", l)
+				}
 			}
 		})
 	}
@@ -108,7 +110,7 @@ func TestTakeCompletesLanesThenTheContextsThatHaveThem(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{[]string{""}, []string{"aws", "kubectl"}},
+		{[]string{""}, []string{"variables", "aws", "kubectl"}},
 		{[]string{"aws", ""}, []string{"checkout-staging", "checkout-prod"}},
 		{[]string{"kubectl", ""}, []string{"checkout-staging", "checkout-prod", "ledger"}},
 		{[]string{"aws", "ledger", ""}, nil},

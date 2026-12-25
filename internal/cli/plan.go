@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/config"
-	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
@@ -81,23 +80,9 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 			return nil, inContext(f.Context, a.scrub(p, err))
 		}
 	}
-	if context, _, managed := p.plannedKube(); managed && context == "" {
-		owned := (plugins.Kubernetes{}).Kubeconfig(p.input)
-		for _, v := range p.effect.Vars {
-			unsafe := false
-			switch v.Name {
-			case "KUBECONFIG":
-				unsafe = v.Value == nil || *v.Value != owned
-			case "KUBERNETES_MASTER", "KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT":
-				unsafe = v.Value != nil && *v.Value != ""
-			}
-			if unsafe {
-				repair := "leave it out of what you type"
-				if owner := a.owner(f, v.From); owner != "" {
-					repair = "remove it with `coswitch edit " + shellWord(owner) + "`"
-				}
-				return nil, inContext(f.Context, fmt.Errorf("kubectl is none here, so %s must go: it could select a cluster\n%s", v.From, repair))
-			}
+	for _, part := range a.parts() {
+		if err := part.check(p); err != nil {
+			return nil, inContext(f.Context, err)
 		}
 	}
 	return p, nil
@@ -262,20 +247,4 @@ func (a *app) parseAssignments(args []string) (config.Settings, []string, error)
 		out[full] = v
 	}
 	return out, order, nil
-}
-
-// plannedKube includes an owned empty config: it deliberately blocks shared-file fallback.
-func (p *plan) plannedKube() (context, namespace string, ok bool) {
-	file := (plugins.Kubernetes{}).Kubeconfig(p.input)
-	for _, f := range p.effect.Files {
-		if f.Path == file {
-			if context, namespace, ok = kube.CurrentOf(f.Data); ok {
-				if context != "" && namespace == "" {
-					namespace = "default"
-				}
-				return context, namespace, true
-			}
-		}
-	}
-	return "", "", false
 }

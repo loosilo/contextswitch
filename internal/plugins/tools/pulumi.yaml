@@ -1,0 +1,12 @@
+about: The Pulumi stack and where its state lives
+keys:
+  stack:
+    label: pulumi
+    sets: PULUMI_STACK
+    help: "stack pulumi works on (see `pulumi stack ls`)"
+    example: acme/shop/dev
+    choices: "pulumi stack ls --json 2>/dev/null | sed -n 's/.*\"name\": *\"\\([^\"]*\\)\".*/\\1/p'"
+  backend:
+    sets: PULUMI_BACKEND_URL
+    help: "where the state lives"
+    example: s3://acme-pulumi

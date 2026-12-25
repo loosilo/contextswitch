@@ -35,6 +35,7 @@ type Context struct {
 	Settings Settings
 	Line     int
 	Lines    map[string]int // the line of each setting
+	Written  []string       // the settings in the order of the file; Resolve puts what it extends first
 }
 
 // Config holds the parsed context index and the YAML document used for edits.
@@ -52,6 +53,14 @@ type Config struct {
 	Offered map[string][]string
 	doc     *yaml.Node
 }
+
+// Short is the setting a name stands for when a context gives it one value rather than a map: with
+// `docker: colima`, docker.context. The cli package sets it, since only the plugins know. "" is none.
+var Short = func(name string) string { return "" }
+
+// Unknown says why a name that is given one value is no setting, "" when there is a plugin of that name.
+// The cli package sets it too.
+var Unknown = func(name string) string { return "" }
 
 // Context keys that are not plugins.
 var contextKeys = map[string]bool{"description": true, "extends": true, "folder": true, "confirm": true, "expires": true}
@@ -222,21 +231,41 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 			}
 			continue
 		}
+		put := func(full string, k, v *yaml.Node) error {
+			if v.Kind != yaml.ScalarNode {
+				return c.errorf(v, "%s.%s must be a single value", ctx.Name, full)
+			}
+			if _, twice := ctx.Lines[full]; twice {
+				return c.errorf(k, "%s sets %s twice", ctx.Name, full)
+			}
+			ctx.Lines[full] = k.Line
+			ctx.Written = append(ctx.Written, full)
+			if v.Tag == "!!null" {
+				ctx.Cleared = append(ctx.Cleared, full)
+			} else {
+				ctx.Settings[full] = v.Value
+			}
+			return nil
+		}
+		if pv.Kind == yaml.ScalarNode {
+			if full := Short(pk.Value); full != "" {
+				if err := put(full, pk, pv); err != nil {
+					return nil, err
+				}
+				continue
+			}
+		}
 		if pv.Kind != yaml.MappingNode {
+			if pv.Kind == yaml.ScalarNode && Unknown(pk.Value) != "" {
+				return nil, c.errorf(pk, "%s: %s", ctx.Name, Unknown(pk.Value))
+			}
 			return nil, c.errorf(pv, "%s.%s must be a map of keys, like `%s: {key: value}` (`coswitch set` lists them)", ctx.Name, pk.Value, pk.Value)
 		}
 		for j := 0; j < len(pv.Content); j += 2 {
 			kk, kv := pv.Content[j], pv.Content[j+1]
-			full := pk.Value + "." + kk.Value
-			if kv.Kind != yaml.ScalarNode {
-				return nil, c.errorf(kv, "%s.%s must be a single value", ctx.Name, full)
+			if err := put(pk.Value+"."+kk.Value, kk, kv); err != nil {
+				return nil, err
 			}
-			if kv.Tag == "!!null" {
-				ctx.Cleared = append(ctx.Cleared, full)
-				continue
-			}
-			ctx.Settings[full] = kv.Value
-			ctx.Lines[full] = kk.Line
 		}
 	}
 	return ctx, nil
@@ -265,8 +294,14 @@ func (c *Config) Resolve(name string) (*Context, Settings, error) {
 		n = ctx.Extends
 	}
 	merged := *chain[0]
+	merged.Written = nil
 	s := Settings{}
 	for i := len(chain) - 1; i >= 0; i-- {
+		for _, k := range chain[i].Written {
+			if !slices.Contains(merged.Written, k) {
+				merged.Written = append(merged.Written, k)
+			}
+		}
 		for _, k := range chain[i].Cleared {
 			delete(s, k)
 		}
@@ -293,20 +328,55 @@ func (c *Config) Resolve(name string) (*Context, Settings, error) {
 // Set writes one setting into a context, creating the context and the plugin's map when needed.
 // The file keeps its comments and order.
 func (c *Config) Set(context, full, value string) {
-	plugin, key, _ := strings.Cut(full, ".")
 	ctx := mapping(mapping(c.root(), "contexts", true), context, true)
-	setScalar(mapping(ctx, plugin, true), key, value, true)
+	section, key := settingAt(ctx, full)
+	setScalar(section, key, value, true)
+}
+
+// settingAt is where a setting of a context is written, or is to be: the key of one value, as in
+// `docker: colima`, where the file has that, else the key in its plugin's map. A plugin that has one
+// value and gets a second setting has it moved into a map with it.
+func settingAt(ctx *yaml.Node, full string) (section *yaml.Node, key string) {
+	plugin, name, _ := strings.Cut(full, ".")
+	for i := 0; i < len(ctx.Content); i += 2 {
+		k, v := ctx.Content[i], ctx.Content[i+1]
+		if v.Kind != yaml.ScalarNode || contextKeys[k.Value] {
+			continue
+		}
+		switch short := Short(k.Value); {
+		case short == full:
+			return ctx, k.Value
+		case k.Value == plugin && short != "":
+			_, first, _ := strings.Cut(short, ".")
+			one := *v
+			*v = yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{{Kind: yaml.ScalarNode, Value: first}, &one}}
+		}
+	}
+	// Where nothing is written yet, a variable goes in by its name, and the one setting of a tool by the
+	// tool's: that is how a person writes them.
+	if mapping(ctx, plugin, false) == nil {
+		switch full {
+		case Short(name):
+			if plugin == "env" {
+				return ctx, name
+			}
+		case Short(plugin):
+			if name == "name" {
+				return ctx, plugin
+			}
+		}
+	}
+	return mapping(ctx, plugin, true), name
 }
 
 // Unset removes one setting from a context, and the plugin's map when it is left empty.
 func (c *Config) Unset(context, full string) {
-	plugin, key, _ := strings.Cut(full, ".")
+	plugin, _, _ := strings.Cut(full, ".")
 	ctx := mapping(mapping(c.root(), "contexts", true), context, true)
-	if p := mapping(ctx, plugin, false); p != nil {
-		remove(p, key)
-		if len(p.Content) == 0 {
-			remove(ctx, plugin)
-		}
+	section, key := settingAt(ctx, full)
+	remove(section, key)
+	if section != ctx && len(section.Content) == 0 {
+		remove(ctx, plugin)
 	}
 }
 
@@ -515,9 +585,8 @@ func remove(n *yaml.Node, key string) {
 func (c *Config) Clear(context, full string) {
 	ctx := mapping(mapping(c.root(), "contexts", true), context, true)
 	key := full
-	if plugin, part, ok := strings.Cut(full, "."); ok {
-		ctx = mapping(ctx, plugin, true)
-		key = part
+	if strings.Contains(full, ".") {
+		ctx, key = settingAt(ctx, full)
 	}
 	setScalar(ctx, key, "", true)
 	for i := 0; i < len(ctx.Content); i += 2 {

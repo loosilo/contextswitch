@@ -36,7 +36,7 @@ func TestTerminalFilesStayInTheStateDir(t *testing.T) {
 	tip := write(filepath.Join(state, "told", "kubectl-question"))
 	outside := []string{write(filepath.Join(sibling, "kube", alive+".yaml")), write(filepath.Join(sibling, "kube", dead+".yaml"))}
 
-	a := &app{world: plugins.World{StateDir: state}}
+	a := &app{reg: plugins.NewRegistry(nil), world: plugins.World{StateDir: state}}
 	changes := a.fileChanges(alive, []plugins.File{{Path: wanted, Data: []byte("x")}})
 	var removed []string
 	for _, c := range changes {

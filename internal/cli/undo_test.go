@@ -16,7 +16,7 @@ import (
 func undoApp(t *testing.T) (*app, *bytes.Buffer) {
 	home := t.TempDir()
 	var out bytes.Buffer
-	return &app{home: home, stderr: &out, world: plugins.World{Home: home, StateDir: filepath.Join(home, "state")}}, &out
+	return &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out, world: plugins.World{Home: home, StateDir: filepath.Join(home, "state")}}, &out
 }
 
 func TestUndoPutsBackWhatDiscoverWroteAndRemovesWhatItCreated(t *testing.T) {
@@ -88,7 +88,7 @@ func TestUndoWithoutABackupSaysWhere(t *testing.T) {
 }
 
 func TestShellPathQuotesOnlyWhatNeedsIt(t *testing.T) {
-	a := &app{home: "/home/sam"}
+	a := &app{reg: plugins.NewRegistry(nil), home: "/home/sam"}
 	for in, want := range map[string]string{
 		"/home/sam/.aws/config":       "~/.aws/config",
 		"/home/sam/my files/it's.txt": `~/'my files/it'\''s.txt'`,

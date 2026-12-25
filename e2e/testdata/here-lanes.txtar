@@ -1,4 +1,4 @@
-# In Here, a on the AWS lane and k on the kubectl lane open a find over what that lane can take: the contexts
+# In Here, l lists the lanes, and Enter on one opens a find over what it can take: the contexts
 # that set it, then its roles or kube contexts. Choosing switches that lane alone and shows where each lane
 # comes from. A production choice asks why and is never preselected, s saves the mix as a new context, and
 # the main screen's keys line says nothing new.
@@ -6,7 +6,7 @@
 env NO_COLOR=
 
 # a lane is taken from a context: what Enter brings, with the old value, is shown before it is pressed
-terminal -tty zsh take.sh 'find' '=a' 'aws ›' '=stag' 'from acme-staging' '={enter}'
+terminal -tty zsh take.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-staging' '={enter}'
 stdout 'was dev'
 stdout 'Took aws from acme-staging$'
 stdout '^  AWS +staging +was dev$'
@@ -14,48 +14,47 @@ stdout '^== aws=staging kube=dev-cluster env=dev prompt=acme-dev\*$'
 ! stdout 'aws.profile'
 
 # a role is chosen for the lane by hand: nothing else changes, and the context in the file stays as it is
-terminal -tty zsh hand.sh 'find' '=a' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
+terminal -tty zsh hand.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
 stdout 'Switched aws alone$'
 stdout '^== aws=staging kube=dev-cluster env=dev prompt=acme-dev\*$'
 cmp home/.config/coswitch/config.yaml config.before
 
 # the same for kubectl, with its cluster
-terminal -tty zsh cluster.sh 'find' '=k' 'kubectl ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
+terminal -tty zsh cluster.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}'
 stdout 'Switched kubectl alone$'
 stdout '^== aws=dev kube=staging-cluster env=dev prompt=acme-dev\*$'
 
 # a production context is not preselected and asks why; so does a production cluster typed by hand,
 # and the terminal then shows the production mark
-terminal -tty zsh prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' 'checking a rollout'
+terminal -tty zsh prod.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' 'checking a rollout'
 stdout 'Took kubectl from acme-prod  production$'
 stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
 grep '"command":"take".*"reason":"checking a rollout"' home/.local/state/coswitch/history.jsonl
-terminal -tty zsh cluster-prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'second look'
+terminal -tty zsh cluster-prod.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'second look'
 stdout 'Switched kubectl alone  production$'
 stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
 grep '"command":"lane".*"reason":"second look"' home/.local/state/coswitch/history.jsonl
 
 # Without colour the redraw can move the selection marker without rewriting the row.
 env NO_COLOR=1
-terminal -tty zsh cluster-prod.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'no-colour look'
+terminal -tty zsh cluster-prod.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={down}' 'by hand' '={enter}' 'Why are you switching?' 'no-colour look'
 stdout 'Switched kubectl alone  production$'
 stdout '^== aws=dev kube=prod-cluster env=dev prompt=acme-dev\*!$'
 grep '"command":"lane".*"reason":"no-colour look"' home/.local/state/coswitch/history.jsonl
 env NO_COLOR=
 
 # Escape leaves the find and the confirm without changing the terminal
-terminal -tty zsh leave.sh 'find' '=k' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' '={esc}' '▸ acme-prod' '={esc}' 'find' '=q'
+terminal -tty zsh leave.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=prod-cl' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you taking kubectl from acme-prod?' '={esc}' '▸ acme-prod' '={esc}' 'Which lane?' '={esc}' 'find' '=q'
 stdout '^== left rc=2 aws=dev kube=dev-cluster prompt=acme-dev$'
 ! stdout 'Took|Switched'
 
 # the main screen says where a lane comes from only when it is not the heading's own context, and its keys
-# line gains `s save` beside `r put back`; a and k are on ?, not on the main screen
-terminal -tty zsh sources.sh 'from acme-prod' '=?' 'switch AWS alone' '={esc}' 'find' '=q'
+# line gains `s save` beside `r put back`; l is on ? too
+terminal -tty zsh sources.sh 'from acme-prod' '=?' 'switch one lane alone' '={esc}' 'find' '=q'
 stdout 'from acme-prod'
 ! stdout 'from acme-dev'
 stdout 'r put back   s save   e edit'
-stdout 'a  switch AWS alone'
-stdout 'k  switch kubectl alone'
+stdout 'l  switch one lane alone'
 stdout 's  save this mix as a new context'
 stdout '^== left rc=2 prompt=acme-dev\*!$'
 
@@ -76,16 +75,16 @@ stdout '^== aws=dev kube=dev-cluster env=dev prompt=acme-dev$'
 
 # discover's clusters (in eks.kubeconfig, which ~/.kube/config does not hold) are offered by the kubectl find: an
 # ordinary one is chosen by hand, a production one is not preselected and asks why
-terminal -tty zsh eks.sh 'find' '=k' 'kubectl ›' '=harbor-dev' 'by hand' '={enter}'
+terminal -tty zsh eks.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=harbor-dev' 'by hand' '={enter}'
 stdout 'Switched kubectl alone$'
 stdout '^== aws=dev kube=harbor-dev/orders env=dev prompt=acme-dev\*$'
-terminal -tty zsh eks-prod.sh 'find' '=k' 'kubectl ›' '=harbor-prod' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you switching?' 'checking eks'
+terminal -tty zsh eks-prod.sh 'find' '=l' 'Which lane?' '=kubectl{enter}' 'kubectl ›' '=harbor-prod' '↓ choose' '={down}' 'enter confirm' '={enter}' 'Why are you switching?' 'checking eks'
 stdout 'Switched kubectl alone  production$'
 stdout '^== aws=dev kube=harbor-prod/orders env=dev prompt=acme-dev\*!$'
 grep '"command":"lane".*"reason":"checking eks"' home/.local/state/coswitch/history.jsonl
 
 # a terminal with no context can switch a lane by hand and save the mix: no crash, and a context that extends nothing
-terminal -tty zsh solo.sh 'find' '=a' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}' 'by hand' '=s' 'Name of the new context' 'solo'
+terminal -tty zsh solo.sh 'find' '=l' 'Which lane?' '=aws{enter}' 'aws ›' '=stag' 'from acme-staging' '={down}' 'by hand' '={enter}' 'by hand' '=s' 'Name of the new context' 'solo'
 stdout 'Created context solo in ~/.config/coswitch/config.yaml:$'
 stdout '^  aws.profile: staging$'
 stdout '^== solo prompt=solo$'

@@ -103,9 +103,9 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 	var changed []string
 	raw := a.rawSettings(f)
 	for _, k := range order {
-		v := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
-		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", k, v))
-		changed = append(changed, k+"="+v)
+		v := a.word(k, a.shown(raw, k), raw)
+		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", a.reg.Said(k), v))
+		changed = append(changed, a.reg.Said(k)+"="+v)
 	}
 	footer := a.expiryNote(name, describe(a.state.Frame))
 	o := switchOpts{push: true, enter: true, header: lines, footer: footer, report: report}
@@ -202,13 +202,13 @@ func (a *app) setCmd() *cobra.Command {
 		Long: `Change settings in this terminal only. The context in the config file stays as
 it is; ` + "`coswitch save`" + ` writes the changes into it, ` + "`coswitch back`" + ` undoes them.
 
-A key is plugin.key, like kubernetes.namespace; the short name works when only
-one plugin has it (namespace). An UPPER_CASE key is a variable (API_URL=... is
-env.API_URL). key= with nothing after it unsets the setting here.
+An UPPER_CASE key is a variable: API_URL=... . Any other is plugin.key, like
+git.email, and the short name works when only one plugin has it (email). key=
+with nothing after it unsets the setting here.
 
 With no arguments, set lists every key, its value in this terminal and what it
-changes. With a key and no =, it lists what the key can be (namespaces from the
-cluster, installed versions, AWS profiles) to pick from.
+changes. With a key and no =, it lists what the key can be (installed versions,
+Docker contexts, workspaces, namespaces) to pick from.
 
 Keys:
 ` + a.keyHelp(),
@@ -245,7 +245,7 @@ func (a *app) keyHelp() string {
 	var b strings.Builder
 	for _, p := range a.reg.List {
 		for _, k := range p.Keys() {
-			name := p.Name() + "." + k.Name
+			name := a.reg.Said(p.Name() + "." + k.Name)
 			for _, line := range wrapSpaces(k.Help, 49) {
 				fmt.Fprintf(&b, "  %-28s %s\n", name, line)
 				name = ""
@@ -266,25 +266,25 @@ func (a *app) set(set map[string]string, order []string) error {
 	before, after := a.rawSettings(cur), a.rawSettings(cur)
 	maps.Copy(after, set)
 	for _, k := range order {
-		v, old := after[k], before[k]
-		shown, shownOld := a.word(k, a.shown(after, k), after["kubernetes.context"]), a.word(k, a.shown(before, k), before["kubernetes.context"])
-		if v == old {
-			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", k, shown))
+		v, old, name := after[k], before[k], a.reg.Said(k)
+		shown, shownOld := a.word(k, a.shown(after, k), after), a.word(k, a.shown(before, k), before)
+		if a.reg.Same(k, v, before) {
+			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", name, shown))
 			continue
 		}
 		delete(next.Lanes, terminal.LaneOfSetting(k)) // changed here by hand, whatever the lane was before
-		if v == saved[k] {
+		if a.reg.Same(k, v, saved) {
 			delete(next.Set, k) // back to the context's own value: not a change any more
 		} else {
 			next.Set[k] = v
 		}
 		switch {
-		case v == saved[k] && cur.Context != "":
-			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", k, shown, cur.Context, shownOld))
-		case v == "" && k != "kubernetes.context" && !namespaceKey(k):
-			header = append(header, fmt.Sprintf("Unset %s in this terminal only (was %s).", k, shownOld))
+		case a.reg.Same(k, v, saved) && cur.Context != "":
+			header = append(header, fmt.Sprintf("%s is back to %s, as saved in %s (was %s).", name, shown, cur.Context, shownOld))
+		case v == "" && old != "" && a.word(k, "", after) == "not set":
+			header = append(header, fmt.Sprintf("Unset %s in this terminal only (was %s).", name, shownOld))
 		default:
-			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was %s).", k, shown, shownOld))
+			header = append(header, fmt.Sprintf("Set %s to %s in this terminal only (was %s).", name, shown, shownOld))
 		}
 	}
 	if maps.Equal(cur.Set, next.Set) {
@@ -360,10 +360,10 @@ func (a *app) resetCmd() *cobra.Command {
 		Use:   "reset [lane|key...]",
 		Short: "Put lanes and settings back as this terminal's context has them",
 		Long: `Put back what changed in this terminal only: every lane and setting with no
-argument, or only the ones named. A lane is aws or kubectl, whether it was
-switched alone or taken from another context; a setting is a key, like
-namespace. With no argument, it also goes into the context's folder when the
-terminal is not in it.`,
+argument, or only the ones named. A lane is variables, git, docker or any other
+that ` + "`coswitch plugin`" + ` lists, whether it was switched alone or taken from
+another context; a setting is a key, like API_URL. With no argument, it also
+goes into the context's folder when the terminal is not in it.`,
 		Example:           "  coswitch reset    # every lane and setting",
 		ValidArgsFunction: a.completeChanged,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -375,11 +375,11 @@ terminal is not in it.`,
 			if len(args) > 0 {
 				keys, lanes = nil, nil
 				for _, k := range args {
-					if isLane(k) {
-						if kind, _ := cur.LaneSource(k); kind == "context" {
+					if lane, of := a.lanePlugins(k); len(of) > 0 {
+						if kind, _ := cur.LaneSource(lane); kind == "context" {
 							return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", k)
 						}
-						lanes = append(lanes, k)
+						lanes = append(lanes, lane)
 						continue
 					}
 					full, err := a.reg.Resolve(k)
@@ -436,9 +436,9 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 			continue // went with its lane
 		}
 		delete(next.Set, k)
-		shown := a.word(k, a.shown(saved, k), saved["kubernetes.context"])
-		old := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
-		header = append(header, backLine(k, shown, cur.Context, old))
+		shown := a.word(k, a.shown(saved, k), saved)
+		old := a.word(k, a.shown(raw, k), raw)
+		header = append(header, backLine(a.reg.Said(k), shown, cur.Context, old))
 	}
 	footer := []string{}
 	if cur.Context != "" && len(next.Set) == 0 && len(next.Lanes) == 0 {
@@ -519,15 +519,15 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 	}
 	raw := a.rawSettings(cur)
 	for _, k := range sortedKeys(cur.Set) {
-		v := a.word(k, a.shown(raw, k), raw["kubernetes.context"])
-		was := a.word(k, a.shown(saved, k), saved["kubernetes.context"])
+		v := a.word(k, a.shown(raw, k), raw)
+		was := a.word(k, a.shown(saved, k), saved)
 		if namespaceKey(k) && cur.Set[k] == "" {
 			continue // an unset namespace is written below, as the one kubectl uses
 		}
 		if isNew {
-			lines = append(lines, fmt.Sprintf("  %s: %s", k, v))
+			lines = append(lines, fmt.Sprintf("  %s: %s", a.reg.Said(k), v))
 		} else {
-			lines = append(lines, fmt.Sprintf("  %s: %s → %s", k, was, v))
+			lines = append(lines, fmt.Sprintf("  %s: %s → %s", a.reg.Said(k), was, v))
 		}
 		if name, ok := strings.CutPrefix(k, "env."); ok && sensitiveName(k) {
 			lines = append(lines, fmt.Sprintf("  note: %s is stored in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", k, name))
@@ -538,7 +538,7 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		written := maps.Clone(raw)
 		written[nsKey] = nsValue
 		shown := a.shown(written, nsKey)
-		if was := a.word(nsKey, a.shown(saved, nsKey), saved["kubernetes.context"]); isNew {
+		if was := a.word(nsKey, a.shown(saved, nsKey), saved); isNew {
 			lines = append(lines, fmt.Sprintf("  %s: %s", nsKey, shown))
 		} else {
 			lines = append(lines, fmt.Sprintf("  %s: %s → %s", nsKey, was, shown))
@@ -570,7 +570,18 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		a.cfg.SetContextKey(target, "extends", cur.Context)
 	}
 	for _, k := range sortedKeys(cur.Set) {
-		if !namespaceKey(k) || cur.Set[k] != "" { // an unset namespace is written below, as the one kubectl uses
+		switch {
+		case cur.Set[k] == terminal.Absent:
+			parent := cur.Context
+			if !isNew {
+				parent = a.cfg.Contexts[target].Extends
+			}
+			if _, inherited := a.savedSettings(parent)[k]; inherited {
+				a.cfg.Clear(target, k)
+			} else {
+				a.cfg.Unset(target, k)
+			}
+		case !namespaceKey(k) || cur.Set[k] != "": // an unset namespace is written below, as the one kubectl uses
 			a.cfg.Set(target, k, cur.Set[k])
 		}
 	}
@@ -659,7 +670,7 @@ func (a *app) pickValue(key string) (string, error) {
 	if err != nil {
 		return "", a.scrub(p, err)
 	}
-	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw["kubernetes.context"])+")", items, true)
+	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw)+")", items, true)
 }
 
 func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
@@ -677,72 +688,6 @@ func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {
 		items = append(items, ui.Item{Value: x.Value, Note: x.Note})
 	}
 	return items, nil
-}
-
-// namespaceToWrite is the namespace a saved mix needs written when its kubectl lane was switched or taken: the
-// one kubectl uses in this terminal (the lane's, else the cluster's own, else "default"), in the key the saved
-// context resolves through, so that a parent's kubectl_namespace cannot override it. It is "" when what the
-// context resolves to already gives that namespace, or when kubectl is not in the mix. One that refers to a
-// secret is written as it was typed: filled in, the file would hold the secret.
-func (a *app) namespaceToWrite(cur terminal.Frame, saved map[string]string, target string) (key, value string) {
-	if kind, _ := cur.LaneSource("kubectl"); kind == "context" {
-		return "", ""
-	}
-	p, err := a.planHere(cur)
-	if err != nil {
-		return "", ""
-	}
-	context, used, ok := p.plannedKube()
-	if !ok || context == "" {
-		return "", ""
-	}
-	child := maps.Clone(saved) // what the new context resolves to, before this is written
-	if child == nil {
-		child = map[string]string{}
-	}
-	for k, v := range cur.Set {
-		if !namespaceKey(k) || v != "" {
-			child[k] = v
-		}
-	}
-	key = "kubernetes.namespace"
-	if child["kubernetes.kubectl_namespace"] != "" {
-		key = "kubernetes.kubectl_namespace"
-	}
-	filled, err := config.Expand(child, target, a.reg.Resolve, p.input.Base)
-	if err != nil {
-		filled = child
-	}
-	if filled[key] == used || filled[key] == "" && used == a.clusterNamespace(filled["kubernetes.context"]) {
-		return "", ""
-	}
-	if from := plugins.NamespaceKey(p.settings); p.sensitive(from) {
-		return key, p.raw[from]
-	}
-	return key, used
-}
-
-// namespaceKey says whether a setting is a namespace.
-func namespaceKey(k string) bool {
-	return k == "kubernetes.namespace" || k == "kubernetes.kubectl_namespace"
-}
-
-// word is a setting's value as coswitch says it, so that an empty one has one name everywhere: a
-// kube context is "none", a namespace is the one kubectl then uses on that kube context ("default"
-// unless the cluster names its own), and anything else is "not set".
-func (a *app) word(key, value, kubeContext string) string {
-	switch {
-	case value != "":
-		return value
-	case key == "kubernetes.context":
-		return "none"
-	case key == "kubernetes.namespace":
-		if kubeContext == "" {
-			return "default"
-		}
-		return a.clusterNamespace(kubeContext)
-	}
-	return "not set"
 }
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

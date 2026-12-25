@@ -1,0 +1,5 @@
+about: The database psql and other Postgres tools connect to
+sets: PGSERVICE
+help: "a service of ~/.pg_service.conf: its host, database and user"
+example: acme-dev
+choices: "sed -n 's/^\\[\\(.*\\)\\]$/\\1/p' ~/.pg_service.conf 2>/dev/null"

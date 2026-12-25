@@ -19,11 +19,12 @@ func (Versions) Name() string { return "versions" }
 func (Versions) About() string {
 	return "Language versions, from what pyenv, uv, mise, nvm, fnm or Homebrew installed"
 }
+func (Versions) Part() Part { return Part{Name: "versions", Label: "versions"} }
 func (Versions) Keys() []Key {
 	return []Key{
-		{Name: "python", Help: "newest installed Python matching this version", Changes: "PATH", Example: `"3.11"`},
-		{Name: "node", Help: "newest installed Node.js matching this version", Changes: "PATH", Example: `"20"`},
-		{Name: "go", Help: "newest installed Go matching this version", Changes: "PATH", Example: `"1.26"`},
+		{Name: "python", Label: "python", Help: "newest installed Python matching this version", Changes: "PATH", Example: `"3.11"`},
+		{Name: "node", Label: "node", Help: "newest installed Node.js matching this version", Changes: "PATH", Example: `"20"`},
+		{Name: "go", Label: "go", Help: "newest installed Go matching this version", Changes: "PATH", Example: `"1.26"`},
 	}
 }
 

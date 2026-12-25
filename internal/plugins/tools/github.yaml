@@ -1,0 +1,12 @@
+about: The GitHub account gh is signed in with
+keys:
+  config:
+    label: github
+    sets: GH_CONFIG_DIR
+    path: true
+    help: "folder gh keeps its sign-in in; one for each account, each signed in once with `gh auth login`"
+    example: ~/.config/gh-work
+  host:
+    sets: GH_HOST
+    help: "GitHub Enterprise host gh talks to"
+    example: github.acme.com

@@ -1,0 +1,5 @@
+about: The account and settings Claude Code uses
+sets: CLAUDE_CONFIG_DIR
+path: true
+help: "folder Claude Code keeps its sign-in, settings and history in; one for each account"
+example: ~/.claude-work

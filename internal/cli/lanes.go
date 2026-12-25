@@ -9,47 +9,28 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/charmbracelet/x/ansi"
-	"github.com/loosilo/contextswitch/internal/aws"
 	"github.com/loosilo/contextswitch/internal/config"
-	"github.com/loosilo/contextswitch/internal/kube"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
-// A context has four lanes: aws, kubectl, variables and a folder. The terminal's frame holds what
-// differs from its context as settings (Frame.Set); the lane's source is derived from it:
+// A lane is one part of a context: its variables, its git identity, its Docker context, its cloud account,
+// a tool of the person's own. The terminal's frame holds what differs from its context as settings
+// (Frame.Set); the lane's source is derived from it:
 //
 //	Frame.Lanes[lane] = X       the lane was taken from context X
 //	a key of the lane in Set    the lane was changed by hand
 //	neither                     the lane is the terminal's own context's
 //
-// aws and kubectl are the lanes a terminal can switch alone.
-var switchableLanes = []string{"aws", "kubectl"}
+// Any lane can be switched alone. The folder is the context's own, and comes only with it.
 
-// laneValue is what a lane points at, from the settings that apply: the profile, or the cluster and
-// its namespace.
-func (a *app) laneValue(lane string, raw config.Settings) string {
-	switch lane {
-	case "aws":
-		return a.word("aws.profile", a.shown(raw, "aws.profile"), "")
-	case "kubectl":
-		ctx, ns := raw["kubernetes.context"], raw["kubernetes.namespace"]
-		if ctx == "" {
-			return "none"
-		}
-		if ns == "" {
-			ns = a.clusterNamespace(ctx)
-		} else {
-			ns = a.shown(raw, "kubernetes.namespace")
-		}
-		return a.shown(raw, "kubernetes.context") + ", namespace " + ns
+// laneMove is a switched lane's report: its title, and what it pointed at and points at now,
+// "acme-dev → acme-prod". Variables have no one value to tell; their own lines follow.
+func (a *app) laneMove(title, lane string, before, after config.Settings) []string {
+	if lane == terminal.Variables {
+		return []string{title}
 	}
-	return ""
-}
-
-// laneMove is what a lane pointed at, and what it points at now: "acme-dev → acme-prod".
-func (a *app) laneMove(lane string, before, after config.Settings) string {
-	return a.laneValue(lane, before) + " → " + a.laneValue(lane, after)
+	return []string{title, "  " + a.laneValue(lane, before) + " → " + a.laneValue(lane, after)}
 }
 
 // rawSettings are the settings a frame asks for, before ${...} is filled in.
@@ -57,11 +38,12 @@ func (a *app) rawSettings(f terminal.Frame) config.Settings {
 	return f.SettingsWithOverrides(a.savedSettings(f.Context))
 }
 
-// laneSources says which lane comes from where: "aws from acme-prod; kubectl by hand; variables and
+// laneSources says which lane comes from where: "aws from acme-prod; git by hand; variables and
 // folder from acme-dev". It is empty when every lane is the context's own.
-func laneSources(f terminal.Frame) string {
+func (a *app) laneSources(p *plan) string {
+	f := p.frame
 	var parts, own []string
-	for _, lane := range []string{"aws", "kubectl", "variables", "folder"} {
+	for _, lane := range a.lanesOf(p) {
 		switch kind, from := f.LaneSource(lane); kind {
 		case "other":
 			parts = append(parts, lane+" from "+from)
@@ -84,6 +66,20 @@ func laneSources(f terminal.Frame) string {
 	return strings.Join(parts, "; ")
 }
 
+// lanesOf are the lanes plan p has: of its context, of what was changed here, and its folder.
+func (a *app) lanesOf(p *plan) []string {
+	out := a.lanesIn(p.saved, p.raw)
+	for lane := range p.frame.Lanes {
+		if !slices.Contains(out, lane) {
+			out = append(out, lane) // it was taken from a context that says nothing for it any more
+		}
+	}
+	if p.context != nil && p.context.Folder != "" {
+		out = append(out, "folder")
+	}
+	return out
+}
+
 // laneRow is one lane in `show --json`: where its value comes from.
 type laneRow struct {
 	Lane   string `json:"lane"`
@@ -91,10 +87,10 @@ type laneRow struct {
 	From   string `json:"from,omitempty"` // the context it comes from, when it is not by hand
 }
 
-func laneRows(f terminal.Frame) []laneRow {
-	var out []laneRow
-	for _, lane := range []string{"aws", "kubectl", "variables", "folder"} {
-		kind, from := f.LaneSource(lane)
+func (a *app) laneRows(p *plan) []laneRow {
+	out := []laneRow{}
+	for _, lane := range a.lanesOf(p) {
+		kind, from := p.frame.LaneSource(lane)
 		out = append(out, laneRow{lane, kind, from})
 	}
 	return out
@@ -105,52 +101,40 @@ func laneRows(f terminal.Frame) []laneRow {
 // prod-eks, which looks like production".
 func (a *app) guardingLanes(f terminal.Frame) []string {
 	var parts []string
-	for _, lane := range switchableLanes {
+	raw := a.rawSettings(f)
+	for _, lane := range a.laneNames() {
 		if from := f.Lanes[lane]; from != "" {
 			if ctx, _, err := a.cfg.Resolve(from); err == nil && ctx.Confirm {
 				parts = append(parts, lane+" comes from "+from+", which asks why")
 			}
 		} else if kind, _ := f.LaneSource(lane); kind == "hand" {
-			if raw := a.rawSettings(f); a.productionValue(lane, a.laneProfile(lane, raw)) {
-				parts = append(parts, lane+" is "+a.shown(raw, laneKey(lane))+", which looks like production")
+			if key := a.leading(lane); key != "" && a.productionValue(lane, raw[key]) {
+				parts = append(parts, lane+" is "+a.shown(raw, key)+", which looks like production")
 			}
 		}
 	}
 	return parts
 }
 
-// laneProfile is the profile or kube context a lane points at.
-func (a *app) laneProfile(lane string, raw config.Settings) string { return raw[laneKey(lane)] }
-
-func laneKey(lane string) string {
-	if lane == "aws" {
-		return "aws.profile"
-	}
-	return "kubernetes.context"
-}
-
-// productionValue says whether a profile or kube context typed by hand is production: a context that
-// asks why uses it, or its name (or its account's) says so in a part of its own, as discover reads an
-// account's name.
+// productionValue says whether a lane's value typed by hand is production: a context that asks why uses
+// it, or its name (or another it has) says so in a part of its own, as discover reads an account's name.
 func (a *app) productionValue(lane, value string) bool {
 	if value == "" {
 		return false
 	}
+	key := a.leading(lane)
 	for _, name := range a.cfg.Order {
-		if ctx, raw, err := a.cfg.Resolve(name); err == nil && ctx.Confirm && a.laneProfile(lane, raw) == value {
+		if ctx, raw, err := a.cfg.Resolve(name); err == nil && ctx.Confirm && raw[key] == value {
 			return true
 		}
 	}
-	names := []string{value}
-	if cfg, err := aws.Load(a.home); err == nil && lane == "aws" && cfg.Profiles[value] != nil {
-		names = append(names, cfg.Profiles[value].Account)
-	}
-	for _, n := range names {
-		if production(strings.ReplaceAll(n, "/", "-")) {
-			return true
-		}
-	}
-	return false
+	return a.looksProduction(lane, value)
+}
+
+// looksProduction says whether a value's name, or another it has, says it is production.
+func (a *app) looksProduction(lane, value string) bool {
+	words := strings.NewReplacer("/", "-", ":", "-")
+	return production(words.Replace(value)) || production(words.Replace(a.lanePart(lane).production(value)))
 }
 
 // guardNote says why saving f's mix into target must set confirm: a lane came from a context that
@@ -168,106 +152,109 @@ func (a *app) guardNote(f terminal.Frame, target string, isNew bool) string {
 	return strings.Join(a.guardingLanes(f), " and ")
 }
 
-func isLane(name string) bool { return slices.Contains(switchableLanes, name) }
-
-func (a *app) checkLane(name string) error {
-	if isLane(name) {
-		return nil
+// lane is the lane a person named, by its name or its plugin's.
+func (a *app) lane(typed string) (string, error) {
+	if name, of := a.lanePlugins(typed); len(of) > 0 {
+		return name, nil
 	}
-	switch name {
-	case "variables", "folder":
-		return fmt.Errorf("the %s lane comes only with a whole context in this version\n`coswitch list` shows the contexts, and `coswitch use` with one of them brings every lane", name)
+	if typed == "folder" {
+		return "", fmt.Errorf("the folder comes only with a whole context\n`coswitch use` with a context's name brings it")
 	}
-	return fmt.Errorf("%q is not a lane you can switch alone; the lanes are aws and kubectl\n`coswitch lane --help` says more", name)
+	hint := "the lanes are " + strings.Join(a.laneNames(), ", ")
+	if near := plugins.Closest(typed, a.laneNames()); near != "" {
+		hint = "did you mean " + near + "?"
+	}
+	return "", fmt.Errorf("%q is not a lane; %s\n`coswitch plugin` lists them", typed, hint)
 }
 
 func (a *app) laneCmd() *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
-		Use:   "lane aws|kubectl VALUE [NAMESPACE]",
+		Use:   "lane LANE VALUE",
 		Short: "Switch one lane of this terminal alone",
-		Long: `Switch one lane of this terminal alone: aws (a profile of ~/.aws/config) or
-kubectl (a kube context, and a namespace). The other lanes, the config file and
-other terminals stay as they are; ` + "`coswitch reset aws`" + ` puts the lane back and
-` + "`coswitch back`" + ` undoes the switch.
+		Long: `Switch one lane of this terminal alone: docker, terraform, git, aws, kubectl or
+any other that ` + "`coswitch plugin`" + ` lists, to a value of your own. The other lanes,
+the config file and other terminals stay as they are; ` + "`coswitch reset LANE`" + ` puts
+it back and ` + "`coswitch back`" + ` undoes the switch.
 
-kubectl without a namespace uses the cluster's own. A profile or cluster that is
-production, because a context with confirm: true uses it or its name says so,
-asks why first; the reason is kept in history.`,
-		Example: "  coswitch lane aws acme-staging/ReadOnly",
+A value that is production, because a context with confirm: true uses it or its
+name says so, asks why first; the reason is kept in history. kubectl takes a
+namespace after the kube context, and uses the cluster's own without one.`,
+		Example: "  coswitch lane docker colima",
 		Args:    a.laneArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.checkLane(args[0]); err != nil {
+			if err := a.load(); err != nil {
 				return err
 			}
-			if args[0] == "aws" && len(args) == 3 {
-				return fmt.Errorf("aws takes a profile only: coswitch lane aws %s", shellWord(args[1]))
+			lane, err := a.lane(args[0])
+			if err != nil {
+				return err
 			}
-			if err := a.load(); err != nil {
+			if _, err := a.laneFrame(a.state.Frame, lane, args[1], args[2:]); err != nil {
 				return err
 			}
 			if !inShell() {
 				return a.needShell()
 			}
-			namespace := ""
-			if len(args) == 3 {
-				namespace = args[2]
-			}
-			return a.laneAs(args[0], args[1], namespace, reason, nil)
+			return a.laneAs(lane, args[1], args[2:], reason, nil)
 		},
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "why, for production (kept in history)")
 	return cmd
 }
 
-// laneFrame is cur with one lane at a profile or kube context typed by hand. A kube context with no
-// namespace uses the cluster's own.
-func laneFrame(cur terminal.Frame, saved config.Settings, lane, value, namespace string) terminal.Frame {
+// laneFrame is cur with one lane at a value typed by hand.
+func (a *app) laneFrame(cur terminal.Frame, lane, value string, more []string) (terminal.Frame, error) {
+	saved := a.savedSettings(cur.Context)
 	want := maps.Clone(saved)
-	if want == nil {
-		want = config.Settings{}
+	if err := a.lanePart(lane).typed(want, value, more); err != nil {
+		return cur, err
 	}
-	if lane == "aws" {
-		want["aws.profile"] = value
-	} else {
-		want["kubernetes.context"], want["kubernetes.namespace"], want["kubernetes.kubectl_namespace"] = value, "", ""
-		if namespace != "" {
-			want["kubernetes.namespace"] = namespace
-		}
-	}
-	return cur.WithLane(lane, want, saved, "")
+	return cur.WithLane(lane, want, saved, ""), nil
 }
 
-// laneAs switches one lane to a profile or kube context typed by hand. A production one asks why
-// first. report is what Here prints instead of the lines of the command.
-func (a *app) laneAs(lane, value, namespace, reason string, report *hereReport) error {
-	cur := a.state.Frame
-	next := laneFrame(cur, a.savedSettings(cur.Context), lane, value, namespace)
-	if a.productionValue(lane, value) && a.laneProfile(lane, a.rawSettings(cur)) != value {
-		why, err := a.askWhy(lane+" "+a.shown(a.rawSettings(next), laneKey(lane)), "switching", "production", reason)
+// laneAs switches one lane to a value typed by hand. A production one asks why first. report is what
+// Here prints instead of the lines of the command.
+func (a *app) laneAs(lane, value string, more []string, reason string, report *hereReport) error {
+	cur, key := a.state.Frame, a.leading(lane)
+	next, err := a.laneFrame(cur, lane, value, more)
+	if err != nil {
+		return err
+	}
+	if a.productionValue(lane, value) && a.rawSettings(cur)[key] != value {
+		why, err := a.askWhy(lane+" "+a.shown(a.rawSettings(next), key), "switching", "production", reason)
 		if err != nil {
 			return err
 		}
 		next.Reason = why
 	}
-	head := []string{fmt.Sprintf("Switched %s alone, in this terminal only.", lane),
-		"  " + a.laneMove(lane, a.rawSettings(cur), a.rawSettings(next))}
+	head := a.laneMove(fmt.Sprintf("Switched %s alone, in this terminal only.", lane), lane, a.rawSettings(cur), a.rawSettings(next))
 	return a.changeLane("lane", cur, next, head, report)
 }
 
-// laneArgs says which of a lane and its value is missing.
+// laneArgs says which of a lane and its value is missing, or that the lane takes none.
 func (a *app) laneArgs(_ *cobra.Command, args []string) error {
-	switch {
-	case len(args) == 0:
-		return fmt.Errorf("lane needs a lane, aws or kubectl, and a value for it\n`coswitch lane --help` says more")
-	case len(args) == 1 && args[0] == "aws":
-		return fmt.Errorf("lane aws needs a profile: coswitch lane aws PROFILE\n`coswitch set aws.profile` lists the profiles to pick from")
-	case len(args) == 1 && args[0] == "kubectl":
-		return fmt.Errorf("lane kubectl needs a kube context: coswitch lane kubectl CONTEXT [NAMESPACE]\n`coswitch set kubernetes.context` lists the kube contexts to pick from")
-	case len(args) == 1:
-		return a.checkLane(args[0])
-	case len(args) > 3:
-		return fmt.Errorf("lane takes a lane, a value and at most a namespace\n`coswitch lane --help` says more")
+	if len(args) == 0 {
+		return fmt.Errorf("lane needs a name and a value for it, as in `coswitch lane docker colima`\n`coswitch plugin` lists the lanes")
+	}
+	lane, err := a.lane(args[0])
+	if err != nil {
+		return err
+	}
+	if lane == terminal.Variables {
+		return fmt.Errorf("a variable is set by its name: coswitch set NAME=value\n`coswitch take variables CONTEXT` takes all of another context's")
+	}
+	key := a.leading(lane)
+	if key == "" {
+		_, of := a.lanePlugins(lane)
+		var keys []string
+		for _, k := range a.reg.Get(of[0]).Keys() {
+			keys = append(keys, k.Name)
+		}
+		return fmt.Errorf("%s has %s; change one with `coswitch set %s=VALUE`", lane, strings.Join(keys, ", "), keys[0])
+	}
+	if len(args) == 1 {
+		return fmt.Errorf("lane %s needs a value: coswitch lane %s VALUE\n`coswitch set %s` lists what it can be", lane, lane, key)
 	}
 	return nil
 }
@@ -275,17 +262,19 @@ func (a *app) laneArgs(_ *cobra.Command, args []string) error {
 func (a *app) takeCmd() *cobra.Command {
 	var reason string
 	cmd := &cobra.Command{
-		Use:   "take aws|kubectl CONTEXT",
+		Use:   "take LANE CONTEXT",
 		Short: "Take one lane from another context, leaving the others as they are",
-		Long: `Take one lane (aws or kubectl) from another context, for this terminal only: the
-mix of this terminal's context with one lane of another. coswitch save NAME
-keeps the mix as a new context. Taking a lane from a context with confirm: true
-asks why before the lane is taken, and keeps the reason in history.`,
-		Example:           "  coswitch take kubectl acme-staging",
+		Long: `Take one lane from another context, for this terminal only: its variables, git,
+docker, terraform, aws, kubectl or any other that ` + "`coswitch plugin`" + ` lists. The
+terminal then has a mix, and coswitch save NAME keeps it as a new context.
+Taking a lane from a context with confirm: true asks why first, and keeps the
+reason in history.`,
+		Example:           "  coswitch take variables acme-staging",
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: a.completeTake,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := a.checkLane(args[0]); err != nil {
+			lane, err := a.lane(args[0])
+			if err != nil {
 				return err
 			}
 			if err := a.load(); err != nil {
@@ -295,13 +284,13 @@ asks why before the lane is taken, and keeps the reason in history.`,
 			if err != nil {
 				return err
 			}
-			if err := a.hasLane(from, args[0]); err != nil {
+			if err := a.hasLane(from, lane); err != nil {
 				return err
 			}
 			if !inShell() {
 				return a.needShell()
 			}
-			return a.takeAs(args[0], from, reason, nil)
+			return a.takeAs(lane, from, reason, nil)
 		},
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "why, for a context with confirm: true (kept in history)")
@@ -345,8 +334,7 @@ func (a *app) takeAs(lane, from, reason string, report *hereReport) error {
 	if why != "" { // a lane from an ordinary context keeps the reason given for production
 		next.Reason = why
 	}
-	head := []string{fmt.Sprintf("Took %s from %s, in this terminal only.", lane, from),
-		"  " + a.laneMove(lane, a.rawSettings(cur), a.rawSettings(next))}
+	head := a.laneMove(fmt.Sprintf("Took %s from %s, in this terminal only.", lane, from), lane, a.rawSettings(cur), a.rawSettings(next))
 	return a.changeLane("take", cur, next, head, report)
 }
 
@@ -372,14 +360,4 @@ func wrapWords(s string, width int) string {
 		}
 	}
 	return strings.Join(wrapSpaces(s, width), "\n")
-}
-
-// clusterNamespace is the namespace kubectl uses on a kube context that is given none: the context's own
-// in the kubeconfig, and "default" only when it has none either.
-func (a *app) clusterNamespace(context string) string {
-	kubeconfig, _ := a.state.BaseLookup(a.lookup)("KUBECONFIG")
-	if ns := kube.Read(plugins.SharedKubeconfigs(kubeconfig, a.world)).Contexts[context].Namespace; ns != "" {
-		return ns
-	}
-	return "default"
 }

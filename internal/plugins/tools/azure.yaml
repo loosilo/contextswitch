@@ -1,0 +1,5 @@
+about: The Azure sign-in and subscription, as a config folder of the az command
+sets: AZURE_CONFIG_DIR
+path: true
+help: "folder az keeps its sign-in and subscription in; one for each account, each signed in once with `az login`"
+example: ~/.azure-acme

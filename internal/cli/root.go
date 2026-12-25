@@ -1,8 +1,9 @@
 // Package cli is coswitch's commands: switch.go (use, set, reset, save, back, off), lanes.go (lane,
-// take), show.go (show, list), history.go, run.go, edit.go, secret.go, init.go, doctor.go and
-// discover.go. here.go is the screen, Here, and here_edit.go its form. plan.go works out what a context
-// changes, transition.go moves the terminal there, terminal_files.go writes and removes the terminal's
-// files, and print.go says what changed.
+// take), show.go (show, list), diff.go, history.go, run.go, edit.go, plugin.go, secret.go, init.go,
+// doctor.go and discover.go. parts.go is how the commands and the screen see a plugin, whichever it is;
+// part_aws.go and part_kubernetes.go are what only those two know. here.go is the screen, Here, and
+// here_edit.go its form. plan.go works out what a context changes, transition.go moves the terminal
+// there, terminal_files.go writes and removes the terminal's files, and print.go says what changed.
 package cli
 
 import (
@@ -30,16 +31,18 @@ var version = "dev"
 type app struct {
 	openSecrets func() (secret.Store, error)
 
-	home   string
-	cfg    *config.Config
-	reg    *plugins.Registry
-	state  *terminal.State
-	world  plugins.World
-	stderr io.Writer // what people read
-	stdout io.Writer // data: --json, lists for scripts
-	lookup func(string) (string, bool)
-	color  bool
-	width  int // columns of the terminal people read; 0 when it is not one
+	home string
+	cfg  *config.Config
+	reg  *plugins.Registry
+	// pluginProblems are the files of the plugins folder that could not be read as a plugin.
+	pluginProblems []error
+	state          *terminal.State
+	world          plugins.World
+	stderr         io.Writer // what people read
+	stdout         io.Writer // data: --json, lists for scripts
+	lookup         func(string) (string, bool)
+	color          bool
+	width          int // columns of the terminal people read; 0 when it is not one
 }
 
 func newApp() (*app, error) {
@@ -62,9 +65,31 @@ func newApp() (*app, error) {
 			return s, err
 		},
 	}
-	a.reg = plugins.NewRegistry(plugins.FindExternal(filepath.Join(confDir, "plugins")))
+	theirs, problems := plugins.FindUser(filepath.Join(confDir, "plugins"))
+	a.reg, a.pluginProblems = plugins.NewRegistry(theirs), problems
+	config.Short, config.Unknown = a.reg.Short, a.unknownPart
 	a.state = terminal.Load(os.Getenv)
 	return a, nil
+}
+
+// unknownPart says what to do about a name in a context that no plugin has, "" for one that is there.
+func (a *app) unknownPart(name string) string {
+	if a.reg.Get(name) != nil {
+		return ""
+	}
+	for _, problem := range a.pluginProblems {
+		if path, _, _ := strings.Cut(problem.Error(), ".yaml: "); filepath.Base(path) == name {
+			return a.shortValue(problem.Error())
+		}
+	}
+	said := name + " is not a lane coswitch knows"
+	if near := plugins.Closest(name, a.laneNames()); near != "" {
+		said += "; did you mean " + near + "?"
+	}
+	if pluginName.MatchString(name) {
+		said += "\nif it is a tool, `coswitch plugin new " + name + " --sets VARIABLE` adds it"
+	}
+	return said
 }
 
 func stateDir(home string) string {
@@ -95,6 +120,9 @@ func (a *app) check(cfg *config.Config) error {
 		ctx := cfg.Contexts[name]
 		for key := range ctx.Settings {
 			if full, err := a.reg.Resolve(key); err != nil || full != key {
+				if plugin, _, _ := strings.Cut(key, "."); a.unknownPart(plugin) != "" {
+					err = errors.New(a.unknownPart(plugin))
+				}
 				if err == nil {
 					err = fmt.Errorf("write it as %s", full)
 				}
@@ -159,19 +187,20 @@ func (a *app) commands() *cobra.Command {
 	root := &cobra.Command{
 		Use:     "coswitch",
 		Version: releaseVersion(version, info),
-		Short:   "Switch what one terminal points at: AWS profile, kube context and namespace, language versions, variables and secrets",
-		Long: `coswitch switches what one terminal points at (AWS profile, kube context and
-namespace, language versions, git identity, Docker context, variables and
-secrets) from named contexts in ~/.config/coswitch/config.yaml. It changes this
-terminal only, never on cd, and says what it changed.
+		Short:   "Switch everything a terminal needs at once: variables, secrets, git, tools, clouds, clusters",
+		Long: `coswitch switches a terminal between named contexts. A context is everything one
+piece of work needs, in lanes: variables, secrets, a git identity, language
+versions, and the workspace, account or cluster each of your tools works on. A
+tool it does not know takes one line to add. It changes this terminal only,
+never on cd, and says what it changed.
 
-Run coswitch alone to open Here: what this terminal points at, checked as it is
-now, and the contexts to switch to. In Here, a and k switch the AWS or kubectl
-lane alone, s saves what you changed as a new context, and ? lists the keys.
+Run coswitch alone to open Here: what this terminal has, checked as it is now,
+and the contexts to switch to. In Here, l switches one lane alone, s saves what
+you changed as a new context, and ? lists the keys.
 
 Exit codes: 0 success, 1 failure, 2 cancelled, 4 sign-in needed.
 Once its command starts, run returns that command's exit code.`,
-		Example:       "  coswitch    # open Here, the screen of what this terminal points at",
+		Example:       "  coswitch    # open Here, the screen of this terminal and your contexts",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -194,8 +223,8 @@ Once its command starts, run returns that command's exit code.`,
 		}
 	}
 	add("switch", a.useCmd(), a.laneCmd(), a.takeCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
-	add("see", a.showCmd(), a.listCmd(), a.historyCmd(), a.doctorCmd())
-	add("config", a.editCmd(), a.discoverCmd(), a.secretCmd(), a.initCmd(), a.completionCmd(root))
+	add("see", a.showCmd(), a.listCmd(), a.diffCmd(), a.historyCmd(), a.doctorCmd())
+	add("config", a.editCmd(), a.secretCmd(), a.pluginCmd(), a.discoverCmd(), a.initCmd(), a.completionCmd(root))
 	root.SetHelpCommand(a.helpCmd(root))
 	root.SetHelpCommandGroupID("see")
 	plainUsageErrors(root)

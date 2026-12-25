@@ -1,0 +1,5 @@
+about: The Terraform or OpenTofu workspace
+sets: TF_WORKSPACE
+help: "workspace terraform and tofu work in (see `terraform workspace list`)"
+example: staging
+choices: "terraform workspace list 2>/dev/null | tr -d '* '"

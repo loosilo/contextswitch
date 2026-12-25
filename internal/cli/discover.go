@@ -31,7 +31,7 @@ func (a *app) discoverCmd() *cobra.Command {
 	var o discoverOpts
 	cmd := &cobra.Command{
 		Use:   "discover",
-		Short: "Make a context for every AWS SSO role, with its EKS clusters",
+		Short: "AWS: make a context for every SSO role, with its EKS clusters",
 		Long: `Find the accounts and roles of your AWS SSO sessions and the EKS clusters of
 each account, and make a context for every role in every account. Nothing is
 written before you have seen the plan.

@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -114,23 +112,6 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 	}
 }
 
-// kubeRestore says where kubectl goes back to when c drops this terminal's own kubeconfig from
-// KUBECONFIG: ~/.kube/config, or the value the terminal had before coswitch.
-func (a *app) kubeRestore(p *plan, c terminal.Change) (to string, ok bool) {
-	if c.Name != "KUBECONFIG" || c.From != "" || c.Old == nil || p.input == nil {
-		return "", false
-	}
-	own := (plugins.Kubernetes{}).Kubeconfig(p.input)
-	if *c.Old != own && !strings.HasPrefix(*c.Old, own+string(os.PathListSeparator)) {
-		return "", false
-	}
-	to = a.short(filepath.Join(a.home, ".kube", "config"))
-	if c.New != nil && *c.New != "" {
-		to = a.shortValue(*c.New)
-	}
-	return to, true
-}
-
 // sameAs is the index of the change in shown that c can share a line with: the same setting moving
 // another variable the same way. -1 when there is none.
 func sameAs(shown []terminal.Change, c terminal.Change) int {
@@ -183,10 +164,7 @@ func (a *app) source(p *plan, from string) string {
 	if from == "" {
 		return "as before coswitch"
 	}
-	if from == "kubernetes.context" && p.context != nil && !hasSection(p.raw, "kubernetes") {
-		return "this context has no kubectl lane" // nothing in it is called kubernetes.context
-	}
-	s := from
+	s := a.reg.Said(from)
 	if raw := a.shown(p.raw, from); raw != mask && len(config.Refs(raw)) > 0 {
 		s += " = " + raw
 	}
@@ -194,15 +172,6 @@ func (a *app) source(p *plan, from string) string {
 		s += ", " + note
 	}
 	return s
-}
-
-func hasSection(s config.Settings, plugin string) bool {
-	for key := range s {
-		if strings.HasPrefix(key, plugin+".") {
-			return true
-		}
-	}
-	return false
 }
 
 // pathSource names the settings that put directories first on PATH.
@@ -360,9 +329,9 @@ func (a *app) printReport(r *hereReport, notes []string) {
 				below = ansi.Truncate(strings.Repeat(" ", 2+labelW)+was, width, "…")
 			}
 		}
-		// How long the AWS sign-in lasts, as the screen shows it beside the lane.
+		// How long a sign-in lasts, as the screen shows it beside the lane.
 		var left string
-		if l.Label == "AWS" && strings.HasSuffix(l.Note, " left") {
+		if strings.HasSuffix(l.Note, " left") {
 			left = a.dim(l.Note)
 			if roleBelow == "" && below == "" && visible(line)+2+visible(left) <= width {
 				line, left = line+"  "+left, ""

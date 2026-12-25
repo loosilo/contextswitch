@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
 // A mistyped argument is repeated in errors, quoted: no command may print its value that way.
@@ -68,6 +69,21 @@ func TestNoCommandPrintsAMistypedSecretArgument(t *testing.T) {
 			if strings.Contains(string(printed), "zz-") {
 				t.Errorf("coswitch %q printed the value:\n%s", args, printed)
 			}
+		}
+	}
+}
+
+// A program that asks for a password is not one.
+func TestAskpassIsShownAndSecretsStayMasked(t *testing.T) {
+	for _, name := range []string{"GIT_ASKPASS", "SSH_ASKPASS", "env.GIT_ASKPASS"} {
+		if plugins.LooksSecret(name) {
+			t.Errorf("%s is masked; it names no secret", name)
+		}
+	}
+	for _, name := range []string{"GH_TOKEN", "DB_PASSWORD", "API_KEY", "DBPASS", "PGPASSWORD", "ROOTPWD", "ASKPASS_TOKEN", "GIT_ASKPASS_PASSWORD",
+		"PRIVATE_ASKPASS", "env.PRIVATE_ASKPASS", "SUDO_ASKPASS", "SSH_ASKPASS_REQUIRE", "MY_GIT_ASKPASS", "git_askpass"} {
+		if !plugins.LooksSecret(name) {
+			t.Errorf("%s is shown", name)
 		}
 	}
 }

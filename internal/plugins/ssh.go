@@ -3,11 +3,13 @@ package plugins
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
@@ -16,31 +18,33 @@ import (
 var namesKey = []string{"identityfile", "certificatefile", "pkcs11provider"}
 
 // sshCommand is ssh with one key and no other. When ~/.ssh/config, or the machine's, names keys, ssh reads
-// a copy without them, kept for this terminal; everything else there still holds.
-func sshCommand(in *Input, key string) (command string, copies []File) {
+// a copy without them, kept for this terminal; everything else there still holds. notes say which lines
+// could not be followed.
+func sshCommand(in *Input, key string) (command string, copies []File, notes []string) {
 	command = "ssh -i " + terminal.Quote(key) + " -o IdentitiesOnly=yes"
 	c := sshCopy{in: in}
 	mine, _ := c.without(filepath.Join(in.World.Home, ".ssh", "config"), 0)
 	machine := "/etc/ssh/ssh_config"
 	machines, changed := c.without(machine, 0)
 	if !c.keys {
-		return command, nil
+		return command, nil, c.notes
 	}
 	if changed {
 		machine = c.keep(machines)
 	}
 	path := in.TerminalFile("ssh", "conf")
 	c.add(path, "# ~/.ssh/config without the keys it names; written by coswitch.\n"+mine+"\nMatch all\n  "+include(machine)+"\n")
-	return "ssh -F " + terminal.Quote(path) + strings.TrimPrefix(command, "ssh"), c.files
+	return "ssh -F " + terminal.Quote(path) + strings.TrimPrefix(command, "ssh"), c.files, c.notes
 }
 
 type sshCopy struct {
 	in    *Input
 	files []File
 	keys  bool // a line that names a key was left out
+	notes []string
 }
 
-var sshLine = regexp.MustCompile(`^(\s*)([A-Za-z0-9]+)(?:\s*=\s*|\s+)(.*?)\s*$`)
+var sshLine = regexp.MustCompile(`^(\s*)"?([A-Za-z0-9]+)"?(?:\s*=\s*|\s+)(.*?)\s*$`)
 
 // without is a config without the keys it names, and whether that differs from the file. A file it includes
 // is included from the same place, so that it holds under the same Host or Match.
@@ -50,29 +54,43 @@ func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
 		return "", false
 	}
 	var out []string
-	for _, line := range strings.Split(string(b), "\n") {
+	for n, line := range strings.Split(string(b), "\n") {
 		m := sshLine.FindStringSubmatch(line)
 		if m == nil {
 			out = append(out, line)
 			continue
 		}
-		word, args := strings.ToLower(m[2]), sshArgs(m[3])
+		word := strings.ToLower(m[2])
+		args, ok := sshArgs(m[3])
 		switch {
 		case slices.Contains(namesKey, word):
 			c.keys, changed = true, true
 		case word == "proxyjump" && len(args) > 0 && !strings.EqualFold(args[0], "none"):
 			out, changed = append(out, m[1]+"ProxyCommand "+throughJump(args[0])), true
-		case word == "include" && !strings.ContainsAny(m[3], "%$"):
-			for _, pattern := range args {
-				full := ExpandHome(pattern, c.in.World.Home)
-				if !filepath.IsAbs(full) {
-					dir := filepath.Join(c.in.World.Home, ".ssh")
-					if strings.HasPrefix(path, "/etc/") {
-						dir = "/etc/ssh"
-					}
-					full, changed = filepath.Join(dir, full), true
+		case word == "include":
+			if !ok || len(args) == 0 || slices.Contains(args, "") {
+				// ssh refuses the whole config for such a line, and says so of the copy too.
+				c.tell(path, n, "ssh cannot read it either")
+				out = append(out, line)
+				continue
+			}
+			for _, arg := range args {
+				pattern, followed := c.pattern(path, arg)
+				var files []string
+				var err error
+				if followed {
+					files, err = filepath.Glob(pattern)
 				}
-				files, _ := filepath.Glob(full)
+				if !followed || err != nil || slices.ContainsFunc(files, sshExpands) {
+					// ssh reads it itself, keys and all.
+					c.tell(path, n, "its keys are still offered")
+					if strings.HasPrefix(path, "/etc/") && !strings.ContainsAny(arg[:1], "/~$%") {
+						arg, changed = "/etc/ssh/"+arg, true
+					}
+					out = append(out, m[1]+"Include "+sshQuote(arg))
+					continue
+				}
+				changed = changed || !filepath.IsAbs(ExpandHome(arg, c.in.World.Home))
 				for _, f := range files {
 					if inner, differs := c.without(f, depth+1); differs {
 						f, changed = c.keep(inner), true
@@ -87,21 +105,141 @@ func (c *sshCopy) without(path string, depth int) (text string, changed bool) {
 	return strings.Join(out, "\n"), changed
 }
 
-var sshArg = regexp.MustCompile(`"([^"]*)"|(\S+)`)
-
-// sshArgs are the words of a line's value, each quoted or not, up to a comment.
-func sshArgs(value string) []string {
-	var out []string
-	for _, m := range sshArg.FindAllStringSubmatch(value, -1) {
-		if strings.HasPrefix(m[2], "#") {
+// sshArgs are the words of a line's value, as ssh splits them: a quote of either kind may open and close
+// anywhere in a word, a backslash escapes a quote, a backslash or an unquoted space, and # starts a
+// comment only where a word would start. Not ok is a quote left open.
+func sshArgs(value string) (args []string, ok bool) {
+	var word strings.Builder
+	var quote byte
+	in := false
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		space := c == ' ' || c == '\t'
+		if !in && space {
+			continue
+		}
+		if !in && c == '#' {
 			break
 		}
-		out = append(out, m[1]+m[2])
+		in = true
+		switch {
+		case c == '\\' && i+1 < len(value) && (strings.IndexByte(`'"\`, value[i+1]) >= 0 || quote == 0 && value[i+1] == ' '):
+			i++
+			word.WriteByte(value[i])
+		case quote == 0 && space:
+			args, in = append(args, word.String()), false
+			word.Reset()
+		case quote == 0 && (c == '"' || c == '\''):
+			quote = c
+		case c == quote:
+			quote = 0
+		default:
+			word.WriteByte(c)
+		}
 	}
-	return out
+	if in {
+		args = append(args, word.String())
+	}
+	return args, quote == 0
 }
 
-func include(path string) string { return `Include "` + path + `"` }
+// pattern is what an Include's word matches, for filepath.Glob. It is not followed when only ssh can
+// say: a ${VARIABLE} or a %token, a home nobody here knows, or brackets that are more than a plain set.
+func (c *sshCopy) pattern(from, arg string) (pattern string, followed bool) {
+	if sshExpands(arg) || !plainSets(arg) {
+		return "", false
+	}
+	dir, rest := filepath.Join(c.in.World.Home, ".ssh"), arg
+	if strings.HasPrefix(from, "/etc/") {
+		dir = "/etc/ssh"
+	}
+	if name, after, _ := strings.Cut(arg, "/"); strings.HasPrefix(name, "~") {
+		dir, rest = c.in.World.Home, after
+		if name != "~" {
+			u, err := user.Lookup(name[1:])
+			if err != nil {
+				return "", false
+			}
+			dir = u.HomeDir
+		}
+	} else if filepath.IsAbs(arg) {
+		return globPattern(arg), true
+	}
+	return globEscape(dir) + "/" + globPattern(rest), true
+}
+
+// sshExpands says whether an Include would not read path as it is written: a newer ssh than some takes
+// ${ and % in one for a variable and a token.
+func sshExpands(path string) bool { return strings.Contains(path, "${") || strings.Contains(path, "%") }
+
+// plainSet is a [set] that means the same to filepath.Glob as to the glob(3) of any ssh: letters, digits,
+// _ and ., ranges of them, and ! to negate. ^, a ] or - on its own and [[:classes:]] do not.
+var plainSet = regexp.MustCompile(`^\[!?([A-Za-z0-9_.](-[A-Za-z0-9_.])?)+\]`)
+
+// plainSets says whether every [ of a pattern that is not escaped opens a plain set.
+func plainSets(p string) bool {
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '\\':
+			i++
+		case '[':
+			if !plainSet.MatchString(p[i:]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// globPattern is a glob(3) pattern of plain sets as filepath.Glob takes it: it negates with ^.
+func globPattern(p string) string {
+	var out strings.Builder
+	for i := 0; i < len(p); i++ {
+		out.WriteByte(p[i])
+		switch {
+		case p[i] == '\\' && i+1 < len(p):
+			i++
+			out.WriteByte(p[i])
+		case p[i] == '[' && i+1 < len(p) && p[i+1] == '!':
+			i++
+			out.WriteByte('^')
+		}
+	}
+	return out.String()
+}
+
+var globEscape = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`).Replace
+
+// sshQuote is one word of an ssh config's line.
+func sshQuote(word string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(word) + `"`
+}
+
+// include is the line that reads one file and no other: ssh takes what it is given as a pattern.
+func include(path string) string { return "Include " + sshQuote(globEscape(path)) }
+
+// noteWidth is what is left of an 80 column line after "  note: ".
+const noteWidth = 72
+
+// tell notes a line of a config, once however often the config is included. The note stays on one line:
+// with a long path the reason goes first, then the start of the path.
+func (c *sshCopy) tell(path string, line int, why string) {
+	if rest, ok := strings.CutPrefix(path, c.in.World.Home+"/"); ok {
+		path = "~/" + rest
+	}
+	which := fmt.Sprintf(" line %d", line+1)
+	note := "cannot follow " + path + which + ": " + why
+	if ansi.StringWidth(note) > noteWidth {
+		room := noteWidth - ansi.StringWidth("cannot follow "+which)
+		if over := ansi.StringWidth(path) - room; over > 0 {
+			path = ansi.TruncateLeft(path, over+1, "…")
+		}
+		note = "cannot follow " + path + which
+	}
+	if !slices.Contains(c.notes, note) {
+		c.notes = append(c.notes, note)
+	}
+}
 
 // throughJump is what ssh does for ProxyJump, but with the person's own config: the machine on the way is
 // signed in to with the key they have for it.

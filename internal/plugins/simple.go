@@ -35,6 +35,11 @@ func (Env) Apply(in *Input, out *Effect) error {
 // LooksSecret says whether a variable's name suggests its value is a secret: coswitch then masks it
 // when shown, and keeps only a hash of it in the terminal's state.
 func LooksSecret(name string) bool {
+	// The two programs git and ssh run to ask for a password are not one. Named exactly: anything else
+	// with ASKPASS in it may be.
+	if base := name[strings.LastIndex(name, ".")+1:]; base == "GIT_ASKPASS" || base == "SSH_ASKPASS" {
+		return false
+	}
 	n := strings.ToUpper(name)
 	for _, w := range []string{"SECRET", "PASSWORD", "PASSWD", "TOKEN", "API_KEY", "APIKEY", "PRIVATE_KEY", "ACCESS_KEY", "CREDENTIAL"} {
 		if strings.Contains(n, w) {
@@ -117,8 +122,9 @@ func (Git) Apply(in *Input, out *Effect) error {
 		if !fileExists(key) {
 			return fmt.Errorf("git.ssh_key: there is no file %s\n%s", in.Shown("git.ssh_key"), in.repair("git.ssh_key", "`ls ~/.ssh` lists your keys"))
 		}
-		command, copies := sshCommand(in, key)
+		command, copies, notes := sshCommand(in, key)
 		out.Files = append(out.Files, copies...)
+		out.Conflicts = append(out.Conflicts, notes...)
 		out.Set("GIT_SSH_COMMAND", command, "git.ssh_key")
 	}
 	if v := in.Get("git", "signing_key"); v != "" {

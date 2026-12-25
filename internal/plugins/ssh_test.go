@@ -1,12 +1,14 @@
 package plugins
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -393,4 +395,55 @@ func TestSSHFollowsAnIncludePathAsItIsWritten(t *testing.T) {
 			t.Errorf("told %q, want one note", notes)
 		}
 	})
+}
+
+// ssh reads 16 includes inside one another and refuses the 17th. A config that includes itself several
+// times gets there by 3^17 ways: coswitch stops at the first, as ssh does, and says why in one line.
+func TestSSHStopsWhereSSHStopsIncluding(t *testing.T) {
+	chain := func(h sshHome, includes int) {
+		for i := range includes {
+			h.write(h.path(fmt.Sprintf("f%d", i)), fmt.Sprintf("Include f%d\n", i+1))
+		}
+		h.write(h.path(fmt.Sprintf("f%d", includes)), "Host work\n  HostName end.example\n  IdentityFile ~/key\n")
+		h.write(h.path("config"), "Include f1\n")
+	}
+	refused := func(h sshHome) bool {
+		out, _ := exec.Command(h.ssh, "-F", h.path("config"), "-G", "work").CombinedOutput()
+		return strings.Contains(string(out), "Too many recursive configuration includes")
+	}
+	t.Run("16 deep is read", func(t *testing.T) {
+		h := newSSHHome(t)
+		chain(h, 16)
+		if notes := h.copyConfig(); len(notes) != 0 || refused(h) {
+			t.Fatalf("told %q; ssh refused: %v", notes, refused(h))
+		}
+		h.same("work", "end.example")
+	})
+	for name, write := range map[string]func(sshHome){
+		"17 deep":        func(h sshHome) { chain(h, 17) },
+		"itself 3 times": func(h sshHome) { h.write(h.path("config"), strings.Repeat("Include config\n", 3)) },
+		"under a Match": func(h sshHome) {
+			h.write(h.path("config"), "Match host nobody\n"+strings.Repeat("  Include config\n", 3))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newSSHHome(t)
+			write(h)
+			if !refused(h) {
+				t.Fatal("this ssh reads it")
+			}
+			start := time.Now()
+			command, copies, notes := sshCommand(h.in, filepath.Join(h.home, "key"))
+			if took := time.Since(start); took > 5*time.Second {
+				t.Errorf("took %s", took)
+			}
+			if len(notes) != 1 || notes[0] != "ssh refuses ~/.ssh/config: too many recursive includes" {
+				t.Errorf("told %q", notes)
+			}
+			// No copy: ssh reads the config itself and refuses it, rather than half of it.
+			if len(copies) != 0 || strings.Contains(command, "-F ") {
+				t.Errorf("command %q with %d copies", command, len(copies))
+			}
+		})
+	}
 }

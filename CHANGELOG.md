@@ -18,6 +18,8 @@ Every release of coswitch, newest first. The format follows
 - So are other tools' secrets: names ending in `_KEY`, `_AUTH`, `_PAT` or `_SAS` (but not key files such as
   `VAULT_CLIENT_KEY`), `TS_AUTHKEY`, `AZURE_STORAGE_CONNECTION_STRING`, `DOCKER_AUTH_CONFIG`, `BW_SESSION`
   and `OP_SESSION`.
+- With an `ssh_key`, an ssh config that includes itself no longer hangs a switch: coswitch stops where `ssh`
+  does, after 16 files inside one another, and says so.
 
 ## [0.2.0] - 2026-12-25
 

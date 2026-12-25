@@ -88,6 +88,8 @@ coswitch list --json
 coswitch diff shop lin
 coswitch show lin
 coswitch history
+coswitch lane linear 'zz-secret-124 '
+coswitch use shop
 -- home/.ssh/config --
 Include config.d/*
 Host *

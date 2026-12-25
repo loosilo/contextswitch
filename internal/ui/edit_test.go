@@ -558,6 +558,7 @@ func TestWhatMayBeASecretIsNeitherDrawnNorSavedWithoutAsking(t *testing.T) {
 		"DB_PASS=hunter2hunter": true, "STRIPE_KEY=sk_live_abcdef": true, "STRIPE=sk_live_abcdef": true, "API_TOKEN=abc": true,
 		"DATABASE_URL=postgres://ada:pw@db/x": true, "DATABASE_URL=postgres://u:1234/x@h/db": true, "HOOK=https://ada:pw@host/": true,
 		"SLACK=https://hooks.example.com/services/T0A1B2C3D/x": true, "WHATEVER=hunter2hunter": true, "X=p@ss!": true,
+		"DBPASS=hunter2": true, "SMTPPASS=sunshine": true, "PASSCODE=482913": true, "MASTERKEY=sunshine": true, "CURL_USERPWD=bob:1234": true,
 	} {
 		m := newEditor(EditDraft{Name: "local"}, nil)
 		m.width, m.height = 80, 24

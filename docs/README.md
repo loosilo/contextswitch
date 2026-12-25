@@ -8,4 +8,5 @@
 - [AWS](aws.md): a context for every account and role
 - [Kubernetes](kubernetes.md): a cluster and namespace for each terminal
 - [Everyday use](everyday.md): Here, the keys, the prompt, production
+- [Stuck, updating, removing](troubleshooting.md): look up the words on your screen
 - [Next to other tools](compared.md): what it does, what it doesn't, and what else to use

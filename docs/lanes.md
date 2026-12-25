@@ -35,6 +35,13 @@ coswitch set API_URL=http://localhost:4000
 
 The other lanes stay where they are, and so does the file. On [Here](everyday.md), press `l`.
 
+- **A value of your own is all the lane then has.** `coswitch lane git bob@b.example` drops the name and SSH key
+  the context had, and says so. `coswitch set` changes one key and leaves the rest.
+- **A lane from a context that asks why keeps asking,** also after you change a value of it, until you put it
+  back.
+- `${context}` in a lane you take is the name of the context it comes from. Any other `${...}` follows this
+  terminal.
+
 ## Keep it, or don't
 
 ```sh

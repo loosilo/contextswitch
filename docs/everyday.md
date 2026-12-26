@@ -14,6 +14,8 @@
 | `+` and `e` | make one, change one |
 | `?` | every key |
 
+In the form that `+` and `e` open, type `NAME=value`, press Enter, and type the next one.
+
 ## Commands you'll type
 
 ```sh

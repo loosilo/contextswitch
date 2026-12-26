@@ -152,9 +152,7 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
 	case tea.PasteMsg:
-		if m.mode == "name" || m.mode == "variable" || m.mode == "pick" {
-			return m.Update(tea.KeyPressMsg{Text: printable(msg.Content)})
-		}
+		return m.paste(msg.Content)
 	case tea.KeyPressMsg:
 		k := msg.String()
 		if k == "ctrl+c" {
@@ -215,6 +213,8 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.saved = m.draft.Values["env."+name]+m.draft.Values["secrets."+name] != ""
 				}
 				m.mode = "variable"
+			default:
+				m.startVariable(msg.Text)
 			}
 		case "variable":
 			if k == "esc" {
@@ -261,6 +261,8 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if k == "y" || k == "n" {
 				name, value, _ := strings.Cut(m.input, "=")
 				m.stage(name, value, k == "y")
+			} else if printable(msg.Text) != "" {
+				m.problem = "Choose y or n for this value"
 			}
 		case "pick":
 			if k == "esc" {
@@ -327,6 +329,11 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.goTo(rowAdd, "") // there may be more to add
 				}
 			}
+			// No tool has "=" in its name: a variable is being typed into the list of tools.
+			if m.pick != nil && m.pickKey == "" && strings.Contains(m.pick.filter, "=") {
+				m.startVariable(m.pick.filter)
+				m.pick = nil
+			}
 			if m.pick != nil && before != m.pick.filter {
 				m.safePick()
 			}
@@ -364,10 +371,42 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				default:
 					m.openPick(r.key)
 				}
+			default:
+				m.startVariable(msg.Text) // no letter is a command here: typing is another variable
 			}
 		}
 	}
 	return m, nil
+}
+
+// paste takes pasted text where the typing would go. More than one line is refused rather than run
+// together, and nothing pasted is read as a key.
+func (m *editor) paste(content string) (tea.Model, tea.Cmd) {
+	text := strings.TrimRight(content, "\r\n") // a copied line often ends in one
+	list := m.mode == "pick" && m.pickKey == ""
+	onForm := m.mode == "" || m.mode == "variables"
+	m.problem = ""
+	switch {
+	case m.mode == "secret":
+		m.problem = "Choose y or n for this value"
+	case strings.ContainsAny(text, "\r\n") && (onForm || list || m.mode == "variable"):
+		m.problem = "Paste one variable at a time"
+	case onForm:
+		m.startVariable(text)
+	case m.mode == "variable" || m.mode == "name":
+		if text = printable(text); text != "" {
+			m.input, m.saved = m.input+text, false
+		}
+	default:
+		return m.Update(tea.KeyPressMsg{Text: printable(text)})
+	}
+	return m, nil
+}
+
+func (m *editor) startVariable(text string) {
+	if text = printable(text); strings.TrimSpace(text) != "" {
+		m.mode, m.input, m.saved = "variable", text, false
+	}
 }
 
 // stage takes a variable's new value into the draft, as a secret or as plain text.
@@ -405,7 +444,13 @@ func holdsSecret(name, value string) bool {
 			return true // DBPASS and MASTERKEY as well: to ask about a MONKEY costs one key
 		}
 	}
-	if plugins.LooksSecret(name) || knownKey.MatchString(value) || !plainValue.MatchString(value) {
+	if plugins.LooksSecret(name) {
+		return true
+	}
+	if isFolder(value) {
+		return false
+	}
+	if knownKey.MatchString(value) || !plainValue.MatchString(value) {
 		return true
 	}
 	return slices.ContainsFunc(run.FindAllString(value, -1), func(s string) bool {
@@ -413,6 +458,30 @@ func holdsSecret(name, value string) bool {
 		letters := strings.IndexFunc(s, unicode.IsLetter) >= 0
 		return len(s) >= 20 || len(s) >= 8 && digits && letters
 	})
+}
+
+// isFolder says whether a value is a path as a person writes one: from the home folder or this one,
+// or from a folder this machine has at its root. A generated key can begin with a slash, so a slash
+// alone is not enough, and an address with a sign-in or a query in it is no folder.
+func isFolder(value string) bool {
+	if strings.ContainsAny(value, ":=?@") {
+		return false
+	}
+	if strings.HasPrefix("$HOME/", value) {
+		return true // $ is no character of plain text: without this it is hidden until the slash
+	}
+	for _, start := range []string{"~/", "./", "../", "$HOME/"} {
+		if strings.HasPrefix(value, start) {
+			return true
+		}
+	}
+	rest, fromRoot := strings.CutPrefix(value, "/")
+	top, _, deeper := strings.Cut(rest, "/")
+	if !fromRoot || !deeper || top == "" {
+		return false
+	}
+	info, err := os.Stat("/" + top)
+	return err == nil && info.IsDir()
 }
 
 var (
@@ -553,8 +622,15 @@ func (m *editor) View() tea.View {
 		help = "↑↓ choose   enter fill   delete remove   esc back"
 	case "variable":
 		shown := m.input
-		if name, value, ok := strings.Cut(shown, "="); ok && (m.saved || holdsSecret(name, value)) {
-			shown = name + "=••••"
+		if name, value, ok := strings.Cut(shown, "="); ok {
+			stored := m.draft.Values["secrets."+name] != ""
+			if m.saved && !stored {
+				value = m.shown("env." + name)
+			}
+			if (m.saved || value != "") && (stored || holdsSecret(name, value)) {
+				value = "••••"
+			}
+			shown = name + "=" + value
 		}
 		if shown == "" {
 			shown = dim("NAME=value")
@@ -627,7 +703,7 @@ func (m *editor) View() tea.View {
 				help = "↑↓ choose   enter change   delete remove   esc cancel"
 			}
 		case rowAdd:
-			help = "↑↓ choose   enter add   esc cancel"
+			help = "type NAME=value   enter add   ↑↓ choose   esc cancel"
 		}
 	}
 	if m.mode != "pick" {

@@ -1,0 +1,13 @@
+# Each variable is typed after pressing Enter on the last one: on "+ add" itself, and in the list it
+# opens. A plain folder is drawn as it is typed.
+env TERMINAL_COLUMNS=60
+terminal -tty zsh form.sh 'new context' '=+' 'What do you call it?' 'estuary' 'enter fill' '={enter}' 'Which variable?' '=SURVEY_DATA=~/data/estuary2026' 'SURVEY_DATA=~/data/estuary2026' '={enter}MIN_COUNT=10{enter}SURVEY_SEASON=winter{enter}{enter}SITE=north{enter}{down}{enter}'
+stdout '^== rc=0 context=estuary min=10 folder=~/data/estuary2026 season=winter site=north$'
+grep '^    SURVEY_DATA: ~/data/estuary2026$' home/.config/coswitch/config.yaml
+grep '^    MIN_COUNT: "10"$' home/.config/coswitch/config.yaml
+grep '^    SURVEY_SEASON: winter$' home/.config/coswitch/config.yaml
+grep '^    SITE: north$' home/.config/coswitch/config.yaml
+
+-- form.sh --
+coswitch; rc=$?
+echo; echo "== rc=$rc context=$COSWITCH_CONTEXT min=$MIN_COUNT folder=$SURVEY_DATA season=$SURVEY_SEASON site=$SITE"

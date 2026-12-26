@@ -1,0 +1,61 @@
+terminal zsh missing.sh
+stdout -count=4 'invalid: env.API_BASE uses \$\{COSWITCH_MISSING_HOST\}, which is not set'
+stdout -count=3 'unset-setting: env.RESULT uses \$\{env.COSWITCH_MISSING_SETTING\}, which is not set'
+stdout '^still local: https://localhost$'
+stdout '^run with defined empty value: <https://.example>$'
+! stdout 'Switched to invalid|Switched to unset-setting|unexpected child'
+
+# A secret's name with text of its own: the ${...} in it may be part of the value, and is not repeated.
+terminal zsh token.sh
+stdout -count=5 'token: env\.API_TOKEN has a \$\{\.\.\.\} that'
+stdout 'write a literal \$\{ as \$\$\{ with `coswitch edit token`'
+! stdout 'QWERTY'
+
+# A capital name the context sets itself is one dot away.
+terminal zsh hint.sh
+stdout -count=3 'env\.URL uses \$\{HOST\}, which is not set; \$\{env\.HOST\} is the HOST set here'
+
+# One mistake that another context inherits is said once, naming both.
+terminal zsh inherited-missing.sh
+stdout -count=1 'NOPE_BASE'
+stdout 'contexts base-url, child-url: env\.U uses \$\{NOPE_BASE\}'
+
+-- token.sh --
+! coswitch use token || exit 1
+! coswitch run token -- true || exit 1
+! coswitch show token || exit 1
+! coswitch doctor || exit 1
+! coswitch set 'OTHER_TOKEN=abc${QWERTY}def' || exit 1
+coswitch use local >/dev/null 2>&1 || exit 1
+! coswitch use token || exit 1
+
+-- hint.sh --
+! coswitch use hint || exit 1
+! coswitch show hint || exit 1
+! coswitch doctor || exit 1
+
+-- inherited-missing.sh --
+! coswitch doctor || exit 1
+
+-- missing.sh --
+set -e
+unset COSWITCH_MISSING_HOST
+coswitch use local >/dev/null 2>&1
+if coswitch use invalid; then exit 1; fi
+if coswitch run invalid -- echo 'unexpected child'; then exit 1; fi
+if coswitch show invalid; then exit 1; fi
+if coswitch use unset-setting; then exit 1; fi
+if coswitch show unset-setting; then exit 1; fi
+if coswitch doctor; then exit 1; fi
+echo "still $COSWITCH_CONTEXT: $API_BASE"
+COSWITCH_MISSING_HOST='' coswitch run invalid -- sh -c 'printf "run with defined empty value: <%s>\n" "$API_BASE"'
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  local: {env: {API_BASE: 'https://localhost'}}
+  invalid: {env: {API_BASE: 'https://${COSWITCH_MISSING_HOST}.example'}}
+  unset-setting: {env: {RESULT: '${env.COSWITCH_MISSING_SETTING}'}}
+  token: {env: {API_TOKEN: 'abc${QWERTY}def'}}
+  hint: {env: {HOST: db.example, URL: 'https://${HOST}'}}
+  base-url: {env: {U: 'https://${NOPE_BASE}'}}
+  child-url: {extends: base-url}

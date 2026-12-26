@@ -324,6 +324,11 @@ func (c *Config) Resolve(name string) (*Context, Settings, error) {
 				return full == k || strings.HasSuffix(k, ".") && strings.HasPrefix(full, k)
 			})
 		}
+		for k := range chain[i].Settings {
+			if name, ok := strings.CutPrefix(k, "secrets."); ok {
+				delete(s, "env."+name)
+			}
+		}
 		for k, v := range chain[i].Settings {
 			s[k] = v
 		}

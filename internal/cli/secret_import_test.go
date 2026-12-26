@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -555,7 +557,7 @@ LOG=$HOME/logs/$${x}
 		t.Fatal(err)
 	}
 	settings := reload()
-	got, err := a.expandSettings(settings, "survey", func(string) (string, bool) { return "from-the-terminal", true })
+	got, err := a.expandSettings(settings, "survey", func(string) (string, bool) { return "from-the-terminal", true }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,5 +710,35 @@ CSV=${HOST}/new.csv
 		if strings.Contains(out.String(), value) {
 			t.Errorf("%s is printed:\n%s", value, out)
 		}
+	}
+}
+
+// A context that reads the keychain in another value, or names its item with ${context}, is
+// compared and stored as a switch would read it.
+func TestImportIntoAContextWithKeychainReferences(t *testing.T) {
+	const yaml = `contexts:
+  client:
+    env:
+      URL: postgres://parcels:${DB_PASSWORD}@db.example/parcels
+      REGION: eu-west-1
+    secrets:
+      DB_PASSWORD: ${context}/db
+`
+	store := memorySecrets{"client/db": "fixture-password"}
+	a, out, file := importFixture(t, yaml,
+		"URL=postgres://parcels:fixture-password@db.example/parcels\nREGION=eu-west-1\nDB_PASSWORD=fixture-password\n", store)
+	if err := a.importEnv(file, "client"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "differs") || strings.Contains(out.String(), "Hidden") || len(store) != 1 {
+		t.Errorf("an identical file: %v\n%s", slices.Collect(maps.Keys(store)), out)
+	}
+	clear(store) // the config came from another machine
+	out.Reset()
+	if err := a.importEnv(file, "client"); err != nil {
+		t.Fatal(err)
+	}
+	if store["client/db"] != "fixture-password" || len(store) != 1 || strings.Contains(out.String(), "differs") {
+		t.Errorf("the password went to %v, not to the item the context reads\n%s", slices.Collect(maps.Keys(store)), out)
 	}
 }

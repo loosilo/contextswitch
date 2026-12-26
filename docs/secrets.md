@@ -16,6 +16,27 @@ It asks for the value without showing it, and adds this to the context:
 Switch to `client-a` and `DB_PASSWORD` is there. Leave, and it's gone. Without `-c`, it goes to the context
 this terminal is on.
 
+## Use a password inside an address
+
+After storing `DB_PASSWORD`, add this to the same context in `coswitch edit client-a`:
+
+```yaml
+    env:
+      DATABASE_URL: postgres://parcels:${DB_PASSWORD}@db.stg.example/parcels
+```
+
+`${secrets.DB_PASSWORD}` also reads the password, and so does `${env.DB_PASSWORD}` where the secret has
+taken the place of an inherited variable. The program gets the completed address with
+`coswitch use client-a`, `coswitch run client-a -- COMMAND`, or `coswitch take variables client-a`.
+Coswitch shows the whole address as `••••••` and keeps only the reference in the contexts file.
+
+If a reference or its keychain item is missing, the switch stops. `coswitch show client-a` and
+`coswitch doctor` name the setting and what it needs. A keychain variable also takes the place of
+a plain variable with the same name inherited from a parent context.
+
+Use keychain references in environment variables or tool settings that pass values in the environment.
+Settings that put values in files or command arguments reject keychain references.
+
 ## Bring your .env
 
 ```sh
@@ -62,9 +83,9 @@ The .env file is not changed and still holds every value in plain text. Delete i
 
 ## What is hidden
 
-Values from the keychain show as `••••••` everywhere, and so do variables named like a secret, such as
-`API_TOKEN`, and anything that refers to one. A password under another name, say inside `DATABASE_URL`, is
-shown as written unless you store it this way too.
+Values from the keychain and values made with them show as `••••••`. Coswitch also masks variables
+named like a secret, such as `API_TOKEN`, and values that refer to them. Use a keychain reference
+for a password inside an address you add by hand.
 
 [SECURITY.md](../SECURITY.md) lists every file coswitch reads and writes.
 

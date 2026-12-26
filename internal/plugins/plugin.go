@@ -130,7 +130,6 @@ type Input struct {
 	// AWSProfileBackup names the saved SSO session of a missing managed profile, when available.
 	AWSProfileBackup func(path, profile string) string
 	ContextName      string                      // empty without a named context
-	SecretContexts   map[string]string           // saved context that owns each secrets setting
 	Quiet            bool                        // only to say what a terminal has or would have: start nothing
 	Settings         map[string]string           // every setting of this terminal, ${...} already filled in
 	Terminal         string                      // a name for this terminal's own files (see TerminalFile)
@@ -138,6 +137,8 @@ type Input struct {
 	World            World
 	Secret           func(key string) bool // whether a setting's value must not be shown; nil: none is
 	Now              *Input                // the terminal's settings as they are; nil: not known
+	store            SecretStore
+	secrets          map[string]string
 }
 
 // Mask stands for a value that is not shown.

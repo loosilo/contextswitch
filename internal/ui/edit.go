@@ -429,7 +429,7 @@ func (m *editor) stage(name, value string, secret bool) {
 
 // holdsSecret says whether what is typed for a variable may be a secret: it is then not drawn, and asked
 // about. Only what is plainly none is let through: by its name, and a value that reads as an address of the
-// web, words, a path or a number.
+// web or of mail, words, a path or a number.
 func holdsSecret(name, value string) bool {
 	if value == "" {
 		return false
@@ -450,7 +450,7 @@ func holdsSecret(name, value string) bool {
 	if isFolder(value) {
 		return false
 	}
-	if knownKey.MatchString(value) || !plainValue.MatchString(value) {
+	if knownKey.MatchString(value) || !plainValue.MatchString(value) && !emailAddress(value) || mixedWord(value) {
 		return true
 	}
 	return slices.ContainsFunc(run.FindAllString(value, -1), func(s string) bool {
@@ -484,7 +484,25 @@ func isFolder(value string) bool {
 	return err == nil && info.IsDir()
 }
 
+// mixedWord says whether a value is one word with capitals, small letters and digits, as many passwords
+// are: Sunny-Day-2024. What has a space, a slash or a dot reads as words, a path or a host.
+func mixedWord(value string) bool {
+	return !strings.ContainsAny(value, " /.") && strings.IndexFunc(value, unicode.IsUpper) >= 0 &&
+		strings.IndexFunc(value, unicode.IsLower) >= 0 && strings.IndexFunc(value, unicode.IsDigit) >= 0
+}
+
+// emailAddress says whether a value is one address and nothing else, as addresses are written in a file:
+// in small letters, with a common ending and no digits among the letters of its domain. A password that
+// holds an @ and a dot, like p@ss.word or pa@ssw0rd.com, is none.
+func emailAddress(value string) bool {
+	m := address.FindStringSubmatch(value)
+	return m != nil && !slices.ContainsFunc(strings.Split(m[1], "."), func(part string) bool {
+		return strings.IndexFunc(part, unicode.IsDigit) >= 0 && strings.IndexFunc(part, unicode.IsLetter) >= 0
+	})
+}
+
 var (
+	address     = regexp.MustCompile(`^[a-z0-9._+-]{2,}@((?:[a-z0-9-]+\.)+)(?:[a-z]{2,3}|info|shop|studio|online|email|agency|example|test|local)$`)
 	secretWords = []string{"PW", "PAT", "PIN", "OTP", "SALT", "SEED", "COOKIE", "SESSION", "DSN", "WEBHOOK", "CERT", "SIGNATURE", "JWT", "BEARER"}
 	knownKey    = regexp.MustCompile(`^((sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf|whsec|pypi)[-_]|AKIA|ASIA|eyJ)`)
 	plainValue  = regexp.MustCompile(`^((https?|wss?):/{0,2}|(https?|wss?)://[\w.-]*(:\d{0,5})?(/[\w./-]*)?|[\w ./~,+-]*|[\w.-]+:\d{0,5}(/[\w./-]*)?)$`)
@@ -627,7 +645,9 @@ func (m *editor) View() tea.View {
 			if m.saved && !stored {
 				value = m.shown("env." + name)
 			}
-			if (m.saved || value != "") && (stored || holdsSecret(name, value)) {
+			// An @ is not drawn past while it is typed, though an address is plain: it may turn out a password.
+			typedAt := !m.saved && strings.Contains(value, "@")
+			if (m.saved || value != "") && (stored || typedAt || holdsSecret(name, value)) {
 				value = "••••"
 			}
 			shown = name + "=" + value

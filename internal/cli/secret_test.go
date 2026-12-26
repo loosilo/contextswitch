@@ -28,9 +28,14 @@ func TestSecretPruneHasHelp(t *testing.T) {
 
 type memorySecrets map[string]string
 
-func (s memorySecrets) Set(item, value string) error    { s[item] = value; return nil }
-func (s memorySecrets) Get(item string) (string, error) { return s[item], nil }
-func (s memorySecrets) Delete(item string) error        { delete(s, item); return nil }
+func (s memorySecrets) Set(item, value string) error { s[item] = value; return nil }
+func (s memorySecrets) Get(item string) (string, error) {
+	if value, ok := s[item]; ok {
+		return value, nil
+	}
+	return "", secret.ErrNotFound
+}
+func (s memorySecrets) Delete(item string) error { delete(s, item); return nil }
 func (s memorySecrets) Items() ([]string, error) {
 	var items []string
 	for item := range s {

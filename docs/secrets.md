@@ -19,11 +19,43 @@ this terminal is on.
 ## Bring your .env
 
 ```sh
-coswitch secret import .env -c client-a
-coswitch secret ls
+coswitch secret import .env.staging -c client-a
+coswitch use client-a
 ```
 
-`import` stores every line of the file. Once `ls` shows them, delete the file.
+`client-a` is made if you haven't made it yet. A name that is nearly one you have, such as `clinet-a`, is
+asked about first. Without `-c`, import uses the context in this terminal.
+
+The file has one `NAME=value` a line, with or without `export` and quotes. As in the shell, a `#` after a
+space starts a comment, so quote a value that holds one.
+
+An address like `https://staging.client-a.example`, a database name, a folder or a sender like
+`shop@bakery.example` is written in the context as a plain variable, so you can read it when you switch. A
+value that may be a secret
+goes to the keychain: a password, a token, an address with a password in it, or an email address under a name
+such as `SMTP_PASSWORD`. Import says which names went where and prints no values. If a name it wrote in the
+file does hold a secret, `coswitch secret set NAME -c client-a` moves it to the keychain.
+
+A line that uses another, like `SURVEY_FILE=${SURVEY_DATA}/survey.csv`, is kept as written, so your program
+gets the `${SURVEY_DATA}` and not what it stands for. In a folder written in the context you see it as
+`$${SURVEY_DATA}`, which is how coswitch writes those two characters. Import names these lines. coswitch can
+fill one itself if you write it as `SURVEY_FILE: ${env.SURVEY_DATA}/survey.csv`, or `${HOME}/logs` for
+`$HOME/logs`, in `coswitch edit client-a`, outside `secrets`. For one kept in the keychain,
+`coswitch secret set NAME -c client-a` gives the whole value.
+
+Import does not read a value that goes over several lines, such as a private key. It says which line that is
+and imports nothing. Import a copy of the file without it, then put the key alone in a file of its own:
+
+```sh
+coswitch secret set PRIVATE_KEY -c client-a < key.pem
+```
+
+Import only adds. Run it again after the file changes and it takes the new names. What the context already has
+stays as it is, even a password you have since changed. Import names each one where the file says otherwise,
+with the command that changes it. In a context that `extends` another, a value that differs from the
+inherited one becomes the context's own.
+
+The .env file is not changed and still holds every value in plain text. Delete it once nothing else reads it.
 
 ## What is hidden
 

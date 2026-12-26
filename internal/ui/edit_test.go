@@ -712,6 +712,21 @@ func TestEditStillHidesWhatOnlyLooksLikeAFolder(t *testing.T) {
 	}
 }
 
+// A password may be words with hyphens, each too short to tell: capitals, small letters and digits
+// together give it away. What a .env or a form holds that reads alike stays plain.
+func TestAWordOfCapitalsSmallLettersAndDigitsIsAskedAbout(t *testing.T) {
+	for typed, secret := range map[string]bool{
+		"ROOT=Sup3r-Secr3t-Pa55": true, "ADMIN_LOGIN=Sunny-Day-2024": true, "X=stg-yoga-room-7Qx": true,
+		"REGION=eu-west-1": false, "LANG=en_US.UTF-8": false, "HOST=Db1.internal.example": false,
+		"DATA=/Users/Teo/data2": false, "TITLE=Survey of May 2": false,
+	} {
+		name, value, _ := strings.Cut(typed, "=")
+		if got := holdsSecret(name, value); got != secret {
+			t.Errorf("%s asked about: %v", typed, got)
+		}
+	}
+}
+
 func TestEditTellsYouWhenAVariablePasteWouldLoseLines(t *testing.T) {
 	m := newEditor(EditDraft{Name: "estuary"}, editFixture{})
 	editKeys(m, "enter", "MIN_COUNT=10")
@@ -723,5 +738,45 @@ func TestEditTellsYouWhenAVariablePasteWouldLoseLines(t *testing.T) {
 	m.Update(tea.PasteMsg{Content: "A=1\nB=2"})
 	if !strings.Contains(m.View().Content, "Paste one variable at a time") || m.mode != "pick" {
 		t.Fatalf("paste into the list was not refused:\n%s", ansi.Strip(m.View().Content))
+	}
+}
+
+// A sender address is what a client rings about. It is plain when it is one address and nothing else, and
+// the name does not say otherwise.
+func TestOnlyAPlainEmailAddressUnderAnInnocentNameIsNotAskedAbout(t *testing.T) {
+	for typed, secret := range map[string]bool{
+		"MAIL_FROM=shop@bakery.example": false, "SMTP_USER=noreply@yoga-room.studio": false,
+		"ADMIN_EMAIL=first.last+shop@mail.co.uk": false, "REPLY_TO=john99@acme.com": false,
+		// The name decides first.
+		"MAIL_PASSWORD=shop@bakery.example": true, "SMTP_AUTH=shop@bakery.example": true, "API_TOKEN=shop@bakery.example": true,
+		// Passwords that hold an @ and a dot.
+		"X=p@ss.word": true, "X=P@ssw0rd.com": true, "X=Sunny@Day.com": true, "X=summer@beach.house": true,
+		"X=pa@ssw0rd.com": true, "X=pa@ss.w0rd": true, "X=se!cret@mail.com": true, "X=pa@ss@word.com": true,
+		"X=tr0ub4dor3@horse.com": true, "X=correcthorsebatterystaple@mail.com": true,
+		// More than an address.
+		"TO=a.one@x.example, b.two@x.example": true, "FROM=Shop <shop@bakery.example>": true,
+		"X=shop@bakery.example:hunter": true, "X=user@host": true,
+	} {
+		name, value, _ := strings.Cut(typed, "=")
+		if got := holdsSecret(name, value); got != secret {
+			t.Errorf("%s asked about: %v", typed, got)
+		}
+	}
+}
+
+// While it is typed, what follows an @ may still turn out a password: it is not drawn until it is in.
+func TestAnAddressIsSavedPlainAndNotDrawnHalfTyped(t *testing.T) {
+	m := newEditor(EditDraft{Name: "bakery"}, nil)
+	editKeys(m, "enter", "MAIL_FROM=")
+	for _, c := range "pa@ss.word!" {
+		editKeys(m, string(c))
+		if strings.Contains(m.View().Content, "pa@") {
+			t.Fatalf("drawn at %q", m.input)
+		}
+	}
+	m = newEditor(EditDraft{Name: "bakery"}, nil)
+	editKeys(m, "enter", "MAIL_FROM=shop@bakery.example", "enter")
+	if m.mode == "secret" || m.draft.Changes["env.MAIL_FROM"] != "shop@bakery.example" {
+		t.Fatalf("mode %q, changes %v", m.mode, m.draft.Changes)
 	}
 }

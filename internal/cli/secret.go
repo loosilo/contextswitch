@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -72,25 +71,16 @@ an item for NAME, that item gets the new value.`,
 
 	imp := &cobra.Command{
 		Use:   "import FILE",
-		Short: "Move every value of a .env file into the keychain",
-		Long: `Store each NAME=value line of a .env file as a secret of the context. The file
-is not changed: delete it once you have checked the result.`,
+		Short: "Make or fill a context from a .env file",
+		Long: `Read the NAME=value lines of a .env file into a context, which is made if there
+is none of that name. A value that may be a secret goes to the keychain, the
+rest are written in the config. Import only adds: what the context already has
+stays, and it names what the file says otherwise. Without -c, this terminal's
+context. The .env file is not changed.`,
 		Example: "  coswitch secret import .env -c acme-dev",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, store, err := a.secretTarget(context)
-			if err != nil {
-				return err
-			}
-			pairs, err := readDotenv(args[0])
-			if err != nil {
-				return err
-			}
-			if err := a.storeSecrets(ctx, store, pairs); err != nil {
-				return err
-			}
-			fmt.Fprintf(a.stderr, "%s still has the values in plain text; delete it when you are done: rm %s\n", args[0], args[0])
-			return nil
+			return a.importEnv(args[0], context)
 		},
 	}
 
@@ -338,37 +328,6 @@ func readSecret(prompt string) (string, error) {
 		return "", err
 	}
 	return strings.TrimRight(string(b), "\r\n"), nil
-}
-
-// readDotenv reads NAME=value lines, with optional export and quotes.
-func readDotenv(path string) ([][2]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var out [][2]string
-	sc := bufio.NewScanner(f)
-	n := 0
-	for sc.Scan() {
-		n++
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || line[0] == '#' {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		k, v, ok := strings.Cut(line, "=")
-		k = strings.TrimSpace(k)
-		if !ok || !plugins.IsVariable(k) {
-			return nil, fmt.Errorf("%s:%d: not NAME=value", path, n)
-		}
-		v = strings.TrimSpace(v)
-		if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
-			v = v[1 : len(v)-1]
-		}
-		out = append(out, [2]string{k, v})
-	}
-	return out, sc.Err()
 }
 
 func (a *app) secretError(err error) error {

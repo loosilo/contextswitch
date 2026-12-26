@@ -342,3 +342,14 @@ func TestDoctorStartsNothingAKubeconfigNamesByPath(t *testing.T) {
 		}
 	}
 }
+
+func TestAMissingNameSaysHowToMakeIt(t *testing.T) {
+	a := emptyApp(t, &bytes.Buffer{}, t.TempDir())
+	addContext(a, "orchard", config.Settings{"env.APP_ENV": "dev"}, "")
+	for _, typed := range []string{"yoga", "orchad"} {
+		_, err := a.findContext(typed)
+		if err == nil || !strings.Contains(err.Error(), "to create it, run `coswitch` and press +, or run `coswitch edit`") {
+			t.Errorf("%s: %v", typed, err)
+		}
+	}
+}

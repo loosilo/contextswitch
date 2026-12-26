@@ -246,7 +246,8 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.stage(name, "", false)
 					break
 				}
-				if k != "tab" && !holdsSecret(name, value) && m.draft.Values["secrets."+name] == "" {
+				// A line made with a password holds none itself: the contexts file keeps it as the line.
+				if k != "tab" && (madeLine(name, value) || !holdsSecret(name, value)) && m.draft.Values["secrets."+name] == "" {
 					m.stage(name, value, false)
 					break
 				}
@@ -473,6 +474,9 @@ func otherHint(name, other string, stored bool) string {
 	}
 	return other + " is a different variable. Press esc to choose or add it."
 }
+
+// madeLine says whether a value is made with others and holds no secret of its own.
+func madeLine(name, value string) bool { return Refers(name, value) && NoSecretBeside(value) }
 
 // stage takes a variable's new value into the draft, as a secret or as plain text.
 func (m *editor) stage(name, value string, secret bool) {
@@ -770,7 +774,7 @@ func (m *editor) View() tea.View {
 			}
 			// An @ is not drawn past while it is typed, though an address is plain: it may turn out a password.
 			typedAt := !m.saved && strings.Contains(value, "@")
-			if other != "" || (m.saved || value != "") && (stored || typedAt || holdsSecret(name, value)) {
+			if other != "" || (m.saved || value != "") && (stored || !madeLine(name, value) && (typedAt || holdsSecret(name, value))) {
 				value = "••••"
 			}
 			shown = name + "=" + value

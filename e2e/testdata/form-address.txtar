@@ -1,0 +1,101 @@
+# An address made with a password, typed into the form, is kept as its line in the contexts file, and the
+# program gets it with the password in it. A password written out in it is still a secret.
+[!keychain] skip 'needs an isolated keychain or Secret Service'
+env TERMINAL_COLUMNS=80
+terminal zsh setup.sh
+cp home/.config/coswitch/config.yaml before.yaml
+
+# The password is in the keychain.
+terminal -tty zsh there.sh 'quayside' '=e' 'enter fill' '={enter}' 'delete remove' '=NEW_URL=postgres://u:${DB_PASSWORD}@h/x' 'enter next' '={enter}' 'enter add' '={down}{enter}'
+! stdout 'Keep this value secret'
+stdout '^== the program has the whole address$'
+! stdout 'zz-'
+grep 'NEW_URL: postgres://u:\$\{DB_PASSWORD\}@h/x' home/.config/coswitch/config.yaml
+! grep 'zz-' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+
+# Kept secret on purpose, it is stored with the password filled in: the keychain fills nothing in itself.
+terminal -tty bash there.sh 'quayside' '=e' 'enter fill' '={enter}' 'delete remove' '=NEW_URL=postgres://u:${DB_PASSWORD}@h/x' 'enter next' '={tab}' 'Keep this value secret' '={enter}' 'enter add' '={down}{enter}'
+stdout 'Stored NEW_URL with \$\{\.\.\.\} filled in'
+stdout '^== the program has the whole address$'
+! stdout 'zz-'
+! grep 'zz-|postgres' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+
+# A password written out is a secret, a ${...} beside it or not.
+terminal -tty zsh written.sh 'quayside' '=e' 'enter fill' '={enter}' 'delete remove' '=NEW_URL=postgres://u:zz-written@${DB_HOST}/x' 'enter next' '={enter}' 'Keep this value secret' '={enter}' 'enter add' '={down}{enter}'
+! stdout 'zz-'
+stdout '^== the program has the whole address$'
+! grep 'zz-' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+
+# A variable of the context is named the way the contexts file reads it.
+terminal -tty zsh host.sh 'quayside' '=e' 'enter fill' '={enter}' 'delete remove' '=NEW_URL=https://${DB_HOST}/v1' 'enter next' '={enter}' 'enter add' '={down}{enter}'
+! stdout 'Keep this value secret'
+stdout '^== the program has the whole address$'
+grep 'NEW_URL: https://\$\{env\.DB_HOST\}/v1' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+
+# The password is set nowhere: the form says the one thing to do, and it is enough.
+terminal -tty zsh missing.sh 'lantern' '=e' 'enter fill' '={enter}' 'delete remove' '=NEW_URL=postgres://u:${DB_PASSWORD}@h/x' 'enter next' '={enter}' 'enter add' '={down}{enter}'
+stdout 'NEW_URL uses \$\{DB_PASSWORD\}, which lantern does not set\. Set it first:'
+stdout '  coswitch secret set DB_PASSWORD -c lantern'
+stdout 'Then switch to it with `coswitch use lantern`\.'
+! stdout 'which is not set'
+stdout '^== the advice was enough$'
+! stdout 'zz-'
+cp before.yaml home/.config/coswitch/config.yaml
+
+# The context names a password its keychain does not have, as on a new machine.
+terminal -tty zsh saltmarsh.sh 'saltmarsh' '=e' 'enter fill' '={enter}' 'delete remove' '=NEW_URL=postgres://u:${DB_PASSWORD}@h/x' 'enter next' '={enter}' 'enter add' '={down}{enter}'
+stdout 'NEW_URL uses \$\{DB_PASSWORD\}, which saltmarsh keeps in the\s+keychain,\s+but\s+it\s+is\s+not\s+there\.'
+stdout '  coswitch secret set DB_PASSWORD -c saltmarsh'
+stdout '^== the advice was enough$'
+! stdout 'zz-'
+
+-- setup.sh --
+printf '%s\n' zz-quayside-password | coswitch secret set DB_PASSWORD -c quayside
+-- there.sh --
+coswitch use quayside >/dev/null 2>&1 || exit
+coswitch || exit
+echo
+[ "$NEW_URL" = 'postgres://u:zz-quayside-password@h/x' ] && echo '== the program has the whole address'
+-- written.sh --
+coswitch use quayside >/dev/null 2>&1 || exit
+coswitch || exit
+echo
+[ "$NEW_URL" = 'postgres://u:zz-written@db.example/x' ] && echo '== the program has the whole address'
+-- host.sh --
+coswitch use quayside >/dev/null 2>&1 || exit
+coswitch || exit
+echo
+[ "$NEW_URL" = 'https://db.example/v1' ] && echo '== the program has the whole address'
+-- missing.sh --
+coswitch use lantern >/dev/null 2>&1 || exit
+coswitch || exit
+echo
+printf '%s\n' zz-lantern-password | coswitch secret set DB_PASSWORD -c lantern
+coswitch use lantern >/dev/null 2>&1 || exit
+[ "$NEW_URL" = 'postgres://u:zz-lantern-password@h/x' ] && echo '== the advice was enough'
+-- saltmarsh.sh --
+coswitch use saltmarsh >/dev/null 2>&1 || exit
+cat >> "$HOME/.config/coswitch/config.yaml" <<'YAML'
+    secrets:
+      DB_PASSWORD: saltmarsh/DB_PASSWORD
+YAML
+coswitch || exit
+echo
+printf '%s\n' zz-new-password | coswitch secret set DB_PASSWORD -c saltmarsh
+coswitch use saltmarsh >/dev/null 2>&1 || exit
+[ "$NEW_URL" = 'postgres://u:zz-new-password@h/x' ] && echo '== the advice was enough'
+-- home/.config/coswitch/config.yaml --
+contexts:
+  quayside:
+    env:
+      DB_HOST: db.example
+  lantern:
+    env:
+      PENV: lantern
+  saltmarsh:
+    env:
+      PENV: saltmarsh

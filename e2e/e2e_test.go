@@ -231,7 +231,7 @@ func bounded(cmd *exec.Cmd, limit time.Duration) ([]byte, int, error) {
 }
 
 // arrows are the keys a script names in braces in what it types: what a terminal sends for them.
-var arrows = strings.NewReplacer("{up}", "\x1b[A", "{down}", "\x1b[B", "{right}", "\x1b[C", "{left}", "\x1b[D", "{esc}", "\x1b", "{enter}", "\r")
+var arrows = strings.NewReplacer("{up}", "\x1b[A", "{down}", "\x1b[B", "{right}", "\x1b[C", "{left}", "\x1b[D", "{esc}", "\x1b", "{enter}", "\r", "{tab}", "\t")
 
 var escapes = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]|\r`)
 

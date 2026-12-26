@@ -6,13 +6,27 @@
 
 | Key | |
 | --- | --- |
-| `1`–`5` | one of the contexts shown: all of them when they are few, else those you used last |
+| `1`–`5` | switch to the context with that number |
+| `Tab`, then `a`–`e` | switch to one you used lately that has no number |
 | `/` | find any, from a few letters |
 | `l` | switch one lane alone |
 | `r` | put a changed lane back |
 | `s` | save a mix as a new context |
 | `+` and `e` | make one, change one |
 | `?` | every key |
+
+A number stays with its context. Whatever you switch to, in any terminal, and whatever you add, `1` opens what
+it opened yesterday, and the context you are on keeps its number too.
+
+With five contexts or fewer, each has one. With more, the first ones you switch to get the numbers and keep
+them, even one you open only once. When several are waiting for a number as Here opens, the most used go first.
+`Tab` and `/` reach the rest.
+
+If you remove a context from the file, or rename it there, its number goes to the next context that needs one.
+The first time you press it, Here says whose it was and waits for you to press it again.
+
+Numbers are remembered on this machine, for each config file. To have them handed out afresh, delete
+`~/.local/state/coswitch/here-numbers`.
 
 In the form that `+` and `e` open, type `NAME=value`, press Enter, and type the next one.
 

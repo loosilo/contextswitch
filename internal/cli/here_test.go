@@ -335,7 +335,7 @@ func TestHereListsTheContextsUsedLastThenEveryOtherOneAndMarksProduction(t *test
 	if err := os.WriteFile(w.a.historyPath(), []byte(history), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	recent, all := (&hereData{a: w.a}).Contexts()
+	recent, all := (&hereData{a: w.a}).contexts()
 	names := func(list []ui.HereContext) string {
 		var out []string
 		for _, c := range list {
@@ -343,8 +343,8 @@ func TestHereListsTheContextsUsedLastThenEveryOtherOneAndMarksProduction(t *test
 		}
 		return strings.Join(out, " ")
 	}
-	if got := names(recent); got != "ledger checkout-prod checkout-staging" {
-		t.Errorf("recent = %q: last used first, each once, never this terminal's own context or one that is gone, and the few others after them", got)
+	if got := names(recent); got != "ledger checkout-prod" {
+		t.Errorf("recent = %q: last used first, each once, never this terminal's own context or one that is gone", got)
 	}
 	if got := names(all); got != "ledger checkout-prod checkout-staging docs" {
 		t.Errorf("all = %q", got)

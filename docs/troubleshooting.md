@@ -247,16 +247,12 @@ Your contexts, keychain secrets and switch history stay where they are. In 0.2.1
 goes back to its usual appearance. `coswitch use`, `back` and `off` still work. To come forward again, run
 the [Update](#update) command.
 
-If a new terminal says `unknown flag: --prompt`, your startup file has `init zsh --prompt` or
-`init bash --prompt`, which only an early 0.3.0 build wrote. In that line, put `COSWITCH_INIT=prompt `
-before `coswitch` and take `--prompt` away.
-
 ### What an older version reads differently
 
 0.2.1 and earlier read some contexts differently. Check these before you run your programs. Each change
 still works once you have come forward again.
 
-- 0.1.0 also refuses a file with variables directly under a context name. Move them under `env:`.
+- 0.1.0 refuses a file with variables directly under a context name. Move them under `env:`.
 - `T: ~/data/estuary` reaches your program with the `~` still in it. Write the full path, for example
   `T: /Users/ada/data/estuary`.
 - A context that sets a plain `DB_PASSWORD` gets the keychain password of the one it `extends` instead.

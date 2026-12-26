@@ -44,8 +44,9 @@ To update: coswitch use hospital
 ```
 
 A password is never shown: the line reads `keychain now has another`. Nothing switches until you run the
-command. What you changed in this terminal with `set`, `l` or `take` is still shown as your own change, and
-the command keeps it.
+command; only `coswitch set` brings the context's other changes along with yours, and says so. What you
+changed in this terminal with `set`, `l` or `take` is still shown as your own change, and the command keeps
+it.
 
 ## Commands you'll type
 

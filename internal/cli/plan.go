@@ -142,7 +142,7 @@ func (a *app) blame(f terminal.Frame, raw config.Settings, plugin string, err er
 func (a *app) resolveSettings(f terminal.Frame, raw config.Settings, base func(string) (string, bool), quiet bool) (*plugins.Input, error) {
 	in := &plugins.Input{
 		ContextName: f.Context, World: a.world, Base: base, Quiet: quiet,
-		Owner:  func(key string) string { return a.owner(f, key) },
+		Owner:  func(key string) string { return a.secretOwner(f, key) },
 		Secret: func(key string) bool { return a.sensitive(raw, key) },
 	}
 	for _, key := range sortedKeys(raw) {
@@ -251,6 +251,20 @@ func (a *app) owner(f terminal.Frame, key string) string {
 		context = c.Extends
 	}
 	return ""
+}
+
+// secretOwner is the context to run `secret set` on to fill the item of key for frame f: the one whose
+// entry holds it, unless that entry names another item in each context that has it.
+func (a *app) secretOwner(f terminal.Frame, key string) string {
+	owner := a.owner(f, key)
+	if c := a.cfg.Contexts[owner]; c == nil || !strings.Contains(c.Settings[key], "${") {
+		return owner
+	}
+	if _, here := f.Set[key]; here { // a lane taken from another context
+		_, from := f.LaneSource(terminal.LaneOfSetting(key))
+		return from
+	}
+	return f.Context
 }
 
 func inContext(context string, err error) error {

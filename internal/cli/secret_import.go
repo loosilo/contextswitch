@@ -656,7 +656,7 @@ func (a *app) sayAbsent(im *envImport) {
 		if len(lines) > 1 {
 			verb = " use "
 		}
-		owner := cmp.Or(a.owner(terminal.Frame{Context: im.context}, "secrets."+name), im.context)
+		owner := cmp.Or(a.secretOwner(terminal.Frame{Context: im.context}, "secrets."+name), im.context)
 		fmt.Fprintln(a.stderr, a.fit(fmt.Sprintf("%s%s${%s}, which %s keeps in the keychain, but it is not there. Set it first:",
 			strings.Join(lines, ", "), verb, name, owner)))
 		// Not wrapped: a command is there to be copied.

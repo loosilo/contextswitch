@@ -82,6 +82,9 @@ Every release of coswitch, newest first. The format follows
 - Importing `DATABASE_URL=postgres://app:${DB_PASSWORD}@host/app` gives your program the password, where
   before it got the `${DB_PASSWORD}` as text. If the password is nowhere, import gives the command that
   stores it.
+- `secret set`, `ls`, `rm` and `prune` fill in an item name like `${context}/db`, as a switch does. Before,
+  `set` stored the value under the name as written, where nothing read it. `rm` keeps such an item while another
+  context reads it.
 - A broken reference in a lane you `take` is blamed on the context it comes from, not the one you are on.
 - A second copy of coswitch on your `PATH`, such as `coswitch-old`, is no longer run as a plugin, which
   made every command slow.

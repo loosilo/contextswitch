@@ -1,0 +1,62 @@
+# A use that moves nobody and changes nothing is no step for back: after `use bikes` twice, one back is
+# on the context before it. A use that moved the terminal, or changed a setting, is a step.
+terminal zsh again.sh
+stdout '^== twice bakery$'
+stdout '^== empty off$'
+stdout '^== moved bikes '$WORK'/home/work/notes$'
+stdout '^== changed bikes unset$'
+# What an expiring context says it goes back to is what it goes back to.
+terminal bash expiring.sh
+stdout -count=2 '^bikes-live expires in 1h; this terminal then goes back to bakery\.$'
+stdout '^== expired bakery$'
+# Also when the repeat moved the terminal and so is a step for back: an expiry goes where the note said.
+terminal zsh moved.sh
+stdout '^bikes-live expires in 1h; this terminal then goes back to bakery\.$'
+stdout '^bikes-live expired; back to bakery\.$'
+stdout '^== expired bakery$'
+
+-- again.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== twice $COSWITCH_CONTEXT"
+coswitch back >/dev/null 2>&1
+echo "== empty ${COSWITCH_CONTEXT:-off}"
+coswitch use bikes >/dev/null 2>&1
+cd ~/work/notes
+coswitch use bikes >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== moved $COSWITCH_CONTEXT $PWD"
+coswitch use bikes EXTRA=on >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== changed $COSWITCH_CONTEXT ${EXTRA:-unset}"
+
+-- expiring.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes-live
+coswitch use bikes-live
+COSWITCH_EXPIRES=1
+_coswitch_expire >/dev/null 2>&1
+echo "== expired $COSWITCH_CONTEXT"
+
+-- moved.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes-live >/dev/null 2>&1
+cd ~/work/notes
+coswitch use bikes-live
+COSWITCH_EXPIRES=1
+_coswitch_expire
+echo "== expired $COSWITCH_CONTEXT"
+
+-- home/work/bakery/.keep --
+-- home/work/bikes/.keep --
+-- home/work/notes/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery: {folder: ~/work/bakery, SHOP: bakery}
+  bikes: {folder: ~/work/bikes, SHOP: bikes}
+  bikes-live: {extends: bikes, expires: 1h}

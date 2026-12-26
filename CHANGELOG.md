@@ -6,6 +6,16 @@ Every release of coswitch, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A number on Here means the same context every time, whatever you switched to meanwhile and in every
+  terminal. Before, the list put the context used last first, so every switch renumbered it. The context you
+  are on has its number too.
+- With more than five contexts, the first ones you switch to get the numbers, the most used first, and keep
+  them. Tab, then a letter, reaches others you used lately.
+- A number whose context you removed or renamed says whose it was the first time you press it, and switches on
+  the second.
+
 ### Fixed
 
 - `coswitch back` and `coswitch off` take you back to the folder you were in, not only the settings, so

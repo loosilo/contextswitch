@@ -4,13 +4,13 @@
 # them (a TYPED that starts with =).
 
 # a number key on production opens its confirm; Escape leaves it, and the terminal is as it was
-terminal -tty zsh key.sh 'find' '=1' 'Why are you switching?' '={esc}' 'find' '=q'
+terminal -tty zsh key.sh 'find' '=3' 'Why are you switching?' '={esc}' 'find' '=q'
 stdout 'Why are you switching\?'
 stdout '^== left rc=2 context=acme-dev env=dev$'
 ! stdout 'Switched to'
 
 # the reason switches, and is kept in history
-terminal -tty zsh why.sh 'find' '=1' 'Why are you switching?' 'rotating a key'
+terminal -tty zsh why.sh 'find' '=3' 'Why are you switching?' 'rotating a key'
 stdout 'Switched to acme-prod  production$'
 stdout '^  APP_ENV +prod +was dev$'
 ! stdout 'env\.APP_ENV|as before coswitch|\.yaml'

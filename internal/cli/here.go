@@ -305,7 +305,7 @@ func (d *hereData) LaneChoices(lane string) []ui.HereContext {
 	part, key := a.lanePart(lane), a.leading(lane)
 	now := a.rawSettings(a.state.Frame)
 	var out []ui.HereContext
-	_, all := d.Contexts()
+	_, all := d.contexts()
 	for _, c := range all {
 		ctx, raw, err := a.cfg.Resolve(c.Name)
 		if err != nil || !slices.ContainsFunc(sortedKeys(raw), func(k string) bool { return terminal.LaneOfSetting(k) == lane && raw[k] != "" }) {
@@ -365,11 +365,33 @@ func (d *hereData) CheckName(name string) string {
 	return ""
 }
 
-// hereKeys is how many contexts have a number key.
-const hereKeys = 5
+// Contexts lists the contexts used last that have no number key, and every context with its key.
+func (d *hereData) Contexts() (recent, all []ui.HereContext, numbersUnavailable bool) {
+	last, all := d.contexts()
+	numbers, was, err := d.a.hereNumbers()
+	if err != nil {
+		d.a.tell(err)
+		numbersUnavailable = true
+	}
+	for i := range all {
+		all[i].Number = numbers[all[i].Name]
+		all[i].Was = was[all[i].Number]
+	}
+	for _, c := range last {
+		if numbers[c.Name] == 0 && len(recent) < ui.HereNumberKeys {
+			recent = append(recent, c)
+		}
+	}
+	return recent, all, numbersUnavailable
+}
 
-// Contexts lists the contexts used last, then every context.
-func (d *hereData) Contexts() (recent, all []ui.HereContext) {
+// Keep records that the person has been told whose a number key now is.
+func (d *hereData) Keep(number int) {
+	_ = d.a.keepHereNumber(number) // the screen is up: a save that fails only means being told again
+}
+
+// contexts lists the contexts used last, then every context, with the five used last first.
+func (d *hereData) contexts() (recent, all []ui.HereContext) {
 	a := d.a
 	byName := map[string]ui.HereContext{}
 	for _, n := range a.cfg.Order {
@@ -387,20 +409,15 @@ func (d *hereData) Contexts() (recent, all []ui.HereContext) {
 		byName[n] = c
 	}
 	for _, n := range a.recentContexts() {
-		if c, ok := byName[n]; ok && n != a.state.Context && len(recent) < hereKeys {
+		if c, ok := byName[n]; ok && n != a.state.Context {
 			recent = append(recent, c)
 		}
 	}
-	all = append(all, recent...)
+	all = append(all, recent[:min(len(recent), ui.HereNumberKeys)]...)
 	for _, n := range slices.Sorted(maps.Keys(byName)) {
-		if !slices.ContainsFunc(recent, func(c ui.HereContext) bool { return c.Name == n }) {
+		if !slices.ContainsFunc(all, func(c ui.HereContext) bool { return c.Name == n }) {
 			all = append(all, byName[n])
 		}
-	}
-	// With few contexts they are all a key away, those never used here too.
-	others := slices.DeleteFunc(slices.Clone(all), func(c ui.HereContext) bool { return c.Name == a.state.Context })
-	if len(others) <= hereKeys {
-		recent = others
 	}
 	return recent, all
 }

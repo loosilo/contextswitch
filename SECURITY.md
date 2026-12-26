@@ -55,7 +55,7 @@ coswitch writes:
 - the directory `~/.aws/cli/cache`, created empty on `discover` if missing, for the AWS CLI's
   credential cache
 - in `~/.local/state/coswitch/`: one kubeconfig per terminal, the history of switches, the backups,
-  and empty markers for tips shown once
+  empty markers for tips shown once, and, on Here, which context each number key means
 - keychain items, added by `secret set`, `secret import` and Here's form, and deleted by `secret rm`,
   `secret prune`, and when a change you saved or accepted leaves no context naming one. On macOS values
   reach `security` on stdin, and on Linux `secret-tool` too, so they never show in the process list.

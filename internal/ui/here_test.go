@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,17 +24,19 @@ func (f hereFixture) Terminal() HereTerminal {
 }
 
 var hereContexts = []HereContext{
-	{Name: "checkout-prod", Production: true, Search: "payments-prod ReadOnly"},
-	{Name: "ledger", Search: "ledger-dev Developer"},
-	{Name: "local"},
+	{Name: "checkout-prod", Number: 1, Production: true, Search: "payments-prod ReadOnly"},
+	{Name: "ledger", Number: 2, Search: "ledger-dev Developer"},
+	{Name: "local", Number: 3},
 	{Name: "data-lake-dev"},
 }
 
-func (hereFixture) Contexts() (recent, all []HereContext) {
+func (hereFixture) Contexts() (recent, all []HereContext, numbersUnavailable bool) {
 	all = append([]HereContext{}, hereContexts...)
 	all = append(all, HereContext{Name: "billing-prod", Production: true}, HereContext{Name: "zeta"})
-	return hereContexts[:3], all
+	return hereContexts[:3], all, false
 }
+
+func (hereFixture) Keep(int) {}
 
 func (hereFixture) Bring(name string) HereTerminal {
 	switch name {
@@ -75,6 +78,8 @@ func key(m *here, keys ...string) {
 			msg = tea.KeyPressMsg{Code: tea.KeyUp}
 		case "backspace":
 			msg = tea.KeyPressMsg{Code: tea.KeyBackspace}
+		case "tab":
+			msg = tea.KeyPressMsg{Code: tea.KeyTab}
 		default:
 			msg = tea.KeyPressMsg{Text: k, Code: []rune(k)[0]}
 		}
@@ -96,6 +101,105 @@ func TestANumberKeySwitchesToAnOrdinaryContext(t *testing.T) {
 	key(m, "2")
 	if m.result != (HereResult{Action: "use", Context: "ledger"}) {
 		t.Fatalf("result = %+v", m.result)
+	}
+}
+
+// movedNumber is a screen whose key 2 belonged to another context.
+type movedNumber struct {
+	hereFixture
+	kept *[]int
+}
+
+func (d movedNumber) Contexts() (recent, all []HereContext, numbersUnavailable bool) {
+	recent, all, _ = d.hereFixture.Contexts()
+	all[1].Was = "books"
+	return recent, all, false
+}
+
+func (d movedNumber) Keep(number int) { *d.kept = append(*d.kept, number) }
+
+func TestANumberThatWasAnotherContextsSaysSoBeforeItSwitches(t *testing.T) {
+	var kept []int
+	m := newTestHere(60, movedNumber{kept: &kept})
+	key(m, "2")
+	if got := screen(m); m.result.Action != "" || !strings.Contains(got, "2 was books. Press 2 again for ledger.") || len(kept) != 0 {
+		t.Fatalf("switched, or did not say: %+v\n%s", m.result, got)
+	}
+	// Another key is not the second press.
+	key(m, "?", "esc", "2")
+	if m.result.Action != "" {
+		t.Fatalf("switched after another key: %+v", m.result)
+	}
+	key(m, "2")
+	if m.result.Action != HereActionUse || m.result.Context != "ledger" || !slices.Equal(kept, []int{2}) {
+		t.Fatalf("result = %+v, kept = %v", m.result, kept)
+	}
+}
+
+// crowded is a moved number on a screen with more to show than it has rows for: many variables and
+// long names.
+type crowded struct{ movedNumber }
+
+const longName = "allotment-and-orchard-%02d" // 24 cells and more
+
+func (d crowded) Terminal() HereTerminal {
+	t := HereTerminal{Name: fmt.Sprintf(longName, 1)}
+	for i := range 15 {
+		t.Lanes = append(t.Lanes, HereLane{Label: fmt.Sprintf("VARIABLE_%02d", i), Value: "on", Check: true})
+	}
+	return t
+}
+
+func (d crowded) Contexts() (recent, all []HereContext, numbersUnavailable bool) {
+	for i := 1; i <= HereNumberKeys; i++ {
+		all = append(all, HereContext{Name: fmt.Sprintf(longName, i), Number: i})
+	}
+	all[1].Was = "books"
+	return nil, all, false
+}
+
+func TestTheNoteOfAMovedNumberIsDrawnBeforeASecondPressSwitches(t *testing.T) {
+	var kept []int
+	for _, data := range []HereData{movedNumber{kept: &kept}, crowded{movedNumber{kept: &kept}}} {
+		for _, size := range [][2]int{{80, 10}, {80, 12}, {80, 14}, {60, 24}, {80, 24}, {100, 24}, {40, 8}} {
+			m := newTestHere(size[0], data)
+			m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+			key(m, "2")
+			said := strings.Join(strings.Fields(screen(m)), " ")
+			if !strings.Contains(said, "2 was books. Press 2 again for ") || m.result.Action != "" {
+				t.Errorf("%T at %v: the note is not drawn:\n%s", data, size, screen(m))
+			}
+			if lines := m.lines(); len(lines) != size[1] || !strings.Contains(ansi.Strip(lines[len(lines)-1]), "find") {
+				t.Errorf("%T at %v: %d lines, or the keys are gone:\n%s", data, size, len(lines), screen(m))
+			}
+			if key(m, "2"); m.result.Action != HereActionUse {
+				t.Errorf("%T at %v: the second press did not switch", data, size)
+			}
+		}
+		// Where even the note cannot be drawn, the number goes nowhere.
+		kept = nil
+		m := newTestHere(30, data)
+		m.Update(tea.WindowSizeMsg{Width: 30, Height: 2})
+		key(m, "2", "2", "2")
+		if m.result.Action != "" || len(kept) != 0 {
+			t.Errorf("%T: switched unsaid: %+v", data, m.result)
+		}
+	}
+}
+
+func TestRecentLetterStillAsksBeforeSwitchingToProduction(t *testing.T) {
+	m := newTestHere(60, hereFixture{})
+	key(m, "tab")
+	if got := screen(m); !strings.Contains(got, "a checkout-prod !") {
+		t.Fatalf("recent production context is not marked:\n%s", got)
+	}
+	key(m, "a")
+	if got := screen(m); !strings.Contains(got, "Why are you switching?") || m.result.Action != "" {
+		t.Fatalf("recent production context did not ask before switching:\n%s", got)
+	}
+	key(m, "esc")
+	if got := screen(m); !strings.Contains(got, "a checkout-prod !") || m.result.Action != "" {
+		t.Fatalf("cancel did not return to recent contexts:\n%s", got)
 	}
 }
 
@@ -318,15 +422,16 @@ func TestProductionIsToldInWordsAsWellAsColour(t *testing.T) {
 
 type empty struct{}
 
-func (empty) Lanes() []HereLane                          { return nil }
-func (empty) Import() string                             { return "import from AWS" }
-func (empty) Terminal() HereTerminal                     { return HereTerminal{} }
-func (empty) Contexts() (recent, all []HereContext)      { return nil, nil }
-func (empty) Bring(string) HereTerminal                  { return HereTerminal{} }
-func (empty) LaneChoices(string) []HereContext           { return nil }
-func (empty) Typed(string, string) (HereContext, bool)   { return HereContext{}, false }
-func (empty) BringLane(string, HereContext) HereTerminal { return HereTerminal{} }
-func (empty) CheckName(string) string                    { return "" }
+func (empty) Lanes() []HereLane                                              { return nil }
+func (empty) Keep(int)                                                       {}
+func (empty) Import() string                                                 { return "import from AWS" }
+func (empty) Terminal() HereTerminal                                         { return HereTerminal{} }
+func (empty) Contexts() (recent, all []HereContext, numbersUnavailable bool) { return nil, nil, false }
+func (empty) Bring(string) HereTerminal                                      { return HereTerminal{} }
+func (empty) LaneChoices(string) []HereContext                               { return nil }
+func (empty) Typed(string, string) (HereContext, bool)                       { return HereContext{}, false }
+func (empty) BringLane(string, HereContext) HereTerminal                     { return HereTerminal{} }
+func (empty) CheckName(string) string                                        { return "" }
 
 func TestTheHeaderCountsOneContextAsAContext(t *testing.T) {
 	m := newHere(oneContextData{}, "")
@@ -343,8 +448,8 @@ func TestTheHeaderCountsOneContextAsAContext(t *testing.T) {
 
 type oneContextData struct{ hereFixture }
 
-func (oneContextData) Contexts() (recent, all []HereContext) {
-	return nil, []HereContext{{Name: "checkout-staging"}}
+func (oneContextData) Contexts() (recent, all []HereContext, numbersUnavailable bool) {
+	return nil, []HereContext{{Name: "checkout-staging", Number: 1}}, false
 }
 
 func TestWithNoContextsItSaysWhatAContextIsAndOffersNewAndImport(t *testing.T) {
@@ -398,8 +503,8 @@ func TestFindRanksWholeWordsBeforeStartsBeforeTheMiddleOfAWord(t *testing.T) {
 
 type rankFixture struct{ hereFixture }
 
-func (rankFixture) Contexts() (recent, all []HereContext) {
-	return nil, []HereContext{{Name: "payments-nonprod"}, {Name: "payments-production"}, {Name: "payments-prod"}}
+func (rankFixture) Contexts() (recent, all []HereContext, numbersUnavailable bool) {
+	return nil, []HereContext{{Name: "payments-nonprod"}, {Name: "payments-production"}, {Name: "payments-prod"}}, false
 }
 
 func TestAnyTerminalSizeDrawsWithoutFailing(t *testing.T) {

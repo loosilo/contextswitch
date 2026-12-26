@@ -6,7 +6,7 @@ stdout '^== back bakery '$WORK'/home/work/bikes-notes bakery$'
 stdout '^  folder stays ~/work/bikes-notes, not bakery''s ~/work/bakery$'
 stdout '^== off off '$WORK'/home/work/bikes-notes$'
 stdout '^  folder stays ~/work/bikes-notes, not back to ~/work/inbox$'
-! stdout '^  ~ cd '
+! stdout '^  folder  '
 terminal bash already.sh
 stdout '^== back bakery '$WORK'/home/work/bikes$'
 stdout '^  folder stays ~/work/bikes, not bakery''s ~/work/bakery$'
@@ -17,7 +17,7 @@ stdout '^== back bakery '$WORK'/home/work/bakery$'
 -- left.sh --
 set -e
 cd ~/work/inbox
-coswitch use bakery
+coswitch use bakery >/dev/null 2>&1
 coswitch use bikes >/dev/null 2>&1
 cd ~/work/bikes-notes
 coswitch back

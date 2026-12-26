@@ -2,13 +2,13 @@
 # is on: the folder, or the subfolder of it, and the git address together. It is said like any other change.
 terminal zsh back.sh
 stdout '^== bakery '$WORK'/home/work/bakery baker@bakery.example$'
-stdout '^  ~ cd ~/work/bakery \(was ~/work/bikes\)'
+stdout '^  folder     ~/work/bakery  was ~/work/bikes$'
 terminal bash back.sh
 stdout '^== bakery '$WORK'/home/work/bakery baker@bakery.example$'
 # From a subfolder to a subfolder.
 terminal zsh deeper.sh
 stdout '^== '$WORK'/home/work/bakery/orders$'
-stdout '^  ~ cd ~/work/bakery/orders \(was ~/work/bikes/repairs\)'
+stdout '^  folder     ~/work/bakery/orders  was ~/work/bikes/repairs$'
 # Each back undoes one switch, down to where the terminal started.
 terminal bash twice.sh
 stdout '^== bakery '$WORK'/home/work/bakery$'

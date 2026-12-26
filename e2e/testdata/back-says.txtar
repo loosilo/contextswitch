@@ -1,0 +1,61 @@
+# What back says about moving is what moved in the terminal, whatever the config says by now.
+terminal zsh adds.sh
+stdout '^Back to shop-debug \(was shop\)\.\n  SHOP +main\n  git +s@shop\.example\n  DEBUG +1\n  STAGE +test\n== added 1 test$'
+! stdout 'No variable or file changed'
+
+# Nothing to say is said too.
+terminal bash same.sh
+stdout '^Back to shop \(was twin\)\.\n  SHOP +main\n  git +s@shop\.example\n  No variable or file changed\.\n== same main$'
+
+# The config was edited while the terminal was on the context: "was" is what the terminal had, and a
+# variable it never had is not listed.
+terminal zsh edited.sh
+cmp stdout edited.out
+terminal bash edited.sh
+cmp stdout edited.out
+
+-- adds.sh --
+set -e
+coswitch use shop-debug >/dev/null 2>&1
+coswitch use shop >/dev/null 2>&1
+coswitch back
+echo "== added $DEBUG $STAGE"
+
+-- same.sh --
+set -e
+coswitch use shop >/dev/null 2>&1
+coswitch use twin >/dev/null 2>&1
+coswitch back
+echo "== same $SHOP"
+
+-- edited.sh --
+set -e
+cp config.yaml ~/.config/coswitch/config.yaml
+coswitch use shop >/dev/null 2>&1
+coswitch use other >/dev/null 2>&1
+cp edited.yaml ~/.config/coswitch/config.yaml
+coswitch back
+cp config.yaml ~/.config/coswitch/config.yaml
+
+-- edited.out --
+Back to shop (was other).
+  SHOP       main  was other
+  git        s@shop.example  was o@shop.example
+  ONLY       not set  was one
+-- config.yaml --
+contexts:
+  shop: {SHOP: main, git: s@shop.example}
+  shop-debug: {extends: shop, DEBUG: "1", STAGE: test}
+  twin: {extends: shop}
+  other: {git: o@shop.example, SHOP: other, ONLY: one}
+-- edited.yaml --
+contexts:
+  shop: {SHOP: main, git: s@shop.example}
+  shop-debug: {extends: shop, DEBUG: "1", STAGE: test}
+  twin: {extends: shop}
+  other: {git: edited@shop.example, SHOP: edited, ONLY: edited, NEW: added}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  shop: {SHOP: main, git: s@shop.example}
+  shop-debug: {extends: shop, DEBUG: "1", STAGE: test}
+  twin: {extends: shop}

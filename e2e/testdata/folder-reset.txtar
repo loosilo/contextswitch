@@ -3,7 +3,7 @@
 terminal bash moved.sh
 stdout '^== reset bakery '$WORK'/home/work/bakery$'
 stdout '^== back bakery '$WORK'/home/work/notes$'
-stdout '^  ~ cd ~/work/notes \(was ~/work/bakery\)'
+stdout '^  folder     ~/work/notes  was ~/work/bakery$'
 terminal zsh nothing.sh
 stdout '^== back off '$WORK'/home/work/notes$'
 

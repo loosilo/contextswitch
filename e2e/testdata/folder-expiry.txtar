@@ -4,7 +4,7 @@ terminal zsh other.sh
 stdout '^bikes expired; back to bakery\.$'
 stdout '^  folder stays ~/work/bikes, not bakery''s ~/work/bakery$'
 stdout '^== expired bakery '$WORK'/home/work/bikes bakery$'
-! stdout '^  ~ cd '
+! stdout '^  folder  '
 stdout '^== off '$WORK'/home/work/inbox$'
 # Nothing came before with a folder of its own.
 terminal bash first.sh

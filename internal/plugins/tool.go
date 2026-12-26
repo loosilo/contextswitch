@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
-
-	"github.com/loosilo/contextswitch/internal/process"
 )
 
 // Tool is a plugin written as a few lines of YAML: which variable each of its settings sets. Most
@@ -113,7 +111,7 @@ func (t *Tool) Missing(in *Input, key string) string {
 			}
 			cmd.Env = append(cmd.Env, "VALUE="+v)
 			startCall(cmd, t.name, "check", nil)
-			cmd.Cancel = func() error { process.Stop(cmd.Process.Pid); return nil }
+			cmd.Cancel = func() error { stopCall(cmd); return nil }
 			var failed *exec.ExitError
 			if err := cmd.Run(); errors.As(err, &failed) && failed.ExitCode() > 0 && failed.ExitCode() < 126 { // one cut short, or that could not run, says nothing
 				return strings.ReplaceAll(cmp.Or(k.missing, "there is no $VALUE"), "$VALUE", in.Shown(t.name+"."+key))

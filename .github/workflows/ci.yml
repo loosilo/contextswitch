@@ -79,8 +79,8 @@ jobs:
         with:
           go-version-file: go.mod
       # Before any test that a runaway plugin could keep going: what stops one depends on this.
-      - name: Check that the system tells which program a process runs
-        run: go test -count=1 -v -run TestAProcessSaysWhatItRunsAndWhoStartedIt ./internal/process
+      - name: Check that a process can be known and stopped
+        run: go test -count=1 -v ./internal/process
       - name: Check installer
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck zsh
@@ -128,8 +128,8 @@ jobs:
         with:
           go-version-file: go.mod
       # Before any test that a runaway plugin could keep going: what stops one depends on this.
-      - name: Check that the system tells which program a process runs
-        run: go test -count=1 -v -run TestAProcessSaysWhatItRunsAndWhoStartedIt ./internal/process
+      - name: Check that a process can be known and stopped
+        run: go test -count=1 -v ./internal/process
       - name: Install kubectl
         run: |
           cd "$RUNNER_TEMP"

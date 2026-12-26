@@ -1,5 +1,7 @@
 terminal zsh survey.sh
 stdout '^use, run and take read the survey$'
+# What a person reads is the short path they wrote, in use and in show.
+stdout '(?s)Switched to estuary.* SURVEY_DATA +~/data/estuary\n.* SURVEY_HOME +~\n.*This terminal: estuary.* SURVEY_DATA +~/data/estuary\n.* SURVEY_HOME +~\n'
 stdout 'no context "estuary-night"'
 stdout 'to create it, run `coswitch` and press \+, or run `coswitch edit`'
 terminal bash survey.sh
@@ -28,6 +30,7 @@ set -e
 mkdir -p "$HOME/data/estuary"
 printf '%s\n' 'station,counts' > "$HOME/data/estuary/survey.csv"
 coswitch use estuary
+coswitch show
 coswitch show estuary --json > plan.json
 grep -Fq "\"$HOME/data/estuary\"" plan.json
 sh ./survey-reading.sh

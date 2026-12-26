@@ -105,7 +105,7 @@ func (a *app) printRows(p *plan) {
 	rows := a.rows(p)
 	var cols [][2]string
 	for _, r := range rows {
-		left := fmt.Sprintf("%-22s %s", a.reg.Said(r.Key), a.word(r.Key, r.Value, p.settings))
+		left := fmt.Sprintf("%-22s %s", a.reg.Said(r.Key), a.word(r.Key, a.shortValue(r.Value), p.settings))
 		var notes []string
 		if r.Written != "" {
 			notes = append(notes, "= "+r.Written)
@@ -377,7 +377,7 @@ func (a *app) listKeys() error {
 			full := pl.Name() + "." + k.Name
 			val := "-"
 			if p != nil && p.settings[full] != "" {
-				val = p.shown(full)
+				val = a.shortValue(p.shown(full))
 				if _, changed := p.frame.Set[full]; changed {
 					val += "*"
 				}

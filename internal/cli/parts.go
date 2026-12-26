@@ -370,7 +370,7 @@ func (a *app) overridden(p *plan) map[string][]string {
 // plainLane is one setting as a lane.
 func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	plugin, name, _ := strings.Cut(key, ".")
-	l := ui.HereLane{Key: key, Label: a.reg.Label(key), Value: p.shown(key)}
+	l := ui.HereLane{Key: key, Label: a.reg.Label(key), Value: a.shortValue(p.shown(key))}
 	if plugin == "secrets" {
 		l.Value = mask
 	}

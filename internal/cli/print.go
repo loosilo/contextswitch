@@ -221,6 +221,9 @@ func (a *app) pathSource(p *plan) string {
 
 // shortValue shows paths under the home directory with ~ without dropping any entries.
 func (a *app) shortValue(v string) string {
+	if v != "" && v == a.home {
+		return "~"
+	}
 	return strings.ReplaceAll(v, a.home+"/", "~/")
 }
 

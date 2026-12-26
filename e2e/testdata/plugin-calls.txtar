@@ -1,6 +1,6 @@
 # A plugin's script may call coswitch, which must not run the plugin again without end. What only reads
-# works; what cannot is refused with the plugin's name. Every script here ends at the sixth level by itself,
-# and all of them at the 150th run.
+# works; what cannot is refused with the plugin's name. Whatever coswitch does, every script here ends at the
+# sixth level, and all of them at the 400th run.
 # No script runs more than once for a call, however many of them call coswitch: four describe, two apply.
 env TERMINAL_TIMEOUT=20s
 terminal zsh reads.sh
@@ -121,8 +121,9 @@ printf 'value\tx\n'
 -- home/stop --
 D=${DEPTH:-0}; D=$((D+1)); export DEPTH=$D
 echo "$D $1" >> "$HOME/runs"
+echo $D >> "$HOME/all" # nothing here empties this one
+[ $(grep -c . "$HOME/all") -lt 400 ] || kill -9 0
 [ $D -ge 6 ] && exit 1
-[ $(grep -c . "$HOME/runs") -ge 150 ] && kill -9 0
 -- home/.config/coswitch/plugins/role --
 #!/bin/sh
 . "$HOME/stop"

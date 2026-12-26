@@ -1,5 +1,6 @@
 # A plugin that waits for a sign-in and then hands over to an older coswitch is stopped as soon as one that does
-# so at once. Its script ends at the sixth level by itself: it waits there, for ten seconds at most.
+# so at once. Whatever coswitch does, its script goes no deeper than the sixth level: it waits there for ten
+# seconds and then ends all of it, as it does at the 30th run.
 [!v0.2.1] skip 'the tag v0.2.1 is not in this clone'
 env TERMINAL_TIMEOUT=30s
 terminal zsh late.sh
@@ -16,7 +17,9 @@ stopped at once
 -- home/.config/coswitch/plugins/late --
 #!/bin/sh
 D=${DEPTH:-0}; D=$((D+1)); export DEPTH=$D
-[ $D -ge 6 ] && exec sleep 10
+echo $D >> "$HOME/all"
+[ $(grep -c . "$HOME/all") -lt 30 ] || kill -9 0
+[ $D -ge 6 ] && { sleep 10; kill -9 0; }
 [ $1 = describe ] && printf 'value\tx\n' && exit
 [ $D -eq 1 ] && sleep 7 && date +%s > "$HOME/handed"
 cd "$WORLD" && exec ./coswitch-0.2.1 show b

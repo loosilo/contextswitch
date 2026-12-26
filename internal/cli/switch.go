@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -299,19 +300,36 @@ func (a *app) set(set map[string]string, order []string) error {
 		next.Set[k] = v
 	}
 	var header []string
-	before, after := a.rawSettings(cur), a.rawSettings(cur)
-	maps.Copy(after, set)
+	before := a.rawSettings(cur)
+	next.Over = overAfter(cur, before, order)
+	typed := next
+	typed.Set = maps.Clone(next.Set)
+	for _, k := range order {
+		if strings.HasPrefix(k, "secrets.") {
+			delete(typed.Set, otherKind(k))
+		}
+		typed.Set[k] = set[k]
+	}
+	after := a.rawSettings(typed)
 	a.learn(before)
 	a.learn(after)
 	for _, k := range order {
 		v, old, name := after[k], before[k], a.reg.Said(k)
 		shown, shownOld := a.word(k, a.shown(after, k), after), a.word(k, a.shown(before, k), before)
+		if variable, ok := strings.CutPrefix(k, "env."); ok && keptOnly(before, variable) {
+			old = mask // there is a value, though none is written
+		}
 		if a.reg.Same(k, v, before) {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", name, shown))
 			continue
 		}
 		next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
-		if a.reg.Same(k, v, saved) {
+		if strings.HasPrefix(k, "secrets.") {
+			delete(next.Set, otherKind(k)) // the newer of the two
+		}
+		variable, isVariable := strings.CutPrefix(k, "env.")
+		// Over a lane's secret, the context's own value is still a change.
+		if a.reg.Same(k, v, saved) && !(isVariable && next.Over[variable] && next.Set["secrets."+variable] != "") {
 			delete(next.Set, k) // back to the context's own value: not a change any more
 		} else {
 			next.Set[k] = v
@@ -338,7 +356,76 @@ func (a *app) set(set map[string]string, order []string) error {
 	} else if cur.Context != "" {
 		footer = fmt.Sprintf("%s is unchanged in %s. Undo: coswitch back. Keep: coswitch save", cur.Context, a.short(a.cfg.Path))
 	}
-	return a.switchTo(next, switchOpts{push: true, header: header, footer: []string{footer}})
+	foot := []string{footer}
+	// `coswitch save` would refuse these, so what keeps them is said instead.
+	if names := a.typedOverSecrets(next, cur.Context); cur.Context != "" && len(names) > 0 {
+		foot = []string{fmt.Sprintf("%s is unchanged in %s. Undo: coswitch back.", cur.Context, a.short(a.cfg.Path))}
+		for _, name := range names {
+			if next.Set["env."+name] != "" {
+				foot = append(foot, fmt.Sprintf("To keep it: coswitch secret set %s -c %s", name, shellWord(cur.Context)))
+			}
+		}
+	}
+	return a.switchTo(next, switchOpts{push: true, header: header, footer: foot})
+}
+
+// overAfter are the variables of frame cur that stand over a keychain secret once the keys in order are
+// set, given what cur resolves to now.
+func overAfter(cur terminal.Frame, before config.Settings, order []string) map[string]bool {
+	over := maps.Clone(cur.Over)
+	if over == nil {
+		over = map[string]bool{}
+	}
+	for _, k := range order {
+		if name, ok := strings.CutPrefix(k, "env."); ok {
+			if _, set := cur.Set[k]; before["secrets."+name] != "" || set && cur.Over[name] {
+				over[name] = true
+			}
+		} else if name, ok := strings.CutPrefix(k, "secrets."); ok {
+			delete(over, name)
+		}
+	}
+	return over
+}
+
+// otherKind is the other way a variable can be written: secrets.NAME for env.NAME and back.
+func otherKind(key string) string {
+	if name, ok := strings.CutPrefix(key, "env."); ok {
+		return "secrets." + name
+	}
+	if name, ok := strings.CutPrefix(key, "secrets."); ok {
+		return "env." + name
+	}
+	return ""
+}
+
+// typedOverSecrets are the variables of frame f whose values were typed here and would take a keychain
+// secret's place in context into. A lane taken from another context and left as it was has that
+// context's values, which its file has already.
+func (a *app) typedOverSecrets(f terminal.Frame, into string) []string {
+	if f.Lanes[terminal.Variables] != "" {
+		return nil
+	}
+	kept := a.savedSettings(into)
+	var taken, theirs config.Settings
+	if from := f.Edited[terminal.Variables]; from != "" {
+		taken = a.savedSettings(from)
+		theirs, _ = a.theirs(from)
+	}
+	var names []string
+	for _, key := range sortedKeys(f.Set) {
+		name, ok := strings.CutPrefix(key, "env.")
+		if !ok || f.Set[key] == terminal.Absent {
+			continue
+		}
+		if v, has := theirs[key]; has && v == f.Set[key] {
+			continue
+		}
+		if kept["secrets."+name] != "" || taken["secrets."+name] != "" || f.Over[name] {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // askPlugins lets plugins ask about a set before applying its effect.
@@ -452,6 +539,14 @@ func (a *app) putBack(cur terminal.Frame, lanes, keys []string, all bool) error 
 	return a.putBackAs(cur, lanes, keys, all, nil)
 }
 
+// savedEither says whether saved sets the variable name, plainly or from the keychain. An empty value is
+// set all the same.
+func savedEither(saved map[string]string, name string) bool {
+	_, plain := saved["env."+name]
+	_, kept := saved["secrets."+name]
+	return plain || kept
+}
+
 // putBackAs is putBack, telling what it did as the report when Here asks for it.
 func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, report *hereReport) error {
 	saved := a.savedSettings(cur.Context)
@@ -469,17 +564,37 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 		next = next.WithoutLane(lane)
 		header = append(header, backLine(lane, a.laneValue(lane, saved), cur.Context, was))
 	}
-	next.Set = maps.Clone(next.Set)
+	next.Set, next.Over = maps.Clone(next.Set), maps.Clone(next.Over)
 	for _, k := range keys {
 		if _, ok := next.Set[k]; !ok {
 			continue // went with its lane
 		}
 		delete(next.Set, k)
-		shown := a.word(k, a.shown(saved, k), saved)
+		if name, ok := strings.CutPrefix(k, "env."); ok {
+			// The context's own, whichever way it writes it, and not a secret a lane brought. A plain one
+			// goes on standing where that secret did, so the lines of the lane that use it still can.
+			if savedEither(saved, name) {
+				delete(next.Set, "secrets."+name)
+			}
+			if _, plain := saved[k]; !plain {
+				delete(next.Over, name)
+			}
+		}
 		old := a.word(k, a.shown(raw, k), raw)
-		header = append(header, backLine(a.reg.Said(k), shown, cur.Context, old))
+		name, _ := strings.CutPrefix(k, "env.")
+		if lane := next.Set["secrets."+name]; !savedEither(saved, name) && lane != "" && lane != terminal.Absent {
+			// The context has none: what is there again is the secret a lane was taken with.
+			from := cmp.Or(next.Lanes[terminal.Variables], next.Edited[terminal.Variables])
+			now := a.rawSettings(next)
+			header = append(header, fmt.Sprintf("%s is back to %s, as taken from %s (was %s).", a.reg.Said(k), a.word(k, a.shown(now, k), now), from, old))
+			continue
+		}
+		header = append(header, backLine(a.reg.Said(k), a.word(k, a.shown(saved, k), saved), cur.Context, old))
 	}
 	next = next.Settled()
+	if next.Lanes[terminal.Variables] == "" && next.Edited[terminal.Variables] == "" {
+		next.Over = nil // no taken lane is left, so nothing reads a secret of one
+	}
 	footer := []string{}
 	if cur.Context != "" && len(next.Set) == 0 && len(next.Lanes) == 0 {
 		footer = append(footer, fmt.Sprintf("This terminal has %s as saved, with no changes.", cur.Context))
@@ -550,6 +665,9 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		return fmt.Errorf("context %s exists; switch to it first (`coswitch use %s`), or choose a new name", target, terminal.Quote(target))
 	}
 	saved := a.savedSettings(cur.Context)
+	if err := a.refuseOverSecrets(cur, target, isNew); err != nil {
+		return err
+	}
 	lines := []string{fmt.Sprintf("Saved to %s in %s:", target, a.short(a.cfg.Path))}
 	if isNew {
 		lines[0] = fmt.Sprintf("Created context %s in %s:", target, a.short(a.cfg.Path))
@@ -560,6 +678,14 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 	raw := a.rawSettings(cur)
 	a.learn(raw)
 	a.learn(saved)
+	// A line of a taken lane may read, by its secret's name, what a plain value stands for here. It is
+	// saved reading the variable: in the file that name alone would be the terminal's own.
+	cur.Set = maps.Clone(cur.Set)
+	for k, v := range cur.Set {
+		if here, ok := raw[k]; ok && v != terminal.Absent {
+			cur.Set[k] = here
+		}
+	}
 	for _, k := range sortedKeys(cur.Set) {
 		v := a.word(k, a.shown(raw, k), raw)
 		was := a.word(k, a.shown(saved, k), saved)
@@ -642,6 +768,45 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 	}
 	next := terminal.Frame{Context: target, At: time.Now().Unix(), Reason: cur.Reason, Expires: cur.Expires}
 	return a.switchTo(next, switchOpts{push: isNew, header: lines, quiet: true})
+}
+
+// refuseOverSecrets keeps a value typed for a keychain secret out of the file, where save would write it,
+// and says what keeps it. An empty value is no secret, but beside the keychain's in one context it would
+// not be the one used, so that is refused too.
+func (a *app) refuseOverSecrets(cur terminal.Frame, target string, isNew bool) error {
+	into := target
+	if isNew {
+		into = cur.Context
+	}
+	var message []string
+	var kept []string
+	for _, name := range a.typedOverSecrets(cur, into) {
+		switch {
+		case cur.Set["env."+name] != "":
+			kept = append(kept, name)
+		case !isNew && a.cfg.Contexts[target].Settings["secrets."+name] != "":
+			message = append(message,
+				fmt.Sprintf("%s keeps %s in the keychain, so an empty value is not saved over it; nothing was saved", target, name),
+				fmt.Sprintf("to stop %s setting it: `coswitch secret rm %s -c %s`", target, name, shellWord(target)),
+				"then: coswitch reset "+name)
+		}
+	}
+	if len(kept) > 0 {
+		is, it := "is", "the new value"
+		if len(kept) > 1 {
+			is, it = "are", "the new values"
+		}
+		message = append(message, fmt.Sprintf("%s %s kept in the keychain, so what was typed here is not written to %s; nothing was saved", strings.Join(kept, ", "), is, a.short(a.cfg.Path)),
+			"to keep "+it+":")
+		for _, name := range kept {
+			message = append(message, fmt.Sprintf("  coswitch secret set %s -c %s", name, shellWord(cur.Context)))
+		}
+		message = append(message, "then: coswitch reset "+strings.Join(kept, " "))
+	}
+	if len(message) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(message, "\n"))
 }
 
 func plainNote(setting, name string) string {

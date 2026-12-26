@@ -30,6 +30,7 @@ type Frame struct {
 	Set     map[string]string `json:"s,omitempty"`
 	Lanes   map[string]string `json:"l,omitempty"` // lane (aws, kubectl) -> the other context it was taken from
 	Edited  map[string]string `json:"e,omitempty"` // lane -> the context it was taken from, before a value of it was changed by hand
+	Over    map[string]bool   `json:"v,omitempty"` // variables typed here over a value the keychain keeps
 	Reason  string            `json:"r,omitempty"`
 	At      int64             `json:"t,omitempty"`
 	Expires int64             `json:"x,omitempty"`

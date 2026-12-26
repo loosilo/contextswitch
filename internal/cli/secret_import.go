@@ -207,6 +207,7 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 	envKey, secretKey := "env."+name, "secrets."+name
 	// The form's rule: a name that is already kept in the keychain stays there, however its value reads.
 	_, kept := saved[secretKey]
+	kept = kept || parent[secretKey] != "" // a value written over a parent's secret is one all the same
 	hidden := kept || ui.HoldsSecret(name, value)
 
 	if _, ok := own[secretKey]; ok {

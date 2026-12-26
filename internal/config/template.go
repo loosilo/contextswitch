@@ -80,6 +80,28 @@ func SecretReference(s Settings, name string) string {
 	return ""
 }
 
+// PlainOver has the plain variable name take the place of the secret of that name in s. What referred
+// to the secret then reads the variable, so that ${env.NAME}, ${NAME} and NAME agree.
+func PlainOver(s Settings, name string) {
+	delete(s, "secrets."+name)
+	Replaced("env."+name, s["env."+name])
+	if !isVariable(name) {
+		return
+	}
+	ref := regexp.MustCompile(`\$?\$\{\s*(secrets\.)?` + name + `\s*\}`)
+	for key, value := range s {
+		if key == "env."+name {
+			continue // there ${NAME} is the terminal's own, as in PATH: ${PATH}:...
+		}
+		s[key] = ref.ReplaceAllStringFunc(value, func(found string) string {
+			if strings.HasPrefix(found, "$$") {
+				return found // text, not a reference
+			}
+			return "${env." + name + "}"
+		})
+	}
+}
+
 // expander returns the value of a setting of s with ${...} filled in, keeping each in out.
 func expander(s, out Settings, context string, resolve func(string) (string, error), env func(string) (string, bool), read func(key, item string) (string, error)) func(string) (string, error) {
 	visiting := map[string]bool{}

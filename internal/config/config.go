@@ -68,6 +68,10 @@ var Unknown = func(name string) string { return "" }
 // sets it too.
 var Plugin = func(name string) string { return name }
 
+// Replaced is told of each plain value that takes a secret's place, which is then hidden as the secret
+// was. The cli package sets it too.
+var Replaced = func(key, value string) {}
+
 // Context keys that are not plugins.
 var contextKeys = map[string]bool{"description": true, "extends": true, "folder": true, "confirm": true, "expires": true}
 
@@ -313,6 +317,7 @@ func (c *Config) Resolve(name string) (*Context, Settings, error) {
 	merged := *chain[0]
 	merged.Written = nil
 	s := Settings{}
+	replaced := map[string]bool{} // secrets whose place a nearer plain value took
 	for i := len(chain) - 1; i >= 0; i-- {
 		for _, k := range chain[i].Written {
 			if !slices.Contains(merged.Written, k) {
@@ -324,13 +329,31 @@ func (c *Config) Resolve(name string) (*Context, Settings, error) {
 				return full == k || strings.HasSuffix(k, ".") && strings.HasPrefix(full, k)
 			})
 		}
+		// The nearest word wins, whether it is a secret or a plain value. A context that writes both
+		// gets the secret.
 		for k := range chain[i].Settings {
 			if name, ok := strings.CutPrefix(k, "secrets."); ok {
 				delete(s, "env."+name)
+				delete(replaced, name)
+			}
+		}
+		for k := range chain[i].Settings {
+			name, plain := strings.CutPrefix(k, "env.")
+			if _, inherited := s["secrets."+name]; !plain || !inherited {
+				continue
+			}
+			if _, both := chain[i].Settings["secrets."+name]; !both {
+				delete(s, "secrets."+name)
+				replaced[name] = true
 			}
 		}
 		for k, v := range chain[i].Settings {
 			s[k] = v
+		}
+	}
+	for name := range replaced {
+		if _, ok := s["env."+name]; ok {
+			PlainOver(s, name)
 		}
 	}
 	// confirm, expires and folder are inherited: a context extending a guarded one is guarded too.

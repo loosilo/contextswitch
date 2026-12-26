@@ -1,7 +1,10 @@
 package terminal
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -137,5 +140,20 @@ func TestLanesTakenFromAnotherContextSurviveTheTerminalsStateAndShowInThePrompt(
 	}
 	if (Frame{Lanes: map[string]string{"kubectl": "acme-prod"}}).Empty() {
 		t.Error("a frame with a lane taken from a context is not empty")
+	}
+}
+
+// What a terminal remembers reaches the next command: a key shared with another field of the state is lost.
+func TestEveryFieldOfAFrameIsKeptBetweenCommands(t *testing.T) {
+	s := &State{Frame: Frame{Context: "c", Set: map[string]string{"env.A": "1"}, Lanes: map[string]string{"git": "x"},
+		Edited: map[string]string{"variables": "y"}, Over: map[string]bool{"A": true}, Reason: "r", At: 1, Expires: 2, Guarded: true,
+		Moved: &Move{From: "/a", To: "/b"}}, Base: map[string]*string{}, By: map[string]string{}}
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Load(func(string) string { return base64.RawURLEncoding.EncodeToString(b) })
+	if !reflect.DeepEqual(got.Frame, s.Frame) {
+		t.Errorf("kept %+v, want %+v", got.Frame, s.Frame)
 	}
 }

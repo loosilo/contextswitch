@@ -30,6 +30,9 @@ taken the place of an inherited variable. The program gets the completed address
 `coswitch use client-a`, `coswitch run client-a -- COMMAND`, or `coswitch take variables client-a`.
 Coswitch shows the whole address as `••••••` and keeps only the reference in the contexts file.
 
+The nearest word wins: a plain `DB_PASSWORD` in a context that `extends` another takes the place of the
+one the other keeps in the keychain, and the address is built with it.
+
 If a reference or its keychain item is missing, the switch stops. `coswitch show client-a` and
 `coswitch doctor` name the setting and what it needs. A keychain variable also takes the place of
 a plain variable with the same name inherited from a parent context.

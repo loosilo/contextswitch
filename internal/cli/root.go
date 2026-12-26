@@ -77,6 +77,7 @@ func newApp() (*app, error) {
 // nameParts tells the config which names of a context are whose.
 func (a *app) nameParts() {
 	config.Short, config.Plugin, config.Unknown = a.reg.Short, a.reg.Plugin, a.unknownPart
+	config.Replaced = a.reg.Replaced
 }
 
 // unknownPart says what to do about a name in a context that no plugin has, "" for one that is there.

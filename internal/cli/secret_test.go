@@ -3,8 +3,11 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -236,6 +239,64 @@ func TestLsAndPruneReportUnavailableKeychainWithShortPath(t *testing.T) {
 				t.Fatalf("unavailable keychain was called missing items: %s", &out)
 			}
 		})
+	}
+}
+
+func TestATemplatedItemNameIsUsedTheWayASwitchReadsIt(t *testing.T) {
+	const yaml = "contexts:\n  tpl:\n    secrets: {DB_PASSWORD: '${context}/db'}\n  child:\n    extends: tpl\n"
+	store := memorySecrets{"child/db": "zz-child", "old/db": "zz-nobody's"}
+	a, out, _ := importFixture(t, yaml, "", store)
+	t.Setenv("COSWITCH_KEYCHAIN", a.home+"/absent.keychain-db") // nothing here may reach a real one
+	secretCommand := func(args ...string) {
+		t.Helper()
+		out.Reset()
+		cmd := a.secretCmd()
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("secret %v: %v", args, err)
+		}
+	}
+	if err := a.storeSecrets("tpl", store, [][2]string{{"DB_PASSWORD", "zz-tpl"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := given(t, a, store, "tpl"); err != nil || got["DB_PASSWORD"] != "zz-tpl" {
+		t.Fatalf("set stored it where the switch does not read: %v, %v", slices.Sorted(maps.Keys(store)), err)
+	}
+	secretCommand("ls")
+	if !regexp.MustCompile(`✓ tpl +DB_PASSWORD +tpl/db`).MatchString(out.String()) {
+		t.Errorf("ls does not find what the switch reads:\n%s", out)
+	}
+	secretCommand("prune", "--yes")
+	if got := slices.Sorted(maps.Keys(store)); !slices.Equal(got, []string{"child/db", "tpl/db"}) {
+		t.Errorf("after prune the keychain has %v; both contexts read theirs", got)
+	}
+	secretCommand("rm", "DB_PASSWORD", "-c", "tpl")
+	if got := slices.Sorted(maps.Keys(store)); !slices.Equal(got, []string{"child/db"}) {
+		t.Errorf("after rm the keychain has %v", got)
+	}
+}
+
+func TestAnItemNameThatCannotBeFilledInChangesNothing(t *testing.T) {
+	const yaml = "contexts:\n  tpl:\n    secrets: {DB_PASSWORD: '${env.NOT_SET_ANYWHERE}/db'}\n"
+	store := memorySecrets{"some/db": "zz-kept"}
+	a, _, _ := importFixture(t, yaml, "", store)
+	t.Setenv("COSWITCH_KEYCHAIN", a.home+"/absent.keychain-db")
+	if err := a.storeSecrets("tpl", store, [][2]string{{"DB_PASSWORD", "zz-new"}}); err == nil || !strings.Contains(err.Error(), "NOT_SET_ANYWHERE") {
+		t.Errorf("set: %v", err)
+	}
+	for _, args := range [][]string{{"prune", "--yes"}, {"rm", "DB_PASSWORD", "-c", "tpl"}} {
+		cmd := a.secretCmd()
+		cmd.SetArgs(args)
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "NOT_SET_ANYWHERE") {
+			t.Errorf("secret %v: %v", args, err)
+		}
+	}
+	if !maps.Equal(store, memorySecrets{"some/db": "zz-kept"}) {
+		t.Errorf("the keychain changed: %v", slices.Sorted(maps.Keys(store)))
+	}
+	if written, err := os.ReadFile(a.cfg.Path); err != nil || string(written) != yaml {
+		t.Errorf("the file changed: %v\n%s", err, written)
 	}
 }
 

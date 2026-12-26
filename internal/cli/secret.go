@@ -95,9 +95,14 @@ context. The .env file is not changed.`,
 				return err
 			}
 			key := "secrets." + args[0]
-			item := a.cfg.Contexts[ctx].Settings[key]
-			if item == "" {
+			written := a.cfg.Contexts[ctx].Settings[key]
+			if written == "" {
 				return fmt.Errorf("context %s has no secret %s; `coswitch secret ls` lists them", ctx, args[0])
+			}
+			// Worked out while the setting is still there to read.
+			item, err := a.itemName(ctx, key, written)
+			if err != nil {
+				return fmt.Errorf("nothing was removed: %w", err)
 			}
 			// The config first: it must never name an item that is gone.
 			a.cfg.Unset(ctx, key)
@@ -127,7 +132,7 @@ context. The .env file is not changed.`,
 			if err := a.load(); err != nil {
 				return err
 			}
-			store, err := secret.Open()
+			store, err := a.secretStore()
 			if err != nil {
 				return a.secretError(err)
 			}
@@ -139,9 +144,15 @@ context. The .env file is not changed.`,
 					if !ok {
 						continue
 					}
-					item := a.cfg.Contexts[name].Settings[k]
+					written := a.cfg.Contexts[name].Settings[k]
 					mark := "✓"
-					if _, err := store.Get(item); err != nil {
+					item, err := a.itemName(name, k, written)
+					if err != nil {
+						item = written
+					} else {
+						_, err = store.Get(item)
+					}
+					if err != nil {
 						mark = "✗"
 						problems = append(problems, fmt.Sprintf("✗ %s: %v", item, err))
 					}
@@ -208,8 +219,11 @@ twice is safe.`,
 			if len(a.cfg.Contexts) == 0 {
 				return fmt.Errorf("%s has no contexts; restore your contexts before pruning secrets", a.short(a.cfg.Path))
 			}
-			keep := secretItems(a.cfg.Contexts)
-			store, err := secret.Open()
+			keep, err := a.readItems()
+			if err != nil {
+				return fmt.Errorf("nothing was deleted: %w", err)
+			}
+			store, err := a.secretStore()
 			if err != nil {
 				return a.secretError(err)
 			}
@@ -263,20 +277,71 @@ func (a *app) secretTarget(context string) (string, secret.Store, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	store, err := secret.Open()
+	store, err := a.secretStore()
 	return name, store, a.secretError(err)
+}
+
+// secretStore opens the keychain, or what a test stands in for it.
+func (a *app) secretStore() (secret.Store, error) {
+	if a.openSecrets != nil {
+		return a.openSecrets()
+	}
+	return secret.Open()
+}
+
+// itemName is the keychain item that key of context ctx names, written as it is there. A switch fills
+// in its ${...}, so whatever stores, lists or deletes the item does the same.
+func (a *app) itemName(ctx, key, written string) (string, error) {
+	if !strings.Contains(written, "${") {
+		return written, nil
+	}
+	saved := a.savedSettings(ctx)
+	filled, err := a.expandSettings(saved, ctx, a.state.BaseLookup(a.lookup), nil, key)
+	if err != nil {
+		return "", inContext(ctx, a.expandError(terminal.Frame{Context: ctx}, saved, err))
+	}
+	return filled[key], nil
+}
+
+// readItems are the items that some context of the config reads: as written, and filled in for each
+// context that has the setting, its own or inherited. One that cannot be filled in is an error.
+func (a *app) readItems() (map[string]bool, error) {
+	items := secretItems(a.cfg.Contexts)
+	for _, ctx := range a.cfg.Order {
+		for key, written := range a.savedSettings(ctx) {
+			if !strings.HasPrefix(key, "secrets.") {
+				continue
+			}
+			item, err := a.itemName(ctx, key, written)
+			if err != nil {
+				return nil, err
+			}
+			items[item] = true
+		}
+	}
+	return items, nil
 }
 
 // storeSecrets writes each value to the keychain before the config names it, so the config never
 // points at an item that is not there.
 func (a *app) storeSecrets(ctx string, store secret.Store, pairs [][2]string) error {
-	var stored []string
-	for _, kv := range pairs {
+	items := make([]string, len(pairs)) // all of them first: nothing is stored unless each has a name
+	for i, kv := range pairs {
 		key := "secrets." + kv[0]
-		item := a.cfg.Contexts[ctx].Settings[key]
-		if item == "" {
-			item = ctx + "/" + kv[0]
+		written := a.cfg.Contexts[ctx].Settings[key]
+		if written == "" {
+			items[i] = ctx + "/" + kv[0]
+			continue
 		}
+		item, err := a.itemName(ctx, key, written)
+		if err != nil {
+			return fmt.Errorf("nothing was stored: %w", err)
+		}
+		items[i] = item
+	}
+	var stored []string
+	for i, kv := range pairs {
+		key, item := "secrets."+kv[0], items[i]
 		if err := store.Set(item, kv[1]); err != nil {
 			var unavailable *secret.UnavailableError
 			message := err.Error()
@@ -370,11 +435,7 @@ func (a *app) pruneChangedSecrets(old, next map[string]*config.Context) int {
 	if len(candidates) == 0 {
 		return 0
 	}
-	open := a.openSecrets
-	if open == nil {
-		open = secret.Open
-	}
-	store, err := open()
+	store, err := a.secretStore()
 	if err != nil {
 		a.warnSecretCleanup(sortedKeys(candidates), err, len(next) == 0)
 		return 0

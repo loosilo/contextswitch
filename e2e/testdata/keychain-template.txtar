@@ -52,6 +52,16 @@ terminal -tty zsh here.sh 'CONFIG_URL' '=q'
 stdout 'CONFIG_URL +••••••'
 ! stdout 'copper-violet-73|amber-harbor-92'
 
+# An item named for each context is stored, listed and removed under the name a switch reads, and the
+# command a failed switch prints is enough.
+terminal zsh named.sh
+stdout '^Stored tpl-named/db in the '
+stdout '^child: the printed command was enough$'
+stdout '^named: the program got it$'
+stdout '✓ tpl-named +DB_PASSWORD +tpl-named/db'
+stdout '^Deleted tpl-named/db from the '
+! stdout 'zz-'
+
 # Shell tracing must not write the generated exports to the terminal.
 terminal zsh trace.sh
 stdout '^trace: program received both URLs$'
@@ -96,6 +106,28 @@ if coswitch show unsafe; then exit 1; fi
 s=$(printf %s "$COSWITCH_STATE" | tr '_-' '/+')
 while [ $(("${#s}" % 4)) -ne 0 ]; do s="$s="; done
 printf %s "$s" | base64 -d > state
+
+-- named.sh --
+set -e
+export COSWITCH_CONFIG=$PWD/named.yaml
+cat > named.yaml <<'YAML'
+contexts:
+  tpl-named:
+    env: {NAMED_URL: 'app:${DB_PASSWORD}@db.example'}
+    secrets: {DB_PASSWORD: '${context}/db'}
+  tpl-child:
+    extends: tpl-named
+YAML
+coswitch use tpl-child 2> said && exit 1
+advice=$(grep -o 'coswitch secret set [^`]*' said)
+printf 'zz-child' | eval "$advice"
+coswitch run tpl-child -- sh -c '[ "$NAMED_URL" = app:zz-child@db.example ]'
+echo 'child: the printed command was enough'
+printf 'zz-own' | coswitch secret set DB_PASSWORD -c tpl-named
+coswitch run tpl-named -- sh -c '[ "$NAMED_URL" = app:zz-own@db.example ]'
+echo 'named: the program got it'
+coswitch secret ls
+coswitch secret rm DB_PASSWORD -c tpl-named
 
 -- check-url --
 #!/bin/sh

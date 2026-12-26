@@ -1,0 +1,74 @@
+# A .env line made with a password, like DATABASE_URL=postgres://app:${DB_PASSWORD}@host/app, reaches the
+# program with the password in it, and the password is in no file but the one it came from.
+[!keychain] skip 'needs an isolated keychain or Secret Service'
+env TERMINAL_COLUMNS=80
+
+terminal zsh there.sh
+stdout 'Created context depot in ~/.config/coswitch/config\.yaml\.'
+stdout 'Stored with \$\{\.\.\.\} filled in'
+stdout 'Nothing to add to context depot from depot\.env\.'
+stdout '^the program has the whole address$'
+! stdout 'zz-|not filled in|secret set'
+! grep 'zz-' home/.config/coswitch/config.yaml
+grep 'DATABASE_URL: postgres://app:\$\{DB_PASSWORD\}@\$\{env\.DB_HOST\}/app' home/.config/coswitch/config.yaml
+
+# With the password nowhere, import names it and the command, and both commands printed are enough.
+terminal bash missing.sh
+stdout 'DATABASE_URL uses \$\{DB_PASSWORD\}, which neither missing\.env nor kiosk\s+sets\. Set it first:'
+stdout '  coswitch secret set DB_PASSWORD -c kiosk'
+stdout 'Then switch to it with `coswitch use kiosk`\.'
+stdout 'not before it is set'
+stdout '^the advice was enough$'
+! stdout 'zz-'
+
+# A context that names a password its keychain does not have, as on a new machine.
+terminal zsh newmachine.sh
+stdout 'DATABASE_URL uses \$\{DB_PASSWORD\}, which newmachine keeps in the\s+keychain, but\s+it is not there'
+stdout '  coswitch secret set DB_PASSWORD -c newmachine'
+stdout '^the advice was enough here too$'
+! stdout 'zz-'
+
+-- there.sh --
+set -e
+cp depot.env kept.env
+coswitch secret import depot.env -c depot
+coswitch secret import depot.env -c depot
+cmp depot.env kept.env
+coswitch run depot -- sh -c 'test "$DATABASE_URL" = "postgres://app:zz-depot-password@db.example/app" &&
+  test "$LEDGER" = "Server=db.example;Password=zz-depot-password"'
+echo 'the program has the whole address'
+
+-- depot.env --
+DATABASE_URL=postgres://app:${DB_PASSWORD}@${DB_HOST}/app
+LEDGER=Server=db.example;Password=${DB_PASSWORD}
+DB_HOST=db.example
+DB_PASSWORD=zz-depot-password
+
+-- missing.sh --
+set -e
+coswitch secret import missing.env -c kiosk 2> said
+cat said
+coswitch run kiosk -- true 2>/dev/null || echo 'not before it is set'
+advice=$(grep -o 'coswitch secret set .*' said)
+printf '%s\n' zz-kiosk-password | eval "$advice"
+coswitch use kiosk
+test "$DATABASE_URL" = 'postgres://app:zz-kiosk-password@db.example/app'
+echo 'the advice was enough'
+
+-- newmachine.sh --
+set -e
+cat >> "$HOME/.config/coswitch/config.yaml" <<'YAML'
+  newmachine:
+    secrets:
+      DB_PASSWORD: newmachine/DB_PASSWORD
+YAML
+coswitch secret import missing.env -c newmachine 2> said
+cat said
+advice=$(grep -o 'coswitch secret set .*' said)
+printf '%s\n' zz-new-password | eval "$advice"
+coswitch use newmachine
+test "$DATABASE_URL" = 'postgres://app:zz-new-password@db.example/app'
+echo 'the advice was enough here too'
+
+-- missing.env --
+DATABASE_URL=postgres://app:${DB_PASSWORD}@db.example/app

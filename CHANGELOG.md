@@ -89,6 +89,11 @@ Every release of coswitch, newest first. The format follows
   made every command slow. A program that may be run and not read is not run, and `coswitch doctor` says so.
 - `export MIN_COUNT=20` and `MIN_COUNT = 20` typed over a value in the form save `20`, instead of turning to
   dots as a secret.
+- A plugin script can call coswitch: `coswitch list` anywhere, and `show`, `list --json` and `run` in its `apply`
+  and `choices`. Before, the two started each other without end. What cannot work there, such as switching the
+  terminal, stops the switch with a message that names your plugin.
+- A plugin that starts itself again and again is stopped, with everything it started, and coswitch names it. An
+  older coswitch does that, when a script calls it or coswitch cannot tell that a file is one.
 
 ## [0.2.1] - 2026-12-26
 

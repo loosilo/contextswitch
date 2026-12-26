@@ -1,0 +1,128 @@
+# Somebody keeps an older coswitch beside the new one. It is no plugin, and it is never started. A kept program
+# cannot count how deep it is, so the plugin asked before it, first, starts nothing more at its sixth run and
+# waits: then only a stop ends it before the terminal's time is up. It has to be there before any terminal
+# opens: that runs coswitch too.
+[!v0.2.1] skip 'the tag v0.2.1 is not in this clone'
+env TERMINAL_TIMEOUT=15s
+mkdir home/.config/coswitch/plugins home/bin
+cp first home/.config/coswitch/plugins/first
+chmod 755 home/.config/coswitch/plugins/first
+cp $WORLD/bin/coswitch home/bin/coswitch-old
+cp $WORLD/coswitch-0.2.1 home/bin/coswitch-older
+cp $WORLD/coswitch-0.2.1 home/.config/coswitch/plugins/kept
+terminal zsh kept.sh
+cmp stdout kept.out
+terminal bash kept.sh
+cmp stdout kept.out
+terminal -tty zsh here.sh 'find' '=2'
+stdout 'Switched to b$'
+stdout '^== A=2, first ran [0-3]$'
+
+# A copy whose file does not say that it is coswitch is taken for a plugin. It is stopped, and every command
+# says so.
+terminal zsh unknown.sh
+cmp stdout unknown.out
+
+# A script that hands over to the old one is stopped with all it started, and says why. At the sixth level it
+# starts nothing more and waits: only a stop ends it before the terminal's time is up.
+terminal zsh over.sh
+cmp stdout over.out
+
+-- kept.sh --
+. ./start.sh
+coswitch list
+coswitch use a 2>&1; : > ~/first
+coswitch use b 2>&1; : > ~/first
+coswitch lane nothing x 2>/dev/null
+coswitch plugin 2>/dev/null | grep -E '^(first|old|older|kept) ' | sed 's/ .*//'
+echo "== A=$A, first ran $(grep -c . ~/first)"
+-- kept.out --
+a
+b
+Switched to a
+  A          1
+Switched to b
+  A          2  was 1
+first
+== A=2, first ran 2
+-- here.sh --
+. ./start.sh
+coswitch
+echo "== A=$A, first ran $(grep -c . ~/first)"
+-- start.sh --
+chmod +x ~/bin/* ~/.config/coswitch/plugins/*
+PATH=$HOME/bin:$PATH
+: > ~/first; : > ~/pids
+-- unknown.sh --
+. ./start.sh
+rm ~/bin/* ~/.config/coswitch/plugins/kept
+for at in ~/bin/coswitch-unknown ~/.config/coswitch/plugins/unknown; do
+	cp "$WORLD/coswitch-unknown" $at
+	: > ~/first; coswitch list 2>&1
+	: > ~/first; coswitch use a 2>&1 | sed "s:$HOME:~:"; [ $(grep -c . ~/first) -le 6 ] && echo "six at most"
+	rm -f $at
+done
+: > ~/first # or it waits while the next terminal opens
+sleep 1
+echo "left:$(ps -A -o args= | grep "$HOME/.*[u]nknown describe")"
+-- unknown.out --
+a
+b
+coswitch: plugin unknown (~/bin/coswitch-unknown) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+Switched to a
+  A          1
+coswitch: plugin unknown (~/bin/coswitch-unknown) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+six at most
+a
+b
+coswitch: plugin unknown (~/.config/coswitch/plugins/unknown) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+Switched to a
+  A          1
+coswitch: plugin unknown (~/.config/coswitch/plugins/unknown) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+six at most
+left:
+-- over.sh --
+chmod +x over
+PATH=$HOME/bin:$PATH
+: > ~/pids
+rm ~/.config/coswitch/plugins/first
+for name in over part; do
+	printf 'contexts:\n  %s:\n    %s: x\n' $name $name > ~/.config/coswitch/config.yaml
+	cp over ~/bin/coswitch-$name
+	coswitch use $name 2>&1 | sed "s:$HOME:~:"
+	rm ~/bin/coswitch-$name
+	cp over ~/.config/coswitch/plugins/$name
+	coswitch use $name 2>&1 | sed "s:$HOME:~:"
+	rm ~/.config/coswitch/plugins/$name
+done
+[ $(sort -n ~/pids | tail -1 | cut -d' ' -f1) -ge 5 ] && echo 'it was going on'
+sleep 1
+while read -r depth pid; do kill -0 $pid 2>/dev/null && echo "left behind: $depth"; done < ~/pids
+echo done
+-- over.out --
+coswitch: over: plugin over (~/bin/coswitch-over) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+coswitch: over: plugin over (~/.config/coswitch/plugins/over) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+coswitch: part: plugin part (~/bin/coswitch-part) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+coswitch: part: plugin part (~/.config/coswitch/plugins/part) was stopped: it started itself again and again, as an older coswitch does, or a script that calls one
+it was going on
+done
+-- over --
+#!/bin/sh
+# As over, all of it goes to the old coswitch. As part, only what apply asks.
+D=${DEPTH:-0}; D=$((D+1)); export DEPTH=$D
+echo "$D $$" >> "$HOME/pids"
+[ $D -ge 6 ] && exec sleep 60
+case $0:$1 in
+*part:describe) printf 'value\tx\n' ;;
+*part:apply) "$WORLD/coswitch-0.2.1" show part ;;
+*) exec "$WORLD/coswitch-0.2.1" "$@" ;;
+esac
+-- first --
+#!/bin/sh
+echo "$1" >> "$HOME/first"
+[ $(grep -c . "$HOME/first") -ge 6 ] && exec sleep 60
+printf 'value\tx\n'
+-- home/.config/coswitch/config.yaml --
+contexts:
+  a: {A: "1"}
+  b: {A: "2"}

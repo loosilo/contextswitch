@@ -9,11 +9,12 @@ A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md)
 | Path | What it is |
 | --- | --- |
 | `internal/plugins/tools/` | The tools coswitch knows, one small YAML file each. **To add one, add a file here**: what it is, and which variable it reads |
-| `internal/plugins/` | The plugins that need code, one file each (`git`, `docker` and the variables in `simple.go`, `versions.go`, `aws.go`, `kubernetes.go`), behind the `Plugin` interface in `plugin.go`. `tool.go` reads the YAML ones and `external.go` runs yours |
+| `internal/plugins/` | The plugins that need code, one file each (`git`, `docker` and the variables in `simple.go`, `versions.go`, `aws.go`, `kubernetes.go`), behind the `Plugin` interface in `plugin.go`. `tool.go` reads the YAML ones, `external.go` runs yours, and `call.go` keeps one that calls coswitch from going on without end |
 | `internal/cli/` | The commands: `switch.go` (use, set, reset, save, back, off), `lanes.go` (lane, take), `show.go` (show, list), `diff.go`, `plugin.go`, `history.go`, `run.go`, `edit.go`, `secret.go`, `init.go`, `doctor.go`, `discover.go` (with `discover_contexts.go`, `discover_plan.go` and `undo.go`). `parts.go` is how all of them see a plugin; `part_aws.go` and `part_kubernetes.go` are what only those two know. `here.go` feeds Here, the screen, and `here_edit.go` its form. `plan.go` turns a context into changes, `transition.go` moves the terminal there, `folder.go` says which folder it goes to, `terminal_files.go` writes and removes the terminal's files, `print.go` prints them, and `undone.go` makes the list `back` and `off` end in |
 | `internal/config/` | Reads and edits `config.yaml`, and fills in `${...}` |
 | `internal/terminal/` | A terminal's state (kept in its own `COSWITCH_STATE` variable), the lane rules (`lanes.go`), the shell function and the shell startup files (`shell_setup.go`) |
 | `internal/aws/`, `internal/kube/` | The AWS CLI's files and SSO discovery; kubeconfig files |
+| `internal/process/` | Finds what a process has started, and ends it all |
 | `internal/secret/` | The macOS Keychain and Secret Service |
 | `docs/`, `examples/` | What people read. `TestDocsAreTrue` runs over them and the README: every context has to load, and every command and link has to exist |
 | `internal/ui/` | Here (`here.go`, `here_lane.go`), its form for a context (`edit.go`) and the list you pick from (`pick.go`) |

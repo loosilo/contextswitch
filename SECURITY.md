@@ -31,9 +31,9 @@ coswitch reads:
 - the `.env` file you give `coswitch secret import`
 
 It runs the `aws` CLI, `kubectl`, your editor on `edit`, the command you give `run`, and every plugin in
-`~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`. To list the values you can pick from, on
-Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`, `pulumi` and `sed`, each for its own lane,
-and the command under `choices` in a plugin file of yours.
+`~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`, except a copy of coswitch. To
+list the values you can pick from, on Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`,
+`pulumi` and `sed`, each for its own lane, and the command under `choices` in a plugin file of yours.
 coswitch opens no network connection of its own; the tools and plugins it runs may.
 
 coswitch writes:

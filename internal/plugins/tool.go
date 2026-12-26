@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/loosilo/contextswitch/internal/process"
 )
 
 // Tool is a plugin written as a few lines of YAML: which variable each of its settings sets. Most
@@ -96,7 +98,7 @@ func (t *Tool) Missing(in *Input, key string) string {
 		if k.path && !fileExists(ExpandHome(v, in.World.Home)) {
 			return in.Shown(t.name+"."+key) + " is not there yet"
 		}
-		if k.check != "" {
+		if k.check != "" && inCall() == nil { // in a call it could go on without end, and says nothing
 			ctx, stop := context.WithTimeout(context.Background(), time.Second)
 			defer stop()
 			cmd := exec.CommandContext(ctx, "sh", "-c", k.check)
@@ -110,6 +112,8 @@ func (t *Tool) Missing(in *Input, key string) string {
 				cmd.Env = append(cmd.Env, variable.Key+"="+variable.Value)
 			}
 			cmd.Env = append(cmd.Env, "VALUE="+v)
+			startCall(cmd, t.name, "check", nil)
+			cmd.Cancel = func() error { process.Stop(cmd.Process.Pid); return nil }
 			var failed *exec.ExitError
 			if err := cmd.Run(); errors.As(err, &failed) && failed.ExitCode() > 0 && failed.ExitCode() < 126 { // one cut short, or that could not run, says nothing
 				return strings.ReplaceAll(cmp.Or(k.missing, "there is no $VALUE"), "$VALUE", in.Shown(t.name+"."+key))
@@ -143,7 +147,16 @@ func (t *Tool) Choices(_ *Input, key string) ([]Choice, error) {
 		if k.Name != key || k.choices == "" {
 			continue
 		}
-		b, err := exec.Command("sh", "-c", k.choices).Output()
+		if err := cannotRun(t.name); err != nil {
+			return nil, err
+		}
+		cmd := exec.Command("sh", "-c", k.choices)
+		startCall(cmd, t.name, "choices", nil)
+		b, err := answer(cmd, t.name)
+		var refused refusal
+		if errors.As(err, &refused) {
+			return nil, err
+		}
 		if err != nil {
 			if t.path == "" {
 				return nil, nil // the tool may not be installed: a value can still be typed

@@ -82,6 +82,8 @@ Every release of coswitch, newest first. The format follows
 - A broken reference in a lane you `take` is blamed on the context it comes from, not the one you are on.
 - A second copy of coswitch on your `PATH`, such as `coswitch-old`, is no longer run as a plugin, which
   made every command slow.
+- `export MIN_COUNT=20` and `MIN_COUNT = 20` typed over a value in the form save `20`, instead of turning to
+  dots as a secret.
 
 ## [0.2.1] - 2026-12-26
 

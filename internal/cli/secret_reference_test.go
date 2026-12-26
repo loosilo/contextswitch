@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
+	"github.com/loosilo/contextswitch/internal/secret"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
 )
@@ -30,6 +32,7 @@ const referenceConfig = `contexts:
 func newReferenceWorld(t *testing.T) (*hereWorld, *bytes.Buffer) {
 	t.Helper()
 	w := newHereWorld(t)
+	w.env["SOME_PASSWORD"] = "zz-shell-password"
 	cfg, err := config.Parse(w.a.cfg.Path, []byte(referenceConfig))
 	if err != nil {
 		t.Fatal(err)
@@ -168,4 +171,69 @@ func TestTheProductionQuestionMasksASecretReference(t *testing.T) {
 	if got := strings.Join(w.a.guardingLanes(f), ""); got != "aws is "+mask+", which looks like production" {
 		t.Error(got)
 	}
+}
+
+func TestPlanUsesKeychainValuesInReferences(t *testing.T) {
+	w, _ := newReferenceWorld(t)
+	w.a.cfg.Contexts["stored"].Settings = config.Settings{
+		"secrets.SEGMENT": "stored/segment",
+		"env.SHORT_URL":   "postgres://orders:${SEGMENT}@db.example/orders",
+		"env.LONG_URL":    "postgres://orders:${secrets.SEGMENT}@db.example/orders",
+		"env.ALIAS_URL":   "${env.LONG_URL}",
+	}
+	w.env["SEGMENT"] = "value from the shell"
+	w.a.world.Secrets = func() (plugins.SecretStore, error) {
+		return templateStore{"stored/segment": "synthetic-'${keep-literal}'"}, nil
+	}
+	p, err := w.a.planHere(terminal.Frame{Context: "stored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"SHORT_URL", "LONG_URL", "ALIAS_URL"} {
+		var got terminal.Var
+		for _, v := range p.vars() {
+			if v.Name == name {
+				got = v
+			}
+		}
+		if want := "postgres://orders:synthetic-'${keep-literal}'@db.example/orders"; got.Value == nil || *got.Value != want || !got.Secret {
+			t.Errorf("%s did not get the secret URL and its mask", name)
+		}
+	}
+}
+
+func TestAKeychainReferenceKeepsALiteralTilde(t *testing.T) {
+	w, _ := newReferenceWorld(t)
+	w.a.cfg.Contexts["stored"].Settings["env.DSN"] = "${DB_PASSWORD}"
+	w.a.world.Secrets = func() (plugins.SecretStore, error) {
+		return templateStore{"stored/DB_PASSWORD": "~/literal"}, nil
+	}
+	p, err := w.a.planHere(terminal.Frame{Context: "stored"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.settings["env.DSN"] != "~/literal" {
+		t.Fatal("the keychain value was changed")
+	}
+}
+
+func TestPlanNamesTheSettingAndTheMissingKeychainItem(t *testing.T) {
+	w, _ := newReferenceWorld(t)
+	w.a.world.Secrets = func() (plugins.SecretStore, error) { return templateStore{}, nil }
+	_, err := w.a.planHere(terminal.Frame{Context: "stored"})
+	if err == nil || !strings.Contains(err.Error(), `env.DSN uses ${secrets.DB_PASSWORD}: secrets.DB_PASSWORD: test keychain has no item "stored/DB_PASSWORD"`) {
+		t.Fatalf("plan error = %v", err)
+	}
+}
+
+type templateStore map[string]string
+
+func (templateStore) Where() string { return "test keychain" }
+
+func (s templateStore) Get(item string) (string, error) {
+	value, ok := s[item]
+	if !ok {
+		return "", secret.ErrNotFound
+	}
+	return value, nil
 }

@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -10,14 +12,24 @@ import (
 //
 //	${kubernetes.namespace}  another setting (its short name works when it is unique: ${namespace})
 //	${context}               the context's name
-//	${HOME}                  a variable, from the terminal as it was before coswitch
+//	${HOME}                  a variable, from the context's secrets or the terminal before coswitch
 //	$${                      a literal ${
 //
-// resolve turns a short name into a full one. A setting that is not set is empty.
+// resolve turns a short name into a full one. An unset setting or variable is an error.
 func Expand(s Settings, context string, resolve func(string) (string, error), env func(string) (string, bool)) (Settings, error) {
+	return ExpandSecrets(s, context, resolve, env, nil)
+}
+
+// ExpandSecrets reads a keychain reference through read. The secrets section itself still holds
+// item names. With no reader, a keychain reference cannot be expanded.
+// With keys, it fills in only those, and what they refer to.
+func ExpandSecrets(s Settings, context string, resolve func(string) (string, error), env func(string) (string, bool), read func(key, item string) (string, error), keys ...string) (Settings, error) {
 	out := Settings{}
-	value := expander(s, out, context, resolve, env, false)
-	for k := range s {
+	value := expander(s, out, context, resolve, env, read)
+	if len(keys) == 0 {
+		keys = slices.Sorted(maps.Keys(s))
+	}
+	for _, k := range keys {
 		if _, err := value(k); err != nil {
 			return nil, err
 		}
@@ -25,16 +37,51 @@ func Expand(s Settings, context string, resolve func(string) (string, error), en
 	return out, nil
 }
 
-// Resolves says whether every ${...} of one value leads to something: Expand reads a setting or a
-// variable that is not there as empty, and here that is an error, as a cycle is.
+// Resolves says whether every ${...} of one value leads to something, without opening the keychain.
 func Resolves(s Settings, key, context string, resolve func(string) (string, error), env func(string) (string, bool)) bool {
-	_, err := expander(s, Settings{}, context, resolve, env, true)(key)
+	_, err := expander(s, Settings{}, context, resolve, env, func(_, _ string) (string, error) { return "", nil })(key)
 	return err == nil
 }
 
-// expander returns the value of a setting of s with ${...} filled in, keeping each in out. strict
-// refuses a setting or a variable that is not there.
-func expander(s, out Settings, context string, resolve func(string) (string, error), env func(string) (string, bool), strict bool) func(string) (string, error) {
+// ReferenceError is a ${...} of setting Key that leads nowhere. Its text quotes Ref, which in a
+// secret may be part of the value rather than a reference.
+type ReferenceError struct {
+	Key, Ref string
+	Unknown  bool   // the name is no setting coswitch has, and no variable's
+	Why      string // what is wrong with it
+}
+
+func (e *ReferenceError) Error() string {
+	if e.Unknown {
+		return fmt.Sprintf("%s uses %s: %s", e.Key, e.Ref, e.Why)
+	}
+	return fmt.Sprintf("%s uses %s, %s", e.Key, e.Ref, e.Why)
+}
+
+const notSet = "which is not set"
+
+// SecretReference is the keychain setting that a reference names, or "" for another kind of reference.
+// ${env.NAME} is one when the secret NAME took the variable's place.
+func SecretReference(s Settings, name string) string {
+	if n, ok := strings.CutPrefix(name, "secrets."); ok && isVariable(n) {
+		return name
+	}
+	if n, ok := strings.CutPrefix(name, "env."); ok && isVariable(n) {
+		if _, plain := s[name]; !plain {
+			name = n
+		}
+	}
+	if isVariable(name) {
+		key := "secrets." + name
+		if _, ok := s[key]; ok {
+			return key
+		}
+	}
+	return ""
+}
+
+// expander returns the value of a setting of s with ${...} filled in, keeping each in out.
+func expander(s, out Settings, context string, resolve func(string) (string, error), env func(string) (string, bool), read func(key, item string) (string, error)) func(string) (string, error) {
 	visiting := map[string]bool{}
 	var value func(key string) (string, error)
 	value = func(key string) (string, error) {
@@ -43,10 +90,7 @@ func expander(s, out Settings, context string, resolve func(string) (string, err
 		}
 		raw, ok := s[key]
 		if !ok {
-			if strict {
-				return "", fmt.Errorf("%s is not set", key)
-			}
-			return "", nil
+			return "", fmt.Errorf("%s is not set", key)
 		}
 		if visiting[key] {
 			return "", fmt.Errorf("%s refers to itself through ${...}", key)
@@ -65,20 +109,44 @@ func expander(s, out Settings, context string, resolve func(string) (string, err
 				return "", fmt.Errorf("%s has ${ without a closing }", key)
 			}
 			name := refName(ref)
+			stored := SecretReference(s, name)
 			rest = after
+			broken := func(why string) error { return &ReferenceError{Key: key, Ref: ref, Why: why} }
 			switch {
 			case name == "context":
 				b.WriteString(context)
+			case stored != "":
+				if _, ok := s[stored]; !ok {
+					return "", broken(notSet)
+				}
+				item, err := value(stored)
+				if err != nil {
+					return "", err
+				}
+				if read == nil {
+					return "", broken("which needs the keychain")
+				}
+				v, err := read(stored, item)
+				if err != nil {
+					return "", fmt.Errorf("%s uses %s: %w", key, ref, err)
+				}
+				b.WriteString(v)
 			case isVariable(name):
 				v, set := env(name)
-				if strict && !set {
-					return "", fmt.Errorf("%s uses ${%s}, which is not set", key, name)
+				if !set {
+					if _, here := s["env."+name]; here && key != "env."+name {
+						return "", broken(fmt.Sprintf("%s; ${env.%s} is the %s set here", notSet, name, name))
+					}
+					return "", broken(notSet)
 				}
 				b.WriteString(v)
 			default:
 				full, err := resolve(name)
 				if err != nil {
-					return "", fmt.Errorf("%s uses ${%s}: %v", key, name, err)
+					return "", &ReferenceError{Key: key, Ref: ref, Unknown: true, Why: err.Error()}
+				}
+				if _, ok := s[full]; !ok {
+					return "", broken(notSet)
 				}
 				v, err := value(full)
 				if err != nil {

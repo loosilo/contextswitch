@@ -83,21 +83,20 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		p.context, p.saved = ctx, s
 	}
 	p.raw = f.SettingsWithOverrides(p.saved)
-	s, err := a.expandSettings(p.raw, f.Context, base)
+	readOnly := len(quiet) > 0 && quiet[0]
+	in, err := a.resolveSettings(f, p.raw, base, readOnly)
 	if err != nil {
-		return nil, inContext(f.Context, a.expandError(f, err))
+		return nil, inContext(f.Context, err)
 	}
-	p.settings = s
-	if len(quiet) > 0 && quiet[0] {
+	p.settings, p.input = in.Settings, in
+	if readOnly {
 		p.asIs = a.inSecretHere
 	}
-	p.input = &plugins.Input{ContextName: f.Context, SecretContexts: a.secretOwners(f.Context, s), Settings: s, Terminal: id, Base: base, World: a.world}
-	p.input.Quiet = len(quiet) > 0 && quiet[0]
+	p.input.Terminal = id
 	p.input.Secret, p.input.Now = p.sensitive, a.inputNow(base)
-	p.input.Owner = func(key string) string { return a.owner(f, key) }
 	p.input.AWSProfileBackup = a.awsProfileBackupSession
 	for _, pl := range a.reg.List {
-		if len(quiet) > 0 && quiet[0] {
+		if readOnly {
 			if _, theirs := pl.(*plugins.External); theirs || pl.Name() == "secrets" {
 				continue
 			}
@@ -114,21 +113,66 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	return p, nil
 }
 
+// resolveSettings is the part of planning that doctor can check without running a person's plugins.
+func (a *app) resolveSettings(f terminal.Frame, raw config.Settings, base func(string) (string, bool), quiet bool) (*plugins.Input, error) {
+	in := &plugins.Input{
+		ContextName: f.Context, World: a.world, Base: base, Quiet: quiet,
+		Owner:  func(key string) string { return a.owner(f, key) },
+		Secret: func(key string) bool { return a.sensitive(raw, key) },
+	}
+	for _, key := range sortedKeys(raw) {
+		if keychainDerived(raw, key, a.reg) && !a.acceptsKeychainValue(key) {
+			return nil, fmt.Errorf("%s cannot use a keychain value; put the reference in an environment variable under env", key)
+		}
+	}
+	read := in.ReadSecret
+	if quiet {
+		read = maskedKeychainValue
+	}
+	var err error
+	in.Settings, err = a.expandSettings(raw, f.Context, base, read)
+	if err != nil {
+		return nil, a.expandError(f, raw, err)
+	}
+	return in, nil
+}
+
+// A keychain value can go into the environment, but must never become an argument, a file,
+// a path kept in terminal state, or an input whose handling an executable plugin controls.
+func (a *app) acceptsKeychainValue(key string) bool {
+	plugin, name, _ := strings.Cut(key, ".")
+	switch plugin {
+	case "env":
+		return name != "PATH" && !strings.HasPrefix(name, "COSWITCH_")
+	case "git":
+		return name != "ssh_key"
+	case "docker":
+		return true
+	case "aws":
+		return name == "region"
+	}
+	_, ok := a.reg.Get(plugin).(*plugins.Tool)
+	return ok
+}
+
+func maskedKeychainValue(_, _ string) (string, error) { return mask, nil }
+
 // expandSettings fills in ${...} and, where a variable begins with ~, the home directory.
-func (a *app) expandSettings(raw config.Settings, context string, base func(string) (string, bool)) (config.Settings, error) {
+// With keys, only those and what they refer to are filled in.
+func (a *app) expandSettings(raw config.Settings, context string, base func(string) (string, bool), read func(key, item string) (string, error), keys ...string) (config.Settings, error) {
 	// Before ${...}: a variable that refers to another then gets its path, wherever in the value.
 	// The home directory is doubled where it would read as a reference.
-	written := fillHome(raw, strings.ReplaceAll(a.home, "${", "$${"))
-	settings, err := config.Expand(written, context, a.reg.Resolve, base)
-	// And after: a variable may begin with a reference to a tool's setting, as in ${git.ssh_key}.
-	return fillHome(settings, a.home), err
+	written := fillHome(raw, strings.ReplaceAll(a.home, "${", "$${"), nil)
+	settings, err := config.ExpandSecrets(written, context, a.reg.Resolve, base, read, keys...)
+	// A tool's setting may also begin with ~. Bytes from the keychain are literal.
+	return fillHome(settings, a.home, func(key string) bool { return keychainDerived(raw, key, a.reg) }), err
 }
 
 // fillHome is a copy of s with home for the ~ that begins a variable.
-func fillHome(s config.Settings, home string) config.Settings {
+func fillHome(s config.Settings, home string, literal func(string) bool) config.Settings {
 	out := maps.Clone(s)
 	for key, value := range out {
-		if strings.HasPrefix(key, "env.") && (value == "~" || strings.HasPrefix(value, "~/")) {
+		if strings.HasPrefix(key, "env.") && (value == "~" || strings.HasPrefix(value, "~/")) && (literal == nil || !literal(key)) {
 			// Keep the path after ~ as written, including .. after a symlink.
 			out[key] = home + value[1:]
 		}
@@ -140,27 +184,11 @@ func fillHome(s config.Settings, home string) config.Settings {
 // secret one.
 func (a *app) inputNow(base func(string) (string, bool)) *plugins.Input {
 	raw := a.rawSettings(a.state.Frame)
-	settings, err := a.expandSettings(raw, a.state.Context, base)
+	settings, err := a.expandSettings(raw, a.state.Context, base, maskedKeychainValue)
 	if err != nil {
 		settings = raw // the terminal keeps what it had when the config was changed since
 	}
 	return &plugins.Input{Settings: settings, Secret: func(key string) bool { return a.sensitive(raw, key) }}
-}
-
-func (a *app) secretOwners(context string, settings config.Settings) map[string]string {
-	owners := map[string]string{}
-	for key, item := range settings {
-		if !strings.HasPrefix(key, "secrets.") {
-			continue
-		}
-		for name := context; name != ""; name = a.cfg.Contexts[name].Extends {
-			if value, ok := a.cfg.Contexts[name].Settings[key]; ok && value == item {
-				owners[key] = name
-				break
-			}
-		}
-	}
-	return owners
 }
 
 // signIn runs the sign-ins a plan needs, saying each first.

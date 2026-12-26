@@ -20,6 +20,16 @@ Every release of coswitch, newest first. The format follows
   it says how to have the name there, without asking.
 - When the installer cannot check who built the download, it says so in one sentence and asks nothing of you.
   Without a terminal it asks nothing and changes no startup file.
+- A secret can be used inside another value: `postgres://app:${DB_PASSWORD}@db.example/app` gets the password
+  from the keychain, and the whole address is masked. Before, the password was left empty.
+- A `${...}` that leads to nothing, or a keychain item that is gone, now stops the switch and names the
+  setting, and `show` and `doctor` say it too. Before, it was filled in as nothing. Write `$${` for a
+  literal `${`.
+- `coswitch back` asks why before it brings back a context with `confirm: true`, a lane taken from one or a
+  production value. An expiry that would have to ask turns coswitch off in that terminal instead.
+- An expiry goes back past everything done on the expiring context, `set` and `take` included, in one step.
+- A keychain variable now replaces a plain variable of the same name inherited from a parent context, with
+  no `null` to write.
 - A number on Here means the same context every time, whatever you switched to meanwhile and in every
   terminal. Before, the list put the context used last first, so every switch renumbered it. The context you
   are on has its number too.

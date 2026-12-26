@@ -108,30 +108,79 @@ func (a *app) laneRows(p *plan) []laneRow {
 	return out
 }
 
-// guardingLanes says, for each lane of f taken from a context that asks why, a value of it changed since or
-// not, "aws comes from acme-prod, which asks why", and for each one typed by hand that is production, "kubectl is
-// prod-eks, which looks like production".
-func (a *app) guardingLanes(f terminal.Frame) []string {
-	var parts []string
+// laneGuard is a lane of a frame that asks why: taken from a context that does, or typed by hand as
+// production.
+type laneGuard struct {
+	lane string
+	from string // the context it was taken from, "" for a value typed by hand
+	key  string // of a value typed by hand: the setting that holds it
+	why  string // "aws comes from acme-prod, which asks why"
+}
+
+// laneGuards are the lanes of f that ask why, whether or not a value of them was changed since.
+func (a *app) laneGuards(f terminal.Frame) []laneGuard {
+	var out []laneGuard
 	raw := a.rawSettings(f)
 	for _, lane := range a.laneNames() {
 		from := f.Lanes[lane]
 		if from == "" {
 			from = f.Edited[lane]
 		}
-		if from != "" {
-			if ctx, _, err := a.cfg.Resolve(from); err == nil && ctx.Confirm {
-				parts = append(parts, lane+" comes from "+from+", which asks why")
-				continue
-			}
+		if a.confirms(from) {
+			out = append(out, laneGuard{lane: lane, from: from, why: lane + " comes from " + from + ", which asks why"})
+			continue
 		}
 		if kind, _ := f.LaneSource(lane); kind == "hand" {
 			if key := a.leading(lane); key != "" && a.productionValue(lane, raw[key]) {
-				parts = append(parts, lane+" is "+a.shown(raw, key)+", which looks like production")
+				out = append(out, laneGuard{lane: lane, key: key, why: lane + " is " + a.shown(raw, key) + ", which looks like production"})
 			}
 		}
 	}
+	return out
+}
+
+// guardingLanes says why, for each lane of f that asks it.
+func (a *app) guardingLanes(f terminal.Frame) []string {
+	var parts []string
+	for _, g := range a.laneGuards(f) {
+		parts = append(parts, g.why)
+	}
 	return parts
+}
+
+// confirms says whether a context asks why.
+func (a *app) confirms(context string) bool {
+	if context == "" {
+		return false
+	}
+	ctx, _, err := a.cfg.Resolve(context)
+	return err == nil && ctx.Confirm
+}
+
+// question is what a terminal is asked before it goes back: askWhy's words, and why in a sentence for
+// where nobody can be asked.
+type question struct{ what, before, because, why string }
+
+// entering is the question for going from cur to f, nil when f brings nothing that asks why and that
+// cur does not have already.
+func (a *app) entering(cur, f terminal.Frame) *question {
+	if f.Context != cur.Context && a.confirms(f.Context) {
+		return &question{f.Context, "switching", "confirm: true", f.Context + " asks why"}
+	}
+	for _, g := range a.laneGuards(f) {
+		if g.from != "" {
+			if g.from != cur.Context && cur.Lanes[g.lane] != g.from && cur.Edited[g.lane] != g.from {
+				return &question{g.from, "taking its " + g.lane + " lane", "confirm: true", g.why}
+			}
+			continue
+		}
+		raw := a.rawSettings(f)
+		if !a.same(a.rawSettings(cur)[g.key], raw[g.key]) {
+			a.learn(raw)
+			return &question{g.lane + " " + a.shown(raw, g.key), "switching", "production", g.why}
+		}
+	}
+	return nil
 }
 
 // productionValue says whether a lane's value typed by hand is production: only contexts that ask why use

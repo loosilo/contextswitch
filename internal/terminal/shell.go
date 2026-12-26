@@ -56,10 +56,13 @@ const bashPrompt = `case $- in *i*)
 esac
 `
 
+// The shell code carries secrets. Tracing must stay off through both its capture and its evaluation.
 const wrapper = `coswitch() {
-  local __cs_code __cs_rc
+  local __cs_code __cs_rc __cs_trace=
+  case $- in *x*) __cs_trace=1; set +x ;; esac
   { __cs_code="$(COSWITCH_SHELL=%s COSWITCH_PID=$$ command coswitch "$@" 3>&1 1>&4 4>&-)"; __cs_rc=$?; } 4>&1
   [ -n "$__cs_code" ] && eval "$__cs_code"
+  [ -n "$__cs_trace" ] && set -x
   return $__cs_rc
 }
 `

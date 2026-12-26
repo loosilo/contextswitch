@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -111,11 +112,7 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 	// A use that changes nothing is no step for `coswitch back`. switchTo makes it one if it moves the
 	// terminal to the context's folder.
 	push := !a.state.Frame.SameSelection(f)
-	before := a.state.Frame
-	if h := pastSteps(a.state.Back, f); before.SameSelection(f) && len(h) > 0 {
-		before = h[len(h)-1]
-	}
-	footer := a.expiryNote(name, describe(before))
+	footer := a.expiryNote(name, append(slices.Clone(a.state.Back), a.state.Frame))
 	o := switchOpts{push: push, enter: true, header: lines, footer: footer, report: report}
 	if name != "" {
 		// The same list Here prints; with no context there are only the lines above.
@@ -136,17 +133,33 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 	return err
 }
 
-func (a *app) expiryNote(name, before string) []string {
-	if ctx, _, err := a.cfg.Resolve(name); err == nil && ctx.Expires > 0 {
-		return []string{a.fit(fmt.Sprintf("%s expires in %s; this terminal then goes back to %s.", name, human(ctx.Expires), before))}
+// expiryNote says where name's expiry will leave this terminal. history ends with what was there
+// before the switch to it.
+func (a *app) expiryNote(name string, history []terminal.Frame) []string {
+	ctx, _, err := a.cfg.Resolve(name)
+	if err != nil || ctx.Expires <= 0 {
+		return nil
 	}
-	return nil
+	when := fmt.Sprintf("%s expires in %s; ", name, human(ctx.Expires))
+	var before terminal.Frame
+	if h := pastSteps(history, name, time.Now().Add(ctx.Expires)); len(h) > 0 {
+		before = h[len(h)-1]
+	}
+	if q := a.entering(terminal.Frame{}, before); q != nil {
+		return []string{a.fit(when + "coswitch then turns off because " + q.why + ".")}
+	}
+	return []string{a.fit(when + "this terminal then goes back to " + describe(before) + ".")}
 }
 
-// pastSteps is the history without its newest steps onto what f is on: where an expiry of f goes back
-// to. A use that only moved the terminal is such a step, for `coswitch back`.
-func pastSteps(history []terminal.Frame, f terminal.Frame) []terminal.Frame {
-	for len(history) > 0 && history[len(history)-1].SameSelection(f) {
+// pastSteps is the history without the newest steps an expiry of context cannot go back to at that
+// time: those of the same context, with its changes and the lanes taken there, and those that will
+// have run out themselves.
+func pastSteps(history []terminal.Frame, context string, at time.Time) []terminal.Frame {
+	for len(history) > 0 {
+		h := history[len(history)-1]
+		if h.Context != context && (h.Expires == 0 || h.Expires > at.Unix()) {
+			break
+		}
 		history = history[:len(history)-1]
 	}
 	return history
@@ -652,19 +665,22 @@ func (a *app) plainSecret(k string, raw config.Settings) string {
 
 func (a *app) backCmd() *cobra.Command {
 	var expired bool
+	var reason string
 	cmd := &cobra.Command{
 		Use:   "back",
 		Short: "Undo the last switch or change in this terminal",
 		Long: `Undo the last switch or change in this terminal.
 
 If it took you into a folder and you are still there, or below it, you go back
-to the folder you left. If you have gone elsewhere since, you stay there.`,
+to the folder you left. If you have gone elsewhere since, you stay there.
+If that brings back a context with confirm: true, a lane taken from one or a
+production value, it asks why first.`,
 		Example: "  coswitch back",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cur := a.state.Frame
 			if expired {
-				a.state.Back = pastSteps(a.state.Back, cur)
+				a.state.Back = pastSteps(a.state.Back, cur.Context, time.Now())
 			}
 			if len(a.state.Back) == 0 {
 				if expired {
@@ -682,7 +698,7 @@ to the folder you left. If you have gone elsewhere since, you stay there.`,
 			if expired {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
-			if err := a.switchTo(prev, switchOpts{header: []string{header}, undo: true, expired: expired}); err != nil {
+			if err := a.restore(prev, switchOpts{header: []string{header}, undo: true, expired: expired}, reason); err != nil {
 				if !expired || switched(err) {
 					return err
 				}
@@ -693,8 +709,45 @@ to the folder you left. If you have gone elsewhere since, you stay there.`,
 		},
 	}
 	cmd.Flags().BoolVar(&expired, "expired", false, "used by the shell hook when a context expires")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, when asked (kept in history)")
 	_ = cmd.Flags().MarkHidden("expired")
 	return cmd
+}
+
+// restore is switchTo for back: it asks why first when f brings what asks it. An expiry has nobody to
+// ask, so there that is an error.
+func (a *app) restore(f terminal.Frame, o switchOpts, reason string) error {
+	if !inShell() {
+		return a.needShell()
+	}
+	if err := a.load(); err != nil {
+		return err
+	}
+	cur := a.state.Frame
+	if o.expired {
+		cur = terminal.Frame{} // what the expiring context had is not this terminal's to keep
+	}
+	q := a.entering(cur, f)
+	if q != nil {
+		if o.expired {
+			return errors.New(q.why)
+		}
+		var err error
+		if f.Reason, err = a.askWhy(q.what, q.before, q.because, reason); err != nil {
+			return err
+		}
+		// Entering a context again with a new reason gives it its time again, as use does: else it
+		// would end at the next prompt.
+		if q.what == f.Context && f.Expires != 0 && f.Expires <= time.Now().Unix() {
+			f.Expires = 0
+			o.footer = a.expiryNote(f.Context, a.state.Back[:len(a.state.Back)-1])
+		}
+	}
+	err := a.switchTo(f, o)
+	if q != nil && switched(err) {
+		a.logHistory("back", f)
+	}
+	return err
 }
 
 func (a *app) offCmd() *cobra.Command {

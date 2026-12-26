@@ -24,11 +24,11 @@ import (
 func (a *app) doctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use: "doctor", Short: "Check the shell setup, your plugins and the tools you use",
-		Long: `Check the binary on PATH, the function in this shell, the rc line and your own
-plugins. With a prompt of your own, say what would add a context's name to it.
-Check a tool only when something here needs it: the AWS CLI and its
-sign-ins when ~/.aws/config uses SSO, kubectl when a kubeconfig or a context
-does. Print the report and repair commands to stdout, and with no contexts yet,
+		Long: `Check the binary on PATH, the function in this shell, the rc line, context
+references, keychain items and your own plugins. With a prompt of your own, say
+what would add a context's name to it. Check the AWS CLI for SSO sign-ins, and
+kubectl when a kubeconfig or a context needs it.
+Print the report and repair commands to stdout, and with no contexts yet,
 how to make the first. Nothing is changed or signed in.
 Exit status is 0 when all checks pass, 1 when anything is missing.`,
 		Example: "  coswitch doctor",
@@ -99,13 +99,32 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		})
 	}
 	if contexts, err := config.Load(config.DefaultPath(a.home)); err == nil {
+		read := *a
+		read.cfg = contexts
 		said := map[string]bool{} // once, not again for each context that extends it
+		base := a.state.BaseLookup(a.lookup)
+		// One mistake that other contexts inherit is said once, with all their names.
+		var broken []string
+		where := map[string][]string{}
+		checkRefs := func(label string, f terminal.Frame, raw config.Settings) {
+			in, err := read.resolveSettings(f, raw, base, false)
+			if err == nil {
+				err = (plugins.Secrets{}).Apply(in, &plugins.Effect{})
+			}
+			if err != nil {
+				if where[err.Error()] == nil {
+					broken = append(broken, err.Error())
+				}
+				where[err.Error()] = append(where[err.Error()], label)
+			}
+		}
 		for _, name := range contexts.Order {
 			_, s, err := contexts.Resolve(name)
 			if err != nil {
 				continue
 			}
-			in := &plugins.Input{Settings: s, World: a.world, Base: a.state.BaseLookup(a.lookup), Secret: func(key string) bool { return a.sensitive(s, key) }}
+			checkRefs(name, terminal.Frame{Context: name}, s)
+			in := &plugins.Input{Settings: s, World: a.world, Base: base, Secret: func(key string) bool { return a.sensitive(s, key) }}
 			for _, key := range sortedKeys(s) {
 				plugin, setting, _ := strings.Cut(key, ".")
 				c, ok := a.reg.Get(plugin).(plugins.Checker)
@@ -119,6 +138,26 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 					}
 				}
 			}
+		}
+		if a.state != nil && len(a.state.Set) > 0 {
+			f := a.state.Frame
+			checkRefs("this terminal ("+describe(f)+")", f, read.rawSettings(f))
+		}
+		for _, message := range broken {
+			names := where[message]
+			// The terminal repeats its context's mistake: the context's line says it.
+			if n := len(names); n > 1 && strings.HasPrefix(names[n-1], "this terminal (") {
+				names = names[:n-1]
+			}
+			line := strings.Join(names, ", ") + ": " + message
+			switch {
+			case strings.HasPrefix(line, "this terminal ("):
+			case len(names) > 1:
+				line = "contexts " + line
+			default:
+				line = "context " + line
+			}
+			checks = append(checks, func() (bool, string, string) { return false, line, "" })
 		}
 	}
 	cfg, err := aws.Load(a.home)

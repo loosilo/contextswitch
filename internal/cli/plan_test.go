@@ -87,7 +87,7 @@ func TestTildeInAPlainVariableMeansHome(t *testing.T) {
 		"env.URL": "sqlite:///${env.DATA}/survey.db", "env.BOTH": "/opt/shared:${env.DATA}", "env.KEY": "${git.ssh_key}",
 		"env.NOT":       "${env.OTHER}:${env.MIDDLE}",
 		"secrets.TOKEN": "~/item", "git.ssh_key": "~/.ssh/k",
-	}, "survey", func(string) (string, bool) { return "", false })
+	}, "survey", func(string) (string, bool) { return "", false }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

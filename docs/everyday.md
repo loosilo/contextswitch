@@ -75,6 +75,10 @@ PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
     expires: 1h
 ```
 
-`confirm` asks why before the switch, and before taking one of its lanes. `coswitch history` keeps the answers.
-`expires` goes back by itself. After the switch your commands just run: the question is asked once, not before
-each command.
+`confirm` asks why before the switch, and before taking one of the context's lanes. `coswitch back` asks
+again when it would bring back the context, a lane taken from it or a production value you switched away
+from. An empty answer cancels, and `coswitch off` never asks. `coswitch history` keeps the answers.
+
+`expires` goes back by itself, to what the terminal had before that context. Nobody is there to be asked
+then, so if going back would need a reason, coswitch turns off in that terminal and says why. The switch
+tells you beforehand which of the two will happen.

@@ -17,6 +17,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/safefile"
 	"github.com/loosilo/contextswitch/internal/secret"
+	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
 )
 
@@ -89,7 +90,16 @@ func (a *app) importEnv(path, name string) error {
 	if err != nil {
 		return err
 	}
-	for _, key := range sortedKeys(values) {
+	// What the context keeps in the keychain first: another line may be made with it.
+	rank := func(name string) int {
+		if _, ok := saved["secrets."+name]; ok {
+			return 0
+		}
+		return 1
+	}
+	names := sortedKeys(values)
+	slices.SortStableFunc(names, func(x, y string) int { return rank(x) - rank(y) })
+	for _, key := range names {
 		if err := im.take(key, values[key], saved); err != nil {
 			return err
 		}
@@ -199,12 +209,15 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 	_, kept := saved[secretKey]
 	hidden := kept || ui.HoldsSecret(name, value)
 
-	if item, ok := own[secretKey]; ok {
+	if _, ok := own[secretKey]; ok {
 		if value == "" {
 			im.unchanged = append(im.unchanged, name)
 			return nil
 		}
-		item = im.expanded(saved, secretKey, item)
+		item, err := im.item(saved, secretKey)
+		if err != nil {
+			return err
+		}
 		old, found, err := im.get(name, item)
 		switch {
 		case err != nil:
@@ -240,12 +253,16 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 	}
 
 	// The context says nothing of this name itself; what it extends may.
-	if item, ok := saved[secretKey]; ok {
+	if _, ok := saved[secretKey]; ok {
 		if value == "" {
 			im.unchanged = append(im.unchanged, name)
 			return nil
 		}
-		old, found, err := im.get(name, im.expanded(saved, secretKey, item))
+		item, err := im.item(saved, secretKey)
+		if err != nil {
+			return err
+		}
+		old, found, err := im.get(name, item)
 		if err != nil {
 			return err
 		}
@@ -361,11 +378,39 @@ func (im *envImport) differs(name string, hidden bool) {
 
 // expanded is a saved value with ${...} filled in, or as written where that cannot be done.
 func (im *envImport) expanded(saved config.Settings, key, written string) string {
-	s, err := im.a.expandSettings(saved, im.context, im.a.state.BaseLookup(im.a.lookup))
-	if err != nil {
-		return written
+	if value, err := im.fill(saved, key); err == nil {
+		return value
 	}
-	return s[key]
+	return written
+}
+
+// item is the keychain item that a secrets setting names. One that cannot be filled in is an error:
+// a value stored under the text as written would be read by nothing.
+func (im *envImport) item(saved config.Settings, key string) (string, error) {
+	item, err := im.fill(saved, key)
+	if err != nil {
+		return "", inContext(im.context, im.a.expandError(terminal.Frame{Context: im.context}, saved, err))
+	}
+	return item, nil
+}
+
+// fill fills in the ${...} of one saved setting, and of what it refers to, as a switch would. What
+// another setting cannot fill in is not this one's matter.
+func (im *envImport) fill(saved config.Settings, key string) (string, error) {
+	read := func(secretKey, item string) (string, error) {
+		for _, v := range im.values { // on its way into the keychain from this file
+			if v.item == item {
+				return v.value, nil
+			}
+		}
+		value, found, err := im.get(strings.TrimPrefix(secretKey, "secrets."), item)
+		if err == nil && !found {
+			err = secret.ErrNotFound
+		}
+		return value, err
+	}
+	s, err := im.a.expandSettings(saved, im.context, im.a.state.BaseLookup(im.a.lookup), read, key)
+	return s[key], err
 }
 
 func (im *envImport) open() (secret.Store, error) {
@@ -435,6 +480,7 @@ func (im *envImport) report(path string, create bool, asWritten, fillable, forms
 		if len(names) == 0 {
 			return
 		}
+		slices.Sort(names)
 		say(title + ":")
 		joined := strings.Join(names, ", ")
 		if a.width > 2 {

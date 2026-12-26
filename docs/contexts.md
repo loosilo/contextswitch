@@ -76,13 +76,16 @@ keychain stay as written.
 
 ## Values from other values
 
-`${...}` refers to another setting, `${context}` to the context's name, and anything in capitals to a
-variable of your terminal:
+`${...}` refers to another setting and `${context}` to the context's name. A name in capitals reads
+a [secret of the context](secrets.md#use-a-password-inside-an-address) if the context has one with that name,
+or a variable from before coswitch switched this terminal:
 
 ```yaml
     LOG_FILE: ${HOME}/logs/${context}.log
     APP_NAMESPACE: ${kubernetes.namespace}
 ```
+
+An unset reference stops the switch and names the setting that uses it. Write `$${` for a literal `${`.
 
 ## What a context does when you switch
 
@@ -90,7 +93,7 @@ variable of your terminal:
 | --- | --- |
 | `description` | Shown beside the name |
 | `folder` | `use` takes you there. `back` and `off` return you, unless you have since moved elsewhere |
-| `confirm: true` | Asks why before switching, and keeps the answer in `coswitch history` |
-| `expires: 1h` | Goes back to the context before it, at the first prompt after that time, without moving you |
+| `confirm: true` | Asks why before you switch to it, take a lane of it or go `back` to it, and keeps the answer in `coswitch history` |
+| `expires: 1h` | Goes back at the first prompt after that time, without moving you. If going back would need a reason, coswitch turns off |
 
 Changing folder never switches anything.

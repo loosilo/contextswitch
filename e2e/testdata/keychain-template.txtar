@@ -1,0 +1,173 @@
+# The terminal and its children get the completed URL. Reports, files and saved state get no password.
+[!keychain] skip 'needs the macOS keychain or isolated Secret Service'
+chmod 755 check-url
+chmod 755 home/.config/coswitch/plugins/refuse
+terminal zsh urls.sh
+stdout '^use: program received both URLs$'
+stdout '^run: program received both URLs$'
+stdout '^take: program received both URLs$'
+stdout '^back: program received both URLs$'
+stdout '^  DATABASE_URL +••••••$'
+stdout '^  DATABASE_URL +•••••• +was http://localhost$'
+stdout '^  KEYCHAIN_URL +••••••$'
+stdout '"env.DATABASE_URL": "••••••"'
+stdout '"env.KEYCHAIN_URL": "••••••"'
+stdout '^DATABASE_URL +•••••• +http://localhost$'
+stdout 'plugin refuse .* failed: cannot use ••••••'
+stdout '^coswitch: unsafe: git.ssh_key cannot use a keychain value'
+stdout 'CONFIG_URL +••••••'
+! stdout 'copper-violet-73|amber-harbor-92'
+grep '"DATABASE_URL":"sha256:' state
+! grep 'copper-violet-73|amber-harbor-92' state
+! grep 'copper-violet-73|amber-harbor-92' home/.config/coswitch/config.yaml
+grep '"env.DATABASE_URL":"••••••"' home/.local/state/coswitch/history.jsonl
+! grep 'copper-violet-73|amber-harbor-92' home/.local/state/coswitch/history.jsonl
+
+# The inherited plain setting has no row of its own. Its parent and its file entry are untouched.
+terminal zsh inherited.sh
+stdout '^use: program received the replacement$'
+stdout -count=1 '^  DATABASE_URL +••••••$'
+! stdout 'http://localhost|copper-violet-73'
+! grep 'DATABASE_URL: null' home/.config/coswitch/config.yaml
+grep 'DATABASE_URL: ''http://localhost''' home/.config/coswitch/config.yaml
+
+# ${env.NAME} reads the secret that took the inherited variable's place, masked like any other.
+terminal zsh took-place.sh
+stdout '^plain: program received the plain password$'
+stdout '^secret: program received the keychain password$'
+stdout -count=1 '"env.LOCAL_URL": "••••••"'
+! stdout 'amber-harbor-92'
+! grep 'amber-harbor-92' home/.config/coswitch/config.yaml
+! grep 'amber-harbor-92' home/.local/state/coswitch/history.jsonl
+
+# Reports agree on both names when a keychain item goes missing.
+terminal zsh missing.sh
+stdout -count=3 'gone: env.DATABASE_URL uses \$\{DB_PASSWORD\}: secrets.DB_PASSWORD: .* has no item "keychain-template/missing"'
+stdout '^after failure: local http://localhost$'
+! stdout 'Switched to gone|copper-violet-73'
+
+# Here's actual screen gets the same mask.
+env TERMINAL_COLUMNS=80
+terminal -tty zsh here.sh 'CONFIG_URL' '=q'
+stdout 'CONFIG_URL +••••••'
+! stdout 'copper-violet-73|amber-harbor-92'
+
+# Shell tracing must not write the generated exports to the terminal.
+terminal zsh trace.sh
+stdout '^trace: program received both URLs$'
+! stdout 'copper-violet-73|amber-harbor-92'
+terminal bash trace.sh
+stdout '^trace: program received both URLs$'
+! stdout 'copper-violet-73|amber-harbor-92'
+
+-- trace.sh --
+set -x
+coswitch use staging || exit
+case $- in
+  *x*) set +x ;;
+  *) exit 1 ;;
+esac
+./check-url trace
+
+-- urls.sh --
+set -e
+printf 'copper-violet-73' | coswitch secret set DB_PASSWORD -c staging >/dev/null
+printf 'amber-harbor-92' | coswitch secret set SEGMENT -c staging >/dev/null
+# An inherited secret with a plain-sounding name still has to be masked.
+coswitch use staging
+./check-url use
+coswitch run staging -- ./check-url run
+coswitch show staging
+coswitch list --json
+coswitch diff staging local
+coswitch use staging 'DATABASE_URL=postgres://parcels:${secrets.DB_PASSWORD}@db.example/parcels?schema=orders'
+coswitch history --json
+coswitch save staged-review --yes
+coswitch use local
+coswitch take variables staging
+./check-url take
+coswitch use staging
+coswitch use local
+coswitch back
+./check-url back
+coswitch doctor || :
+if coswitch take refuse diagnostic; then exit 1; fi
+if coswitch show unsafe; then exit 1; fi
+s=$(printf %s "$COSWITCH_STATE" | tr '_-' '/+')
+while [ $(("${#s}" % 4)) -ne 0 ]; do s="$s="; done
+printf %s "$s" | base64 -d > state
+
+-- check-url --
+#!/bin/sh
+set -eu
+[ "$DATABASE_URL" = 'postgres://parcels:copper-violet-73@db.example/parcels' ]
+[ "$KEYCHAIN_URL" = 'https://amber-harbor-92@api.example' ]
+[ "$CONFIG_URL" = "$KEYCHAIN_URL" ]
+printf '%s: program received both URLs\n' "$1"
+
+-- inherited.sh --
+set -e
+printf 'copper-violet-73' | coswitch secret set DATABASE_URL -c replacement >/dev/null
+coswitch use replacement
+[ "$DATABASE_URL" = copper-violet-73 ]
+echo 'use: program received the replacement'
+
+-- took-place.sh --
+set -e
+coswitch use plain >/dev/null 2>&1
+[ "$LOCAL_URL" = 'postgres://parcels:parcels@localhost/parcels' ]
+echo 'plain: program received the plain password'
+printf 'amber-harbor-92' | coswitch secret set DB_PASSWORD -c stored >/dev/null
+coswitch use stored
+[ "$LOCAL_URL" = 'postgres://parcels:amber-harbor-92@localhost/parcels' ]
+[ "$DB_PASSWORD" = amber-harbor-92 ]
+echo 'secret: program received the keychain password'
+coswitch show stored
+coswitch list --json | grep -A8 '"name": "stored"' | grep LOCAL_URL
+
+-- missing.sh --
+set -e
+coswitch use local >/dev/null 2>&1
+! coswitch use gone || exit 1
+! coswitch show gone || exit 1
+! coswitch doctor || exit 1
+echo "after failure: $COSWITCH_CONTEXT $DATABASE_URL"
+
+-- here.sh --
+coswitch use staging >/dev/null 2>&1 || exit
+coswitch
+echo
+
+-- home/.config/coswitch/plugins/refuse --
+#!/bin/sh
+case "$1" in
+describe) printf 'flag\n' ;;
+apply) printf 'cannot use %s\n' "$DATABASE_URL" >&2; exit 1 ;;
+esac
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  local:
+    env: {DATABASE_URL: 'http://localhost'}
+  staging:
+    env:
+      DATABASE_URL: 'postgres://parcels:${DB_PASSWORD}@db.example/parcels'
+      KEYCHAIN_URL: 'https://${secrets.SEGMENT}@api.example'
+      CONFIG_URL: '${env.KEYCHAIN_URL}'
+  replacement:
+    extends: local
+  diagnostic:
+    refuse: {flag: reject}
+  unsafe:
+    extends: staging
+    git: {ssh_key: '${env.DATABASE_URL}'}
+  gone:
+    secrets: {DB_PASSWORD: keychain-template/missing}
+    env: {DATABASE_URL: 'postgres://parcels:${DB_PASSWORD}@db.example/parcels'}
+  plain:
+    env:
+      DB_PASSWORD: parcels
+      LOCAL_URL: 'postgres://parcels:${env.DB_PASSWORD}@localhost/parcels'
+  stored:
+    extends: plain
+    secrets: {DB_PASSWORD: keychain-template/stored}

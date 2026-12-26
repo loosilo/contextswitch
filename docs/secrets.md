@@ -18,7 +18,8 @@ this terminal is on.
 
 ## Use a password inside an address
 
-After storing `DB_PASSWORD`, add this to the same context in `coswitch edit client-a`:
+After storing `DB_PASSWORD`, add this to the same context in `coswitch edit client-a`. In the form that
+`coswitch` opens with `e`, you can type it as `DATABASE_URL=postgres://parcels:${DB_PASSWORD}@...`:
 
 ```yaml
     env:

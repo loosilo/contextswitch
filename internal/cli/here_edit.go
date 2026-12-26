@@ -20,13 +20,14 @@ import (
 	"github.com/loosilo/contextswitch/internal/ui"
 )
 
-// editScreen returns the saved name so Here can reload it and switch.
-func (a *app) editScreen(name string) (string, error) {
+// editScreen returns the saved name so Here can reload it and switch. It waits when something has to be
+// done first, which the form's report says.
+func (a *app) editScreen(name string) (made string, waits bool, err error) {
 	draft := ui.EditDraft{Name: name, Values: map[string]string{}}
 	if name != "" {
 		ctx, settings, err := a.cfg.Resolve(name)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		draft.Values = maps.Clone(settings)
 		draft.Values["folder"] = ctx.Folder
@@ -35,15 +36,17 @@ func (a *app) editScreen(name string) (string, error) {
 	var saved bytes.Buffer
 	form := *a
 	form.stderr = &saved
-	made, err := ui.Edit(&editData{a: &form, original: name}, draft)
+	data := &editData{a: &form, original: name}
+	made, err = ui.Edit(data, draft)
 	_, writeErr := saved.WriteTo(a.stderr)
-	return made, errors.Join(err, writeErr)
+	return made, data.waits, errors.Join(err, writeErr)
 }
 
 type editData struct {
 	a        *app
 	original string
 	settings []ui.EditSetting
+	waits    bool // what was saved does not reach a program whole yet
 }
 
 func (d *editData) Names() []string { return d.a.cfg.Order }
@@ -280,8 +283,14 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		clearKey("env." + name)
 		clearKey("secrets." + name)
 	}
+	made := &formLines{a: a, context: draft.Name, typed: draft.Secrets}
+	lines := map[string]string{} // the variables kept as lines made with others
 	draft.Changes = maps.Clone(draft.Changes)
 	for _, key := range sortedKeys(draft.Changes) {
+		if name, ok := strings.CutPrefix(key, "env."); ok && ui.Refers(name, draft.Changes[key]) {
+			draft.Changes[key] = made.own(draft.Values, draft.Changes[key])
+			lines[name] = draft.Changes[key]
+		}
 		value := draft.Changes[key]
 		if value == "" && !strings.HasPrefix(key, "env.") { // a variable can be set to nothing
 
@@ -299,6 +308,19 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		if name, ok := strings.CutPrefix(key, "env."); ok {
 			// The context's own secret goes. A parent's stays written: the value here takes its place.
 			cfg.Unset(draft.Name, "secrets."+name)
+		}
+	}
+	var filled, unfilled []string
+	draft.Secrets = maps.Clone(draft.Secrets)
+	made.typed = draft.Secrets
+	for _, name := range sortedKeys(draft.Secrets) {
+		if value := draft.Secrets[name]; ui.Refers(name, value) {
+			if full, err := made.expand(draft.Values, name, made.own(draft.Values, value)); err == nil {
+				draft.Secrets[name] = full
+				filled = append(filled, name)
+			} else {
+				unfilled = append(unfilled, name)
+			}
 		}
 	}
 	for name := range draft.Secrets {
@@ -350,11 +372,11 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		return fmt.Errorf("prepare context %s: %w%s", draft.Name, err, cleanup())
 	}
 	var changes []ui.HereLane
+	ctx, after, err := next.Resolve(draft.Name)
+	if err != nil {
+		return fmt.Errorf("prepare context %s: %w%s", draft.Name, err, cleanup())
+	}
 	if before != nil {
-		ctx, after, err := next.Resolve(draft.Name)
-		if err != nil {
-			return fmt.Errorf("prepare context %s: %w%s", draft.Name, err, cleanup())
-		}
 		after["folder"] = ctx.Folder
 		changes = a.savedSettingChanges(before, after)
 	}
@@ -377,6 +399,12 @@ func (d *editData) Save(draft ui.EditDraft) error {
 			fmt.Fprintln(a.stderr, a.fit(plainNote(a.reg.Said(key), name)))
 		}
 	}
+	for _, name := range filled {
+		fmt.Fprintln(a.stderr, a.fit("Stored "+name+" with ${...} filled in, so a later change to what it uses does not reach it."))
+	}
+	a.cfg = next // who owns a password is read from what was just saved
+	made.typed = nil
+	d.waits = made.sayFormNeeds(after, lines, unfilled)
 	a.pruneChangedSecrets(old, next.Contexts)
 	return nil
 }

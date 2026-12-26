@@ -48,8 +48,11 @@ func (a *app) here(reason string) error {
 			cur := a.state.Frame
 			return a.putBackAs(cur, sortedKeys(cur.Lanes), sortedKeys(cur.Set), true, d.report("Put back "+cur.Context, cur.Context))
 		case ui.HereActionNew, ui.HereActionEdit:
-			made, err := a.editScreen(res.Context)
+			made, waits, err := a.editScreen(res.Context)
 			a.tell(err)
+			if waits {
+				return nil
+			}
 			if made != "" {
 				a.cfg = nil
 				if err := a.load(); err != nil {

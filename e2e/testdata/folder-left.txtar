@@ -1,0 +1,55 @@
+# Somebody who has changed folder by hand since a switch is not moved by back or off, and one line says
+# where they are and which folder that is not. By hand into the folder of the context they return to,
+# there is nothing to say. A switch that found them in its folder already moved nobody either.
+terminal zsh left.sh
+stdout '^== back bakery '$WORK'/home/work/bikes-notes bakery$'
+stdout '^  folder stays ~/work/bikes-notes, not bakery''s ~/work/bakery$'
+stdout '^== off off '$WORK'/home/work/bikes-notes$'
+stdout '^  folder stays ~/work/bikes-notes, not back to ~/work/inbox$'
+! stdout '^  ~ cd '
+terminal bash already.sh
+stdout '^== back bakery '$WORK'/home/work/bikes$'
+stdout '^  folder stays ~/work/bikes, not bakery''s ~/work/bakery$'
+terminal bash home.sh
+stdout '^== back bakery '$WORK'/home/work/bakery$'
+! stdout 'folder stays'
+
+-- left.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery
+coswitch use bikes >/dev/null 2>&1
+cd ~/work/bikes-notes
+coswitch back
+echo "== back $COSWITCH_CONTEXT $PWD $SHOP"
+coswitch off >/dev/null 2>&1
+cd ~/work/inbox
+coswitch use bikes >/dev/null 2>&1
+cd ~/work/bikes-notes
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- already.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+cd ~/work/bikes
+coswitch use bikes >/dev/null 2>&1
+coswitch back
+echo "== back $COSWITCH_CONTEXT $PWD"
+
+-- home.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+cd ~/work/bakery
+coswitch back
+echo "== back $COSWITCH_CONTEXT $PWD"
+
+-- home/work/inbox/.keep --
+-- home/work/bakery/.keep --
+-- home/work/bikes/.keep --
+-- home/work/bikes-notes/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery: {folder: ~/work/bakery, SHOP: bakery}
+  bikes: {folder: ~/work/bikes, SHOP: bikes}

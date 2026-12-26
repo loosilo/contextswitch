@@ -1,0 +1,141 @@
+# off returns the terminal to the folder it was in before coswitch moved it, after one switch or several,
+# as it does with variables. A change of settings in between moves nobody, and a config that is gone does
+# not matter.
+terminal bash one.sh
+stdout '^== off off '$WORK'/home/work/inbox$'
+stdout '^  ~ cd ~/work/inbox \(was ~/work/bakery\)'
+terminal zsh several.sh
+stdout '^== off off '$WORK'/home/work/inbox gone$'
+stdout '^  ~ cd ~/work/inbox \(was ~/work/bikes\)'
+# After going back one step, off still ends where it all began.
+terminal zsh stepped.sh
+stdout '^== back bakery '$WORK'/home/work/bakery$'
+stdout '^== off off '$WORK'/home/work/inbox$'
+# A folder the person went to by hand is where the next move began.
+terminal bash walked.sh
+stdout '^== off off '$WORK'/home/work/notes$'
+# Starting in a context's own folder, then going to another and back: off still ends where it began.
+terminal zsh own.sh
+stdout '^== back bakery '$WORK'/home/work/bakery$'
+stdout '^  ~ cd ~/work/bikes \(was ~/work/bakery\)'
+stdout '^== off off '$WORK'/home/work/bikes$'
+terminal bash own-twice.sh
+stdout '^== off off '$WORK'/home/work/bikes$'
+# Already where it began, or below it, there is nowhere to take anyone and nothing to say.
+terminal zsh own-round.sh
+stdout '^== off off '$WORK'/home/work/bikes$'
+stdout '^== below '$WORK'/home/work/bikes/repairs$'
+! stdout '^  ~ cd |folder stays'
+# back from a folder the person returned to by hand undoes that older switch, and off stays with it.
+terminal bash older.sh
+stdout '^== back shop '$WORK'/home/work/inbox$'
+stdout '^== off off '$WORK'/home/work/inbox$'
+terminal bash broken.sh
+stdout '^== set '$WORK'/home/work/bakery$'
+stdout '^== off off '$WORK'/home/work/inbox gone$'
+
+-- one.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- several.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery >/dev/null 2>&1
+coswitch use shop >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD ${SHOP:-gone}"
+
+-- stepped.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== back $COSWITCH_CONTEXT $PWD"
+coswitch off >/dev/null 2>&1
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- walked.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery >/dev/null 2>&1
+cd ~/work/notes
+coswitch use bikes >/dev/null 2>&1
+coswitch off >/dev/null 2>&1
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- own.sh --
+set -e
+cd ~/work/bikes
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== back $COSWITCH_CONTEXT $PWD"
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- own-twice.sh --
+set -e
+cd ~/work/bikes
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch use bakery >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+coswitch off >/dev/null 2>&1
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- own-round.sh --
+set -e
+cd ~/work/bikes
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+cd repairs
+coswitch off
+echo "== below $PWD"
+
+-- older.sh --
+set -e
+cd ~/work/inbox
+coswitch use shop >/dev/null 2>&1
+coswitch use bakery >/dev/null 2>&1
+cd ~/work/notes
+coswitch use bikes >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+cd ~/work/bakery
+coswitch back >/dev/null 2>&1
+echo "== back $COSWITCH_CONTEXT $PWD"
+coswitch off >/dev/null 2>&1
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- broken.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery >/dev/null 2>&1
+coswitch set EXTRA=on >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+coswitch set EXTRA=on >/dev/null 2>&1
+echo "== set $PWD"
+rm "$HOME/.config/coswitch/config.yaml"
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD ${EXTRA:-gone}"
+
+-- home/work/inbox/.keep --
+-- home/work/notes/.keep --
+-- home/work/bakery/.keep --
+-- home/work/bikes/.keep --
+-- home/work/bikes/repairs/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery: {folder: ~/work/bakery, SHOP: bakery}
+  bikes: {folder: ~/work/bikes, SHOP: bikes}
+  shop: {SHOP: shared}

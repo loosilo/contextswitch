@@ -630,15 +630,19 @@ func (a *app) plainSecret(k string, raw config.Settings) string {
 func (a *app) backCmd() *cobra.Command {
 	var expired bool
 	cmd := &cobra.Command{
-		Use:     "back",
-		Short:   "Undo the last switch or change in this terminal",
+		Use:   "back",
+		Short: "Undo the last switch or change in this terminal",
+		Long: `Undo the last switch or change in this terminal.
+
+If it took you into a folder and you are still there, or below it, you go back
+to the folder you left. If you have gone elsewhere since, you stay there.`,
 		Example: "  coswitch back",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cur := a.state.Frame
 			if !a.state.Pop() {
 				if expired {
-					return a.off([]string{cur.Context + " expired; nothing came before it, so coswitch is off in this terminal."})
+					return a.off([]string{cur.Context + " expired; nothing came before it, so coswitch is off in this terminal."}, true)
 				}
 				fmt.Fprintln(a.stderr, "Nothing to go back to in this terminal.")
 				return nil
@@ -652,12 +656,12 @@ func (a *app) backCmd() *cobra.Command {
 			if expired {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
-			if err := a.switchTo(prev, switchOpts{header: []string{header}}); err != nil {
+			if err := a.switchTo(prev, switchOpts{header: []string{header}, back: &cur, expired: expired}); err != nil {
 				if !expired || switched(err) {
 					return err
 				}
 				// An expiry must end the context even when what came before no longer works.
-				return a.off([]string{fmt.Sprintf("%s expired, and %s could not be restored (%v), so coswitch is off in this terminal.", cur.Context, describe(prev), err)})
+				return a.off([]string{fmt.Sprintf("%s expired, and %s could not be restored (%v), so coswitch is off in this terminal.", cur.Context, describe(prev), err)}, true)
 			}
 			return nil
 		},
@@ -669,12 +673,16 @@ func (a *app) backCmd() *cobra.Command {
 
 func (a *app) offCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "off",
-		Short:   "Put back every variable coswitch changed in this terminal",
+		Use:   "off",
+		Short: "Put back what coswitch changed in this terminal",
+		Long: `Put back every variable coswitch changed in this terminal.
+
+If coswitch took you into a folder and you are still there, or below it, you go
+back to where you were. If you have gone elsewhere since, you stay there.`,
 		Example: "  coswitch off",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.off([]string{"coswitch is off in this terminal; every variable is as it was before."})
+			return a.off([]string{"coswitch is off in this terminal; every variable is as it was before."}, false)
 		},
 	}
 }

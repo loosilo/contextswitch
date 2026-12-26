@@ -1,0 +1,31 @@
+# reset takes the terminal into the context's folder, and back undoes that too. A reset that changes
+# nothing leaves back able to return from the switch before it.
+terminal bash moved.sh
+stdout '^== reset bakery '$WORK'/home/work/bakery$'
+stdout '^== back bakery '$WORK'/home/work/notes$'
+stdout '^  ~ cd ~/work/notes \(was ~/work/bakery\)'
+terminal zsh nothing.sh
+stdout '^== back off '$WORK'/home/work/notes$'
+
+-- moved.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+cd ~/work/notes
+coswitch reset
+echo "== reset $COSWITCH_CONTEXT $PWD"
+coswitch back
+echo "== back $COSWITCH_CONTEXT $PWD"
+
+-- nothing.sh --
+set -e
+cd ~/work/notes
+coswitch use bakery >/dev/null 2>&1
+coswitch reset
+coswitch back >/dev/null 2>&1
+echo "== back ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- home/work/bakery/.keep --
+-- home/work/notes/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery: {folder: ~/work/bakery, SHOP: bakery}

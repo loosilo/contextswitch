@@ -77,8 +77,8 @@ variable of your terminal:
 | Key | What happens |
 | --- | --- |
 | `description` | Shown beside the name |
-| `folder` | `use` takes you there |
+| `folder` | `use` takes you there. `back` and `off` return you, unless you have since moved elsewhere |
 | `confirm: true` | Asks why before switching, and keeps the answer in `coswitch history` |
-| `expires: 1h` | Goes back to the context before it, at the first prompt after that time |
+| `expires: 1h` | Goes back to the context before it, at the first prompt after that time, without moving you |
 
 Changing folder never switches anything.

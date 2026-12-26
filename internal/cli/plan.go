@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,21 +14,19 @@ import (
 
 // plan is what a frame means: its settings and the effect the plugins say it has.
 type plan struct {
-	frame    terminal.Frame
-	context  *config.Context // nil without a context
-	saved    config.Settings // the context's settings, as written
-	raw      config.Settings // with this terminal's changes on top
-	settings config.Settings // with ${...} filled in
-	effect   plugins.Effect
-	input    *plugins.Input
-	reg      *plugins.Registry
-	asIs     func(string) bool // of a quiet plan: whether a value a script was given is in a secret's variable here
-	kubeIs   string            // where kubectl is again, leaving a terminal that had no cluster
-	cd       *folderMove       // set by a switch that enters the context's folder
+	frame      terminal.Frame
+	context    *config.Context // nil without a context
+	saved      config.Settings // the context's settings, as written
+	raw        config.Settings // with this terminal's changes on top
+	settings   config.Settings // with ${...} filled in
+	effect     plugins.Effect
+	input      *plugins.Input
+	reg        *plugins.Registry
+	asIs       func(string) bool // of a quiet plan: whether a value a script was given is in a secret's variable here
+	kubeIs     string            // where kubectl is again, leaving a terminal that had no cluster
+	cd         *folderMove       // set when the terminal changes folder
+	folderNote string            // set when undoing leaves it where it is
 }
-
-// folderMove is the terminal going into a context's folder.
-type folderMove struct{ to, was, of string }
 
 // terminalID names this terminal's own files.
 func terminalID() string {
@@ -141,47 +138,6 @@ func (a *app) secretOwners(context string, settings config.Settings) map[string]
 		}
 	}
 	return owners
-}
-
-// folderMove is where the context's folder takes this terminal, nil when it has none or the terminal
-// is in it already.
-func (a *app) folderMove(p *plan) (*folderMove, error) {
-	if p.context == nil || p.context.Folder == "" {
-		return nil, nil
-	}
-	dir := p.context.Folder
-	if rest, ok := strings.CutPrefix(dir, "~/"); ok {
-		dir = filepath.Join(a.home, rest)
-	} else if dir == "~" {
-		dir = a.home
-	}
-	if !filepath.IsAbs(dir) {
-		return nil, fmt.Errorf("%s: folder %s must be an absolute path or start with ~/\n`coswitch edit %s` changes it", p.context.Name, p.context.Folder, shellWord(p.context.Name))
-	}
-	to, err := os.Stat(dir)
-	if err != nil || !to.IsDir() {
-		return nil, fmt.Errorf("%s: folder %s is not a directory\ncreate it, or change it with `coswitch edit %s`", p.context.Name, p.context.Folder, shellWord(p.context.Name))
-	}
-	was, err := os.Getwd()
-	if err != nil {
-		return &folderMove{to: dir, of: p.frame.Context}, nil
-	}
-	if within(was, dir) {
-		return nil, nil
-	}
-	return &folderMove{to: dir, was: was, of: p.frame.Context}, nil
-}
-
-// within says whether dir is folder or lies under it, following symlinks (macOS's /var is
-// /private/var).
-func within(dir, folder string) bool {
-	d, err1 := filepath.EvalSymlinks(dir)
-	f, err2 := filepath.EvalSymlinks(folder)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	rel, err := filepath.Rel(f, d)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // signIn runs the sign-ins a plan needs, saying each first.

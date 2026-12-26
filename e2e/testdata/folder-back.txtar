@@ -1,0 +1,55 @@
+# back ends where the switch it undoes began, so the next commit goes into the work the terminal says it
+# is on: the folder, or the subfolder of it, and the git address together. It is said like any other change.
+terminal zsh back.sh
+stdout '^== bakery '$WORK'/home/work/bakery baker@bakery.example$'
+stdout '^  ~ cd ~/work/bakery \(was ~/work/bikes\)'
+terminal bash back.sh
+stdout '^== bakery '$WORK'/home/work/bakery baker@bakery.example$'
+# From a subfolder to a subfolder.
+terminal zsh deeper.sh
+stdout '^== '$WORK'/home/work/bakery/orders$'
+stdout '^  ~ cd ~/work/bakery/orders \(was ~/work/bikes/repairs\)'
+# Each back undoes one switch, down to where the terminal started.
+terminal bash twice.sh
+stdout '^== bakery '$WORK'/home/work/bakery$'
+stdout '^== off '$WORK'/home/work/inbox$'
+
+-- back.sh --
+set -e
+coswitch use bakery
+coswitch use bikes
+coswitch back
+identity=$(git var GIT_AUTHOR_IDENT)
+identity=${identity#*<}
+echo "== $COSWITCH_CONTEXT $PWD ${identity%>*}"
+
+-- deeper.sh --
+set -e
+coswitch use bakery
+cd orders
+coswitch use bikes
+cd repairs
+coswitch back
+echo "== $PWD"
+
+-- twice.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== $COSWITCH_CONTEXT $PWD"
+coswitch back
+echo "== ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- home/.gitconfig --
+[user]
+	name = Noor
+	email = noor@home.example
+-- home/work/inbox/.keep --
+-- home/work/bakery/orders/.keep --
+-- home/work/bikes/repairs/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery: {folder: ~/work/bakery, git: baker@bakery.example}
+  bikes: {folder: ~/work/bikes, git: mechanic@bikes.example}

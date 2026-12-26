@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"bytes"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
 
+	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
@@ -74,5 +77,27 @@ func TestRedactMasksTheTypedArgumentAlone(t *testing.T) {
 		if got := newHereWorld(t).a.redact(in, args); got != want {
 			t.Errorf("redact(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestTildeInAPlainVariableMeansHome(t *testing.T) {
+	a := emptyApp(t, &bytes.Buffer{}, "/home/teo")
+	got, err := a.expandSettings(config.Settings{
+		"env.DATA": "~/data", "env.HOME_DIR": "~", "env.OTHER": "~someone/x", "env.MIDDLE": "a/~/b",
+		"env.URL": "sqlite:///${env.DATA}/survey.db", "env.BOTH": "/opt/shared:${env.DATA}", "env.KEY": "${git.ssh_key}",
+		"env.NOT":       "${env.OTHER}:${env.MIDDLE}",
+		"secrets.TOKEN": "~/item", "git.ssh_key": "~/.ssh/k",
+	}, "survey", func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.Settings{
+		"env.DATA": "/home/teo/data", "env.HOME_DIR": "/home/teo", "env.OTHER": "~someone/x", "env.MIDDLE": "a/~/b",
+		"env.URL": "sqlite:////home/teo/data/survey.db", "env.BOTH": "/opt/shared:/home/teo/data", "env.KEY": "/home/teo/.ssh/k",
+		"env.NOT":       "~someone/x:a/~/b",
+		"secrets.TOKEN": "~/item", "git.ssh_key": "~/.ssh/k",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v", got)
 	}
 }

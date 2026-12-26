@@ -62,6 +62,14 @@ the switch is in the terminal. `git var GIT_AUTHOR_IDENT` shows who a commit wil
 
 `coswitch set` with nothing after it lists every key there is.
 
+## Paths in variables
+
+Write `SURVEY_DATA: ~/data/estuary` and your program gets the full path under your home directory.
+A value of just `~` gives your home directory, and a value that refers to such a variable, like
+`sqlite:///${env.SURVEY_DATA}/survey.db`, gets the full path too. This works when you switch, run a command
+in the context, or take its variables. `~someone`, a tilde you write later in a value, and values from the
+keychain stay as written.
+
 ## Values from other values
 
 `${...}` refers to another setting, `${context}` to the context's name, and anything in capitals to a

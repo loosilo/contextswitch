@@ -574,3 +574,47 @@ LOG=$HOME/logs/$${x}
 		t.Errorf("the second import:\n%s", out)
 	}
 }
+
+// A key that looks like a folder is a key: import keeps it in the keychain, and writes the folders.
+func TestImportKeepsAKeyThatLooksLikeAFolderInTheKeychain(t *testing.T) {
+	keys := map[string]string{
+		"UPLOAD":  "~/sk-live-abcDEF123456",
+		"SCRATCH": "/tmp/xT9qLm2Vb7Rk4Wp1Zc8N",
+		"SIGNING": "/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+	}
+	folders := map[string]string{
+		"SURVEY_DATA": "~/data/estuary",
+		"BIKES":       "~/work/lindgren-bikes",
+		"EDITOR_DIR":  "~/Library/Application Support/Code/User",
+		"FINAL":       "/Users/ada/projects/2026-12-survey-final",
+		"WORK_TMP":    "/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/tmp.Xa81kQpR",
+	}
+	dotenv := ""
+	for _, values := range []map[string]string{keys, folders} {
+		for name, value := range values {
+			dotenv += name + "=\"" + value + "\"\n"
+		}
+	}
+	store := memorySecrets{}
+	a, out, file := importFixture(t, "", dotenv, store)
+	if err := a.importEnv(file, "survey"); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range keys {
+		if strings.Contains(string(written), value) || strings.Contains(out.String(), value) {
+			t.Errorf("%s is in the file or on the screen:\n%s\n%s", name, written, out)
+		}
+		if store["survey/"+name] != value {
+			t.Errorf("%s is not in the keychain", name)
+		}
+	}
+	for name, value := range folders {
+		if !strings.Contains(string(written), name+": "+value+"\n") || store["survey/"+name] != "" {
+			t.Errorf("%s is not written as a plain folder:\n%s", name, written)
+		}
+	}
+}

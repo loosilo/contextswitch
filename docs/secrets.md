@@ -31,10 +31,11 @@ space starts a comment, so quote a value that holds one.
 
 An address like `https://staging.client-a.example`, a database name, a folder or a sender like
 `shop@bakery.example` is written in the context as a plain variable, so you can read it when you switch. A
-value that may be a secret
-goes to the keychain: a password, a token, an address with a password in it, or an email address under a name
-such as `SMTP_PASSWORD`. Import says which names went where and prints no values. If a name it wrote in the
-file does hold a secret, `coswitch secret set NAME -c client-a` moves it to the keychain.
+value that may be a secret goes to the keychain: a password, a token, an address with a password in it, or an
+email address under a name such as `SMTP_PASSWORD`. So does a folder or anything else that holds a key: by its
+shape, like `sk-live-…`, or by a part that reads as random. Import says which names went where and prints no
+values. If a name it wrote in the file does hold a secret, `coswitch secret set NAME -c client-a` moves it to
+the keychain.
 
 A line that uses another, like `SURVEY_FILE=${SURVEY_DATA}/survey.csv`, is kept as written, so your program
 gets the `${SURVEY_DATA}` and not what it stands for. In a folder written in the context you see it as

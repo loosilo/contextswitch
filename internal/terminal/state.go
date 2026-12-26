@@ -68,6 +68,7 @@ type State struct {
 	Path    []string           `json:"p,omitempty"` // directories coswitch put first on PATH
 	Hidden  []bool             `json:"h,omitempty"` // which of Path must not be shown; nil: none
 	Folder  *Move              `json:"f,omitempty"` // from before the first move to the last one, for `coswitch off`
+	By      map[string]string  `json:"y"`           // the setting behind each variable in Applied; nil: not kept
 }
 
 // Dir is a directory to put first on PATH.
@@ -94,7 +95,7 @@ func (s *State) Copy() *State {
 	c := *s
 	c.Back = append([]Frame(nil), s.Back...)
 	c.Path, c.Hidden = slices.Clone(s.Path), slices.Clone(s.Hidden)
-	c.Base, c.Applied = maps.Clone(s.Base), maps.Clone(s.Applied)
+	c.Base, c.Applied, c.By = maps.Clone(s.Base), maps.Clone(s.Applied), maps.Clone(s.By)
 	return &c
 }
 
@@ -195,7 +196,7 @@ func (s *State) Apply(vars []Var, path []Dir, lookup func(string) (string, bool)
 		out = append(out, Change{Name: v.Name, Old: old, New: v.Value, Secret: v.Secret || hashed(s.Applied[v.Name]), From: v.From})
 		applied[v.Name] = expect(v.Value, v.Secret)
 	}
-	s.Applied = applied
+	s.Applied, s.By = applied, Behind(vars)
 	if len(s.Path) > 0 || len(path) > 0 {
 		var dirs, hidden []string
 		var hide []bool
@@ -253,6 +254,19 @@ func (s *State) Apply(vars []Var, path []Dir, lookup func(string) (string, bool)
 		}
 	}
 	return changed
+}
+
+// Behind is the setting behind each variable that has one of its own to show for it: one a setting
+// gives a value, and a variable a context empties by its name. A variable unset only so that it does not
+// outrank another setting is not of that setting, and is told by name.
+func Behind(vars []Var) map[string]string {
+	by := map[string]string{} // empty, not nil: there was none to keep
+	for _, v := range vars {
+		if v.From != "" && (v.Value != nil || v.From == "env."+v.Name) {
+			by[v.Name] = v.From
+		}
+	}
+	return by
 }
 
 // Drift lists the variables whose value changed since coswitch set them.

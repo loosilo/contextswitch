@@ -29,6 +29,9 @@ Every release of coswitch, newest first. The format follows
 - When there is no context of the name you typed, coswitch says how to make one, from a `.env` file too.
 - One word with capitals, small letters and digits, like `Sunny-Day-2024`, now counts as a secret, in the
   form and in import.
+- `coswitch back` and `coswitch off` print the list `coswitch use` prints: a line for each thing by the name
+  you gave it, what it is now and what it was, the folder among them. They no longer list the variables
+  behind a line, such as `GIT_AUTHOR_EMAIL`; `coswitch show` does.
 
 ### Fixed
 

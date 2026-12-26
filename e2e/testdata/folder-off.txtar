@@ -3,10 +3,10 @@
 # not matter.
 terminal bash one.sh
 stdout '^== off off '$WORK'/home/work/inbox$'
-stdout '^  ~ cd ~/work/inbox \(was ~/work/bakery\)'
+stdout '^  folder     ~/work/inbox  was ~/work/bakery$'
 terminal zsh several.sh
 stdout '^== off off '$WORK'/home/work/inbox gone$'
-stdout '^  ~ cd ~/work/inbox \(was ~/work/bikes\)'
+stdout '^  folder     ~/work/inbox  was ~/work/bikes$'
 # After going back one step, off still ends where it all began.
 terminal zsh stepped.sh
 stdout '^== back bakery '$WORK'/home/work/bakery$'
@@ -17,7 +17,7 @@ stdout '^== off off '$WORK'/home/work/notes$'
 # Starting in a context's own folder, then going to another and back: off still ends where it began.
 terminal zsh own.sh
 stdout '^== back bakery '$WORK'/home/work/bakery$'
-stdout '^  ~ cd ~/work/bikes \(was ~/work/bakery\)'
+stdout '^  folder     ~/work/bikes  was ~/work/bakery$'
 stdout '^== off off '$WORK'/home/work/bikes$'
 terminal bash own-twice.sh
 stdout '^== off off '$WORK'/home/work/bikes$'
@@ -25,7 +25,7 @@ stdout '^== off off '$WORK'/home/work/bikes$'
 terminal zsh own-round.sh
 stdout '^== off off '$WORK'/home/work/bikes$'
 stdout '^== below '$WORK'/home/work/bikes/repairs$'
-! stdout '^  ~ cd |folder stays'
+! stdout '^  folder |folder stays'
 # back from a folder the person returned to by hand undoes that older switch, and off stays with it.
 terminal bash older.sh
 stdout '^== back shop '$WORK'/home/work/inbox$'

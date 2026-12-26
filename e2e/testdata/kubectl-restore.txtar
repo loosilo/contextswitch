@@ -18,7 +18,7 @@ for target in opted-out env-selected own-file; do
   coswitch use with-kube >switch.log 2>&1 || { cat switch.log; exit 1; }
   coswitch back >back.log 2>&1 || { cat back.log; exit 1; }
   echo "== back $target"
-  grep 'KUBECONFIG' back.log
+  grep -A1 'KUBECONFIG' back.log
   kubectl config current-context || exit
   coswitch off >off.log 2>&1 || { cat off.log; exit 1; }
 done
@@ -35,14 +35,16 @@ shared-prod
   kubectl     shared-prod  was dev
 shared-prod
 == back env-selected
-  ~ KUBECONFIG=~/.kube/config (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   KUBECONFIG = ${HOME}/.kube/config
+  KUBECONFIG  ~/.kube/config
+              was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config
 shared-prod
 == use own-file
   ~ KUBECONFIG=~/own-kube.yaml (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   KUBECONFIG = ${HOME}/own-kube.yaml
   kubectl     prod-live  was dev
 prod-live
 == back own-file
-  ~ KUBECONFIG=~/own-kube.yaml (was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config)   KUBECONFIG = ${HOME}/own-kube.yaml
+  KUBECONFIG  ~/own-kube.yaml
+              was ~/.local/state/coswitch/kube/$$.yaml:~/.kube/config
 prod-live
 -- home/.config/coswitch/config.yaml --
 contexts:

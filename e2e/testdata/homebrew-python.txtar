@@ -8,9 +8,9 @@ stdout '^Switched to py\n  python +3.11$'
 stdout '^== use python 3.11.5 python3 3.11.5$'
 stdout '^  ~ PATH \+~/brew/opt/python@3.12/libexec/bin \+~/brew/opt/python@3.12/bin -~/brew/opt/python@3.11/libexec/bin -~/brew/opt/python@3.11/bin +versions.python 3.12 \(Homebrew\)$'
 stdout '^== set python 3.12.8 python3 3.12.8$'
-stdout '^  ~ PATH \+~/brew/opt/python@3.11/libexec/bin \+~/brew/opt/python@3.11/bin -~/brew/opt/python@3.12/libexec/bin -~/brew/opt/python@3.12/bin +versions.python 3.11 \(Homebrew\)$'
+stdout '^  python     3.11  was 3.12$'
 stdout '^== back python 3.11.5 python3 3.11.5 same PATH as after use$'
-stdout '^  ~ PATH -~/brew/opt/python@3.11/libexec/bin -~/brew/opt/python@3.11/bin +as before coswitch$'
+stdout '^  python     not set  was 3.11$'
 stdout '^== off python3 3.15.2 same PATH as before$'
 cp stdout zsh.out
 terminal bash python.sh

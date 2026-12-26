@@ -666,14 +666,14 @@ to the folder you left. If you have gone elsewhere since, you stay there.`,
 			if expired {
 				a.state.Back = pastSteps(a.state.Back, cur)
 			}
-			if !a.state.Pop() {
+			if len(a.state.Back) == 0 {
 				if expired {
-					return a.off([]string{cur.Context + " expired; nothing came before it, so coswitch is off in this terminal."}, true)
+					return a.off(cur.Context+" expired; nothing came before it, so coswitch is off in this terminal.", true)
 				}
 				fmt.Fprintln(a.stderr, "Nothing to go back to in this terminal.")
 				return nil
 			}
-			prev := a.state.Frame
+			prev := a.state.Back[len(a.state.Back)-1]
 			to := describe(prev)
 			if prev.Empty() {
 				to = "this terminal as it was before coswitch"
@@ -682,12 +682,12 @@ to the folder you left. If you have gone elsewhere since, you stay there.`,
 			if expired {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
-			if err := a.switchTo(prev, switchOpts{header: []string{header}, back: &cur, expired: expired}); err != nil {
+			if err := a.switchTo(prev, switchOpts{header: []string{header}, undo: true, expired: expired}); err != nil {
 				if !expired || switched(err) {
 					return err
 				}
 				// An expiry must end the context even when what came before no longer works.
-				return a.off([]string{fmt.Sprintf("%s expired, and %s could not be restored (%v), so coswitch is off in this terminal.", cur.Context, describe(prev), err)}, true)
+				return a.off(fmt.Sprintf("%s expired, and %s could not be restored (%v), so coswitch is off in this terminal.", cur.Context, describe(prev), err), true)
 			}
 			return nil
 		},
@@ -708,7 +708,7 @@ back to where you were. If you have gone elsewhere since, you stay there.`,
 		Example: "  coswitch off",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.off([]string{"coswitch is off in this terminal; every variable is as it was before."}, false)
+			return a.off("coswitch is off in this terminal; every variable is as it was before.", false)
 		},
 	}
 }

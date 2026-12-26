@@ -46,6 +46,32 @@ func (a *app) printLines(lines []string) {
 //     ~ NAME=value (was old)   a variable changed
 //   - NAME (was old)         a variable unset
 func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChange) {
+	rows := a.changeRows(p, changes, files)
+	if p.cd != nil {
+		line := a.paint("33", "~") + " cd " + a.short(p.cd.to)
+		if p.cd.was != "" {
+			line += " (was " + a.short(p.cd.was) + ")"
+		}
+		var from string
+		if p.cd.of != "" {
+			from = "folder of " + p.cd.of
+		}
+		rows = append(rows, [2]string{line, from})
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(a.stderr, "  No variable or file changed.")
+	}
+	a.columns(rows)
+	for _, why := range missing(p, changes) {
+		fmt.Fprintln(a.stderr, "  note: "+why)
+	}
+	for _, c := range p.effect.Conflicts {
+		fmt.Fprintln(a.stderr, "  note: "+c)
+	}
+}
+
+// changeRows is printChanges' lines for the variables and files.
+func (a *app) changeRows(p *plan, changes []terminal.Change, files []fileChange) [][2]string {
 	var rows [][2]string
 	var shown []terminal.Change
 	names := map[int][]string{}
@@ -110,33 +136,7 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 			rows = append(rows, [2]string{a.paint("33", "~") + " " + a.short(f.Path) + ": " + f.About, f.From})
 		}
 	}
-	if p.cd != nil {
-		line := a.paint("33", "~") + " cd " + a.short(p.cd.to)
-		if p.cd.was != "" {
-			line += " (was " + a.short(p.cd.was) + ")"
-		}
-		var from string
-		if p.cd.of != "" {
-			from = "folder of " + p.cd.of
-		}
-		rows = append(rows, [2]string{line, from})
-	}
-	if len(rows) == 0 {
-		fmt.Fprintln(a.stderr, "  No variable or file changed.")
-	}
-	a.columns(rows)
-	if note := p.folderNote; note != "" {
-		if a.width > 2 {
-			note = strings.ReplaceAll(wrapWords(note, a.width-2), "\n", "\n  ")
-		}
-		fmt.Fprintln(a.stderr, "  "+note)
-	}
-	for _, why := range missing(p, changes) {
-		fmt.Fprintln(a.stderr, "  note: "+why)
-	}
-	for _, c := range p.effect.Conflicts {
-		fmt.Fprintln(a.stderr, "  note: "+c)
-	}
+	return rows
 }
 
 // sameAs is the index of the change in shown that c can share a line with: the same setting moving
@@ -315,13 +315,23 @@ func (a *app) printReport(r *hereReport, notes []string) {
 		width = min(a.width, 80)
 	}
 	title := a.paint("1", r.title)
+	if r.undone { // its heading is a sentence, broken at spaces and never cut
+		lines := strings.Split(r.title, "\n")
+		for i := range lines {
+			lines[i] = a.paint("1", a.fit(lines[i]))
+		}
+		title = strings.Join(lines, "\n")
+	}
 	if r.production {
-		if visible(title)+len("  production") > width {
-			title = ansi.Truncate(title, width, "…") + "\n  " + a.paint("31", "production")
+		if visible(title[strings.LastIndex(title, "\n")+1:])+len("  production") > width {
+			if !r.undone {
+				title = ansi.Truncate(title, width, "…")
+			}
+			title += "\n  " + a.paint("31", "production")
 		} else {
 			title += a.paint("31", "  production")
 		}
-	} else {
+	} else if !r.undone {
 		title = ansi.Truncate(title, width, "…")
 	}
 	fmt.Fprintln(a.stderr, title)
@@ -375,9 +385,24 @@ func (a *app) printReport(r *hereReport, notes []string) {
 			fmt.Fprintln(a.stderr, strings.Repeat(" ", 2+labelW)+left)
 		}
 	}
+	if r.nothing {
+		fmt.Fprintln(a.stderr, "  No variable or file changed.")
+	}
+	a.columns(r.rows)
+	if r.stays != "" {
+		a.sayStays(r.stays)
+	}
 	for _, note := range notes {
 		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, width-2), "\n", "\n  "))
 	}
+}
+
+// sayStays prints the line that says why the terminal stayed in its folder.
+func (a *app) sayStays(note string) {
+	if a.width > 2 {
+		note = strings.ReplaceAll(wrapWords(note, a.width-2), "\n", "\n  ")
+	}
+	fmt.Fprintln(a.stderr, "  "+note)
 }
 
 // hereReport is what is printed when Here ends in a switch: the lanes as the screen showed them, each with
@@ -388,6 +413,13 @@ type hereReport struct {
 	lanes      []ui.HereLane
 	again      []string // what a switch to the context the terminal has already set right
 	repair     bool     // it is such a switch, so the files it rewrites are told too
+
+	// Set by back and off.
+	undone  bool          // the title is the sentence that says what was undone
+	had     []ui.HereLane // the lanes the terminal had
+	rows    [][2]string   // lines that are not about a lane
+	stays   string        // why the terminal stayed in its folder
+	nothing bool          // no variable or file changed
 }
 
 func hereReportFor(title string, t ui.HereTerminal) *hereReport {

@@ -246,11 +246,13 @@ func TestImportDoesNotAskForTheTerminalsOwnUser(t *testing.T) {
 func TestImportSaysAKeptPasswordIsNotThere(t *testing.T) {
 	const line = "DATABASE_URL=postgres://app:${DB_PASSWORD}@db.example/app\n"
 	for name, tt := range map[string]struct{ config, dotenv, owner string }{
-		"its own":           {"contexts:\n  client:\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", line, "client"},
-		"its parent's":      {"contexts:\n  base:\n    secrets: {DB_PASSWORD: base/DB_PASSWORD}\n  client:\n    extends: base\n", line, "base"},
-		"beside its own":    {"contexts:\n  client:\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", "CONN_URL=postgres://app:zz-own@h/db?p=${DB_PASSWORD}\n", "client"},
-		"already imported":  {"contexts:\n  client:\n    env:\n      DATABASE_URL: postgres://app:${DB_PASSWORD}@db.example/app\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", line, "client"},
-		"empty in the file": {"contexts:\n  client:\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", line + "DB_PASSWORD=\n", "client"},
+		"its own":          {"contexts:\n  client:\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", line, "client"},
+		"its parent's":     {"contexts:\n  base:\n    secrets: {DB_PASSWORD: base/DB_PASSWORD}\n  client:\n    extends: base\n", line, "base"},
+		"beside its own":   {"contexts:\n  client:\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", "CONN_URL=postgres://app:zz-own@h/db?p=${DB_PASSWORD}\n", "client"},
+		"already imported": {"contexts:\n  client:\n    env:\n      DATABASE_URL: postgres://app:${DB_PASSWORD}@db.example/app\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", line, "client"},
+		"named for itself": {"contexts:\n  client:\n    secrets: {DB_PASSWORD: '${context}/db'}\n", line, "client"},
+		"named for each context, from its parent": {"contexts:\n  base:\n    secrets: {DB_PASSWORD: '${context}/db'}\n  client:\n    extends: base\n", line, "client"},
+		"empty in the file":                       {"contexts:\n  client:\n    secrets: {DB_PASSWORD: client/DB_PASSWORD}\n", line + "DB_PASSWORD=\n", "client"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := memorySecrets{}
@@ -268,6 +270,10 @@ func TestImportSaysAKeptPasswordIsNotThere(t *testing.T) {
 			given(t, a, store, "client")
 			if err := a.storeSecrets(tt.owner, store, [][2]string{{"DB_PASSWORD", "zz-pw"}}); err != nil {
 				t.Fatal(err)
+			}
+			// given reads the file again, as the next command would.
+			if got, err := given(t, a, store, "client"); err != nil || got["DB_PASSWORD"] != "zz-pw" {
+				t.Errorf("the command was followed and the program does not get the password: %v", err)
 			}
 			out.Reset()
 			if err := a.importEnv(file, "client"); err != nil {

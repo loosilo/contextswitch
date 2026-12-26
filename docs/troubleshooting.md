@@ -12,7 +12,7 @@ for most of what it finds.
 - [kubectl asks localhost:8080](#the-connection-to-the-server-localhost8080-was-refused)
 - [expired AWS sign-in](#token-has-expired-and-refresh-failed)
 - [wrong AWS account](#the-wrong-aws-account)
-- [update](#update) · [remove](#remove)
+- [update](#update) · [go back](#go-back-to-an-earlier-version) · [remove](#remove)
 
 ## command not found
 
@@ -230,6 +230,53 @@ that are there are not added again. To have the context's name in your prompt, s
 Version didn't change? Compare it with the [latest release](https://github.com/loosilo/contextswitch/releases/latest).
 If there is a newer one, `coswitch doctor` shows which file runs when you type `coswitch`. It should be
 the file the installer said it installed to.
+
+## Go back to an earlier version
+
+If this terminal is switched, run `coswitch off` first so the current version can put you back in the
+folder you started in.
+
+Paste this into zsh or bash. Replace `0.2.1` with the release number you want. If you installed into a
+folder of your own, pass the same `COSWITCH_INSTALL_DIR` after the `|` as when you update.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | COSWITCH_VERSION=0.2.1 sh && exec "$SHELL"
+```
+
+Your contexts, keychain secrets and switch history stay where they are. In 0.2.1 and 0.2.0 the prompt
+goes back to its usual appearance. `coswitch use`, `back` and `off` still work. To come forward again, run
+the [Update](#update) command.
+
+If a new terminal says `unknown flag: --prompt`, your startup file has `init zsh --prompt` or
+`init bash --prompt`, which only an early 0.3.0 build wrote. In that line, put `COSWITCH_INIT=prompt `
+before `coswitch` and take `--prompt` away.
+
+### What an older version reads differently
+
+0.2.1 and earlier read some contexts differently. Check these before you run your programs. Each change
+still works once you have come forward again.
+
+- 0.1.0 also refuses a file with variables directly under a context name. Move them under `env:`.
+- `T: ~/data/estuary` reaches your program with the `~` still in it. Write the full path, for example
+  `T: /Users/ada/data/estuary`.
+- A context that sets a plain `DB_PASSWORD` gets the keychain password of the one it `extends` instead.
+  Keep its own in the keychain too. If the context is `staging`:
+
+  ```sh
+  coswitch secret set DB_PASSWORD -c staging
+  ```
+
+  It asks for the password, and takes the plain line out of your file.
+- An address such as `DATABASE_URL: postgres://app:${DB_PASSWORD}@db.example/app` loses its keychain
+  password. Written with `${secrets.DB_PASSWORD}`, it gets the keychain item's name in that place. Either
+  way, keep the whole address in the keychain instead, typing it with the password in place:
+
+  ```sh
+  coswitch secret set DATABASE_URL -c warehouse
+  ```
+
+  Do the same for each context that `extends` it and has a password of its own, or that context gets this
+  address. When a password changes, store its addresses again.
 
 ## Remove
 

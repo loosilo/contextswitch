@@ -21,13 +21,20 @@ import (
 )
 
 const (
-	mark      = " # added by coswitch"
-	loginLine = `[ -r ~/.bashrc ] && . ~/.bashrc` + mark
+	mark           = " # added by coswitch"
+	loginLine      = `[ -r ~/.bashrc ] && . ~/.bashrc` + mark
+	initMode       = "COSWITCH_INIT"
+	initWithPrompt = "prompt"
 )
 
 func initLine(shell string) string { return `eval "$(coswitch init ` + shell + `)"` + mark }
 
 func promptInitLine(shell string) string {
+	// Older releases accept the same arguments and ignore the prompt preference.
+	return `eval "$(` + initMode + `=` + initWithPrompt + ` coswitch init ` + shell + `)"` + mark
+}
+
+func legacyPromptInitLine(shell string) string {
 	return `eval "$(coswitch init ` + shell + ` --prompt)"` + mark
 }
 
@@ -44,7 +51,7 @@ func bare(line string) string { return strings.TrimSuffix(strings.TrimSuffix(lin
 // isInitLine says that line is the coswitch line as coswitch writes it.
 func isInitLine(line, shell string) bool {
 	line = bare(line)
-	return line == initLine(shell) || line == promptInitLine(shell)
+	return line == initLine(shell) || line == promptInitLine(shell) || line == legacyPromptInitLine(shell)
 }
 
 func isPathLine(line string) bool {
@@ -283,7 +290,7 @@ func (a *app) changes(s setup, prompt bool) []change {
 		}
 		if prompt {
 			for i, part := range parts {
-				if bare(part) == initLine(s.shell) {
+				if bare(part) == initLine(s.shell) || bare(part) == legacyPromptInitLine(s.shell) {
 					parts[i] = line + part[len(bare(part)):]
 					c.shown = append(c.shown, line)
 					c.replaces = true

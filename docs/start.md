@@ -13,7 +13,7 @@ When a terminal is switched to client-a, show it in the prompt: [client-a] ~ %? 
 
 So that every new terminal has it, this goes at the end of ~/.zshrc:
   export PATH="$HOME/.local/bin:$PATH" # added by coswitch
-  eval "$(coswitch init zsh --prompt)" # added by coswitch
+  eval "$(COSWITCH_INIT=prompt coswitch init zsh)" # added by coswitch
 Add it? [Y/n]
 ```
 

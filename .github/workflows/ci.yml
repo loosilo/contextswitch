@@ -74,8 +74,10 @@ jobs:
           go-version-file: go.mod
       - name: Check installer
         run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck
+          sudo apt-get update && sudo apt-get install -y shellcheck zsh
           shellcheck install.sh
+          # The installer is also tried with the program, and the program with the installer, of 0.2.1.
+          git fetch --no-tags --depth=1 origin tag v0.2.1
           python3 tests/install_test.py
       - run: go vet ./...
       - run: test -z "$(gofmt -l .)"
@@ -125,7 +127,7 @@ jobs:
           printf '%s  kubectl\n' "$(cat kubectl.sha256)" | shasum -a 256 -c -
           chmod +x kubectl
           echo "KUBECTL=$RUNNER_TEMP/kubectl" >> "$GITHUB_ENV"
-      - run: python3 tests/install_test.py
+      - run: git fetch --no-tags --depth=1 origin tag v0.2.1 && python3 tests/install_test.py
       - run: go vet ./...
       - run: go test -v -timeout 8m ./...
         env:

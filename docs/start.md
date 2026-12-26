@@ -3,35 +3,43 @@
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh
-coswitch init
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"
 ```
 
-The installer puts `coswitch` in `~/.local/bin`, without sudo. If it prints a `PATH` line, add that to
-`~/.zshrc` or `~/.bashrc` and open a new terminal before `coswitch init`.
+The installer puts `coswitch` in `~/.local/bin`, without sudo, and asks two questions. Enter is yes to both:
 
-`init` asks before it adds one line to your shell's startup file, then asks where to keep your contexts: enter keeps
-`~/.config/coswitch`. Open a new terminal and type `coswitch`. `coswitch doctor` says what's missing if something is.
+```text
+When a terminal is switched to client-a, show it in the prompt: [client-a] ~ %? [Y/n]
 
-<details>
-<summary>bash on a Mac</summary>
+So that every new terminal has it, this goes at the end of ~/.zshrc:
+  export PATH="$HOME/.local/bin:$PATH" # added by coswitch
+  eval "$(coswitch init zsh --prompt)" # added by coswitch
+Add it? [Y/n]
+```
 
-A new terminal on a Mac starts bash as a login shell, which doesn't read `~/.bashrc` by itself. Put this line
-in the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that you have, or in a new
-`~/.bash_profile`:
+Nothing goes into a startup file that you haven't been shown. `exec "$SHELL"` starts your shell again in the
+same window, so `coswitch` is there at once, and in every new one. Said no? `~/.local/bin/coswitch init`
+asks again.
+
+- With a prompt of your own, such as Starship, the first question isn't asked: see
+  [In your prompt](everyday.md#in-your-prompt).
+- On a Mac, bash also gets a line in `~/.bash_profile` (or the login file you have) that loads `~/.bashrc`.
+- Where nobody can answer, such as a CI job, it asks nothing and changes no startup file.
+
+Your contexts are in `~/.config/coswitch`. To keep them somewhere else, such as with your dotfiles:
 
 ```sh
-[ -r ~/.bashrc ] && . ~/.bashrc
+coswitch init --contexts ~/dotfiles/coswitch
 ```
-
-</details>
 
 <details>
 <summary>What the installer checks</summary>
 
 It checks the download against the release's `checksums.txt`. With the [GitHub CLI](https://cli.github.com)
-2.62 or newer, signed in, it also checks that this repository built the file, and says so when it can't.
-`COSWITCH_INSTALL_DIR` puts the binary somewhere else.
+2.62 or newer, signed in, it also checks GitHub's attestation that this repository built the file, and
+installs nothing if that fails. Otherwise it says `Who built it was not checked.`, and you can
+[check it yourself](troubleshooting.md#who-built-it-was-not-checked). `COSWITCH_INSTALL_DIR` puts the binary
+somewhere else.
 
 </details>
 

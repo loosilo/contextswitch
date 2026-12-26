@@ -25,6 +25,7 @@ import (
 type envImport struct {
 	a       *app
 	context string
+	file    map[string]string
 	store   secret.Store    // opened on the first value that needs it
 	used    map[string]bool // items that some context names
 	values  []itemValue     // to store before the config names them
@@ -68,7 +69,7 @@ func (a *app) importEnv(path, name string) error {
 	var long *severalLines
 	if errors.As(err, &long) {
 		// secret set asks for a context that is there, so the other lines go first.
-		return fmt.Errorf("%w\nimport does not read such a value, so nothing was imported\nimport a copy without it, then put its value, without quotes, in value.txt\nand run:\n  coswitch secret set %s -c %s < value.txt",
+		return fmt.Errorf("%w\nimport does not read such a value, so nothing was imported\nimport a copy without it, then put its value, without quotes, in value.txt\nand run:\n  coswitch secret set %s -c %s < value.txt\nthen delete value.txt and the copy: they hold values in plain text",
 			err, long.name, shellWord(name))
 	}
 	if err != nil {
@@ -83,7 +84,7 @@ func (a *app) importEnv(path, name string) error {
 		}
 	}
 
-	im := &envImport{a: a, context: name, used: secretItems(a.cfg.Contexts)}
+	im := &envImport{a: a, context: name, file: values, used: secretItems(a.cfg.Contexts)}
 	written, err := a.cfg.Bytes()
 	if err != nil {
 		return err
@@ -144,8 +145,7 @@ func (im *envImport) fillable(values map[string]string, asWritten []string, save
 			other = true
 			return ref
 		})
-		rest := wholeReference.ReplaceAllString(values[line], "")
-		if other || len(uses) == 0 || strings.Contains(rest, "$") || ui.HoldsSecret(line, rest) || ui.HoldsSecret(line, filled) {
+		if other || len(uses) == 0 || !im.onlyUses(line, values[line]) || ui.HoldsSecret(line, filled) {
 			continue
 		}
 		lines = append(lines, line)
@@ -153,6 +153,19 @@ func (im *envImport) fillable(values map[string]string, asWritten []string, save
 	}
 	slices.Sort(forms)
 	return lines, slices.Compact(forms)
+}
+
+// onlyUses says whether a value of the file holds no secret of its own: with what it uses of the file's
+// names and the home folder taken out, it is none. Any other $ may be part of a password.
+func (im *envImport) onlyUses(name, value string) bool {
+	rest := wholeReference.ReplaceAllStringFunc(value, func(ref string) string {
+		m := wholeReference.FindStringSubmatch(ref)
+		if _, inFile := im.file[m[1]+m[2]]; inFile || m[1]+m[2] == "HOME" {
+			return ""
+		}
+		return ref
+	})
+	return !strings.Contains(rest, "$") && !ui.HoldsSecret(name, rest)
 }
 
 // unfilled are the names, of those taken from the file, whose value uses another variable: it is kept as
@@ -199,7 +212,7 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 		case !found: // the config came from another machine, say: the keychain gets what it lacks
 			im.values = append(im.values, itemValue{name, item, value})
 			im.hidden = append(im.hidden, name)
-		case old == value:
+		case old == value || old == im.whole(saved, value):
 			im.unchanged = append(im.unchanged, name)
 		default:
 			im.differs(name, true)
@@ -208,7 +221,7 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 	}
 
 	if plain, ok := own[envKey]; ok {
-		same := value == plain || asText(value) == plain || value == im.expanded(saved, envKey, plain)
+		same := im.same(saved, envKey, value, plain)
 		switch {
 		// Typed into the config by hand: the keychain is where it belongs. A ${...} there is no
 		// password, and a copy of what it stands for would not follow it.
@@ -220,7 +233,8 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 		case same || value == "":
 			im.unchanged = append(im.unchanged, name)
 		default:
-			im.differs(name, hidden)
+			// Changed in the config only when what the file now holds may be written there.
+			im.differs(name, kept || hidden && !im.onlyUses(name, value))
 		}
 		return nil
 	}
@@ -235,12 +249,12 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 		if err != nil {
 			return err
 		}
-		if found && old == value {
+		if found && (old == value || old == im.whole(saved, value)) {
 			im.unchanged = append(im.unchanged, name)
 			return nil
 		}
 	} else if plain, ok := saved[envKey]; ok {
-		if value == "" || value == plain || asText(value) == plain || value == im.expanded(saved, envKey, plain) {
+		if value == "" || im.same(saved, envKey, value, plain) {
 			im.unchanged = append(im.unchanged, name)
 			return nil
 		}
@@ -255,6 +269,58 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 	im.a.cfg.Set(im.context, envKey, asText(value))
 	im.added = append(im.added, name)
 	return nil
+}
+
+// same says whether a variable the config writes is what the file's line says: as written, in the form
+// coswitch fills itself, or filled in whole.
+func (im *envImport) same(saved config.Settings, key, value, written string) bool {
+	if value == written || asText(value) == written {
+		return true
+	}
+	// ${env.X} is the file's ${X} or $X, and ${HOME}, or a ~ that begins it, its $HOME.
+	own := wholeReference.ReplaceAllStringFunc(value, func(ref string) string {
+		m := wholeReference.FindStringSubmatch(ref)
+		switch name := m[1] + m[2]; {
+		case name == "HOME":
+			return "${HOME}"
+		case im.file[name] != "":
+			return "${env." + name + "}"
+		}
+		return ref
+	})
+	if own != value && fromHome(own) == fromHome(written) {
+		return true
+	}
+	filled := im.expanded(saved, key, written)
+	return value == filled || im.whole(saved, value) == filled
+}
+
+// fromHome writes a ~ that begins a variable as coswitch's ${HOME}.
+func fromHome(value string) string {
+	if rest, ok := strings.CutPrefix(value, "~/"); ok {
+		return "${HOME}/" + rest
+	}
+	return value
+}
+
+// whole is the file's value with what it uses filled in from the context and the home folder: what someone
+// gives a line when told to give it its whole value.
+func (im *envImport) whole(saved config.Settings, value string) string {
+	filled := wholeReference.ReplaceAllStringFunc(value, func(ref string) string {
+		m := wholeReference.FindStringSubmatch(ref)
+		name := m[1] + m[2]
+		if name == "HOME" {
+			return im.a.home
+		}
+		if written, ok := saved["env."+name]; ok && im.file[name] != "" {
+			return im.expanded(saved, "env."+name, written)
+		}
+		return ref
+	})
+	if strings.HasPrefix(filled, "~/") {
+		return im.a.home + filled[1:]
+	}
+	return filled
 }
 
 // hide has the context name a keychain item for a value, and no longer write it itself.
@@ -578,19 +644,19 @@ func goesOn(written string, after []string) bool {
 		return false
 	}
 	for _, line := range after {
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
 		end := dotenvValue(line)
-		closes := strings.HasSuffix(end, v[:1])
-		// The last line of base64 reads like an assignment of its padding.
-		if _, value, ok := assignment(line); ok && value != v[:1] && !strings.HasPrefix(value, "=") {
-			if closes {
-				return false // a line of its own, so the quote above was never closed
-			}
+		if !strings.HasSuffix(end, v[:1]) {
 			continue
 		}
-		if closes {
+		quotes := strings.Count(end, v[:1])
+		switch _, _, named := assignment(line); {
+		case strings.HasPrefix(line, "#"):
+			if quotes == 1 {
+				return true
+			}
+		// A line with its quotes in pairs, like B="y", is one of its own. With one left over it closes the
+		// quote above, though it reads like NAME=value.
+		case !named || quotes%2 == 1:
 			return true
 		}
 	}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -82,7 +83,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		p.context, p.saved = ctx, s
 	}
 	p.raw = f.SettingsWithOverrides(p.saved)
-	s, err := config.Expand(p.raw, f.Context, a.reg.Resolve, base)
+	s, err := a.expandSettings(p.raw, f.Context, base)
 	if err != nil {
 		return nil, inContext(f.Context, a.expandError(f, err))
 	}
@@ -113,11 +114,33 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	return p, nil
 }
 
+// expandSettings fills in ${...} and, where a variable begins with ~, the home directory.
+func (a *app) expandSettings(raw config.Settings, context string, base func(string) (string, bool)) (config.Settings, error) {
+	// Before ${...}: a variable that refers to another then gets its path, wherever in the value.
+	// The home directory is doubled where it would read as a reference.
+	written := fillHome(raw, strings.ReplaceAll(a.home, "${", "$${"))
+	settings, err := config.Expand(written, context, a.reg.Resolve, base)
+	// And after: a variable may begin with a reference to a tool's setting, as in ${git.ssh_key}.
+	return fillHome(settings, a.home), err
+}
+
+// fillHome is a copy of s with home for the ~ that begins a variable.
+func fillHome(s config.Settings, home string) config.Settings {
+	out := maps.Clone(s)
+	for key, value := range out {
+		if strings.HasPrefix(key, "env.") && (value == "~" || strings.HasPrefix(value, "~/")) {
+			// Keep the path after ~ as written, including .. after a symlink.
+			out[key] = home + value[1:]
+		}
+	}
+	return out
+}
+
 // inputNow is the settings this terminal has, so that a plugin can say what changes without showing a
 // secret one.
 func (a *app) inputNow(base func(string) (string, bool)) *plugins.Input {
 	raw := a.rawSettings(a.state.Frame)
-	settings, err := config.Expand(raw, a.state.Context, a.reg.Resolve, base)
+	settings, err := a.expandSettings(raw, a.state.Context, base)
 	if err != nil {
 		settings = raw // the terminal keeps what it had when the config was changed since
 	}

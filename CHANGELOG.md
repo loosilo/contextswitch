@@ -25,6 +25,8 @@ Every release of coswitch, newest first. The format follows
   of going nowhere.
 - Folders such as `~/data/estuary2026` or `~/Noor's shop` are no longer drawn as dots and asked about as
   secrets, and a variable you open again shows its value unless it may be a password.
+- A variable like `SURVEY_DATA: ~/data/estuary` now reaches your program as a full path under your home
+  directory, with `use`, `run` and `take`.
 
 ## [0.2.1] - 2026-12-26
 

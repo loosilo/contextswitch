@@ -1,0 +1,58 @@
+terminal zsh survey.sh
+stdout '^use, run and take read the survey$'
+terminal bash survey.sh
+stdout '^use, run and take read the survey$'
+
+# Here agrees: the full path is what the context asks for, and only a value changed by hand is not.
+terminal -tty zsh here.sh 'one lane' 'q'
+! stdout 'should be|put back'
+stdout 'here closed'
+terminal -tty zsh changed.sh 'put back' 'q'
+stdout 'should be'
+
+-- here.sh --
+coswitch use estuary
+coswitch
+echo 'here closed'
+
+-- changed.sh --
+coswitch use estuary
+export SURVEY_DATA=/elsewhere
+# Leaving Here without putting it back exits 2.
+coswitch || test "$?" = 2
+
+-- survey.sh --
+set -e
+mkdir -p "$HOME/data/estuary"
+printf '%s\n' 'station,counts' > "$HOME/data/estuary/survey.csv"
+coswitch use estuary
+coswitch show estuary --json > plan.json
+grep -Fq "\"$HOME/data/estuary\"" plan.json
+sh ./survey-reading.sh
+coswitch run estuary -- sh ./survey-reading.sh
+coswitch use desk
+coswitch take variables estuary
+sh ./survey-reading.sh
+echo 'use, run and take read the survey'
+
+-- survey-reading.sh --
+set -e
+test "$SURVEY_DATA" = "$HOME/data/estuary"
+test "$SURVEY_HOME" = "$HOME"
+test "$SURVEY_OTHER" = '~someone/data'
+test "$SURVEY_LABEL" = 'estuary/~wetlands'
+test "$SURVEY_LINK" = "$HOME/data/link/../estuary/"
+test "$SURVEY_DB" = "sqlite:///$HOME/data/estuary/survey.db"
+grep -qx 'station,counts' "$SURVEY_DATA/survey.csv"
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  estuary:
+    SURVEY_DATA: ~/data/estuary
+    SURVEY_HOME: '~'
+    SURVEY_OTHER: ~someone/data
+    SURVEY_LABEL: estuary/~wetlands
+    SURVEY_LINK: ~/data/link/../estuary/
+    SURVEY_DB: sqlite:///${env.SURVEY_DATA}/survey.db
+  desk:
+    APP_ENV: development

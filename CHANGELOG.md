@@ -15,6 +15,7 @@ Every release of coswitch, newest first. The format follows
   them. Tab, then a letter, reaches others you used lately.
 - A number whose context you removed or renamed says whose it was the first time you press it, and switches on
   the second.
+- When there is no context of the name you typed, coswitch says how to make one.
 
 ### Fixed
 

@@ -1,5 +1,7 @@
 terminal zsh survey.sh
 stdout '^use, run and take read the survey$'
+stdout 'no context "estuary-night"'
+stdout 'to create it, run `coswitch` and press \+, or run `coswitch edit`'
 terminal bash survey.sh
 stdout '^use, run and take read the survey$'
 
@@ -33,6 +35,7 @@ coswitch run estuary -- sh ./survey-reading.sh
 coswitch use desk
 coswitch take variables estuary
 sh ./survey-reading.sh
+if coswitch use estuary-night; then exit 1; fi
 echo 'use, run and take read the survey'
 
 -- survey-reading.sh --

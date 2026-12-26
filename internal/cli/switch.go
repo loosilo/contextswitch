@@ -157,7 +157,7 @@ func (a *app) findContext(name string) (string, error) {
 		if s := plugins.Closest(name, a.cfg.Order); s != "" {
 			hint = ". Did you mean " + s + "?"
 		}
-		return "", fmt.Errorf("no context %q in %s%s", name, a.short(a.cfg.Path), hint)
+		return "", fmt.Errorf("no context %q in %s%s\nto create it, run `coswitch` and press +, or run `coswitch edit`", name, a.short(a.cfg.Path), hint)
 	}
 	return "", fmt.Errorf("%q could be %s; say which", name, strings.Join(found, ", "))
 }

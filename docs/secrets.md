@@ -51,6 +51,8 @@ and imports nothing. Import a copy of the file without it, then put the key alon
 coswitch secret set PRIVATE_KEY -c client-a < key.pem
 ```
 
+Then delete `key.pem` and the copy, if they were made for this: both hold values in plain text.
+
 Import only adds. Run it again after the file changes and it takes the new names. What the context already has
 stays as it is, even a password you have since changed. Import names each one where the file says otherwise,
 with the command that changes it. In a context that `extends` another, a value that differs from the

@@ -488,6 +488,9 @@ func TestImportSaysItDoesNotReadAValueOverSeveralLines(t *testing.T) {
 		"-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANfixture==\n-----END PRIVATE KEY-----",
 		"'{\n  \"token\": \"fixture\"\n}'",
 		"\"first fixture\nsecond fixture\"",
+		// Lines inside that read like NAME=value are no lines of their own, the last one included.
+		"\"A=fixture\nLOGIN=fixture\"", "\"a fixture\nB=\"c\"\nD=fixture\"", "'a fixture\nexport LOGIN=fixture'",
+		"\"x fixture\nLOGIN=\"fixture\"\"", "\"a fixture\n# b\"", "\"fixture\nPIN=fixture\" # the last",
 	} {
 		store := memorySecrets{}
 		a, out, file := importFixture(t, "", "API_URL=https://x.example\nPRIVATE_KEY="+value+"\n", store)
@@ -497,7 +500,7 @@ func TestImportSaysItDoesNotReadAValueOverSeveralLines(t *testing.T) {
 			continue
 		}
 		for _, want := range []string{".env:2: PRIVATE_KEY goes over several lines\nimport does not read such a value",
-			"coswitch secret set PRIVATE_KEY -c yoga < value.txt"} {
+			"coswitch secret set PRIVATE_KEY -c yoga < value.txt", "then delete value.txt and the copy"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%q: the message lacks %q: %v", value, want, err)
 			}
@@ -575,6 +578,57 @@ LOG=$HOME/logs/$${x}
 	}
 }
 
+// What import told someone to do, a second import does not ask them to undo.
+func TestImportTakesItsOwnAdviceAsTheSameLine(t *testing.T) {
+	dotenv := `SURVEY_DATA=~/data
+RESULTS=${SURVEY_DATA}/r.csv
+COPY=$SURVEY_DATA/copy
+LOG_DIR=$HOME/logs
+CACHE=$HOME/cache
+WHOLE=${SURVEY_DATA}/w.csv
+CHANGED=${SURVEY_DATA}/c.csv
+`
+	store := memorySecrets{}
+	a, out, file := importFixture(t, "", dotenv, store)
+	if err := a.importEnv(file, "survey"); err != nil {
+		t.Fatal(err)
+	}
+	// As the hint says: coswitch's own form, outside secrets. WHOLE is given its value instead, and
+	// CHANGED now says something else.
+	edited := `contexts:
+  survey:
+    SURVEY_DATA: ~/data
+    RESULTS: ${env.SURVEY_DATA}/r.csv
+    COPY: ${env.SURVEY_DATA}/copy
+    LOG_DIR: ${HOME}/logs
+    CACHE: ~/cache
+    CHANGED: ${env.SURVEY_DATA}/other.csv
+    secrets:
+      WHOLE: survey/WHOLE
+`
+	if err := os.WriteFile(a.cfg.Path, []byte(edited), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.nameParts()
+	cfg, err := config.Load(a.cfg.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cfg = cfg
+	store["survey/WHOLE"] = a.home + "/data/w.csv"
+	out.Reset()
+	if err := a.importEnv(file, "survey"); err != nil {
+		t.Fatal(err)
+	}
+	_, differs, found := strings.Cut(out.String(), "differs:\n")
+	if !found || !strings.HasPrefix(differs, "  CHANGED\n") {
+		t.Errorf("only CHANGED differs:\n%s", out)
+	}
+	if strings.Contains(out.String(), "secret set") || !strings.Contains(out.String(), "coswitch edit survey") {
+		t.Errorf("asks to undo what was done:\n%s", out)
+	}
+}
+
 // A key that looks like a folder is a key: import keeps it in the keychain, and writes the folders.
 func TestImportKeepsAKeyThatLooksLikeAFolderInTheKeychain(t *testing.T) {
 	keys := map[string]string{
@@ -615,6 +669,44 @@ func TestImportKeepsAKeyThatLooksLikeAFolderInTheKeychain(t *testing.T) {
 	for name, value := range folders {
 		if !strings.Contains(string(written), name+": "+value+"\n") || store["survey/"+name] != "" {
 			t.Errorf("%s is not written as a plain folder:\n%s", name, written)
+		}
+	}
+}
+
+// A changed password is never sent to the config file, however the line there is written.
+func TestImportSendsAChangedPasswordToTheKeychain(t *testing.T) {
+	existing := `contexts:
+  orchard:
+    HOST: db.orchard.example
+    DB_PASSWORD: ${ORCHARD_PW}
+    DB_URL: postgres://${env.HOST}/orchard
+    REPORT_URL: postgres://${env.HOST}/reports
+    MAILER: ${env.HOST}/mail
+    CSV: ${env.HOST}/old.csv
+`
+	dotenv := `HOST=db.orchard.example
+DB_PASSWORD=Sunny-Day-2024
+DB_URL=postgres://worker:hidden-fixture@db.orchard.example/orchard
+REPORT_URL=postgres://worker:hidden-fixture@${HOST}/reports
+MAILER=ab$Zq9xLm2Vb7Rk
+CSV=${HOST}/new.csv
+`
+	a, out, file := importFixture(t, existing, dotenv, memorySecrets{})
+	if err := a.importEnv(file, "orchard"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"DB_PASSWORD", "DB_URL", "REPORT_URL", "MAILER"} {
+		if !strings.Contains(out.String(), "coswitch secret set "+name+" -c orchard\n") {
+			t.Errorf("%s is not sent to the keychain:\n%s", name, out)
+		}
+	}
+	// A line that only uses others is still changed where it is written.
+	if strings.Contains(out.String(), "secret set CSV") || !strings.Contains(out.String(), "coswitch edit orchard\n") {
+		t.Errorf("CSV is changed in the file:\n%s", out)
+	}
+	for _, value := range []string{"Sunny-Day", "hidden-fixture", "Zq9xLm2"} {
+		if strings.Contains(out.String(), value) {
+			t.Errorf("%s is printed:\n%s", value, out)
 		}
 	}
 }

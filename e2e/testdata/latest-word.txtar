@@ -1,0 +1,177 @@
+# The nearest and latest word wins: a value typed here, or written by a child, takes the place of one
+# kept in the keychain, for the program, for what is built from it and for what coswitch says.
+[!keychain] skip 'needs an isolated keychain or Secret Service'
+env TERMINAL_COLUMNS=80
+
+terminal zsh typed.sh
+! stdout 'zz-'
+! stdout 'Set DB_PASSWORD.*was not set'
+! stdout 'back to not set'
+stdout '^Set DB_PASSWORD to •••••• in this terminal only \(was ••••••\)\.$'
+stdout '^Unset DB_PASSWORD in this terminal only \(was ••••••\)\.$'
+stdout '^DB_PASSWORD is back to ••••••, as saved in client \(was ••••••\)\.$'
+stdout '^To keep it: coswitch secret set DB_PASSWORD -c client$'
+stdout '^then:\s+coswitch reset DB_PASSWORD$'
+! stdout 'Keep: coswitch save'
+stdout 'DB_PASSWORD is kept in the keychain, so what was typed here is not written'
+stdout '^== refused 1 1 1$'
+stdout '^== the program had each value$'
+! grep 'zz-' home/.config/coswitch/config.yaml
+! grep 'zz-' home/.local/state/coswitch/history.jsonl
+
+# The advice, followed to the letter: the keychain gets the value, and the rest is saved.
+terminal zsh advice.sh
+! stdout 'zz-'
+stdout '^== kept and saved$'
+! grep 'zz-' home/.config/coswitch/config.yaml
+grep 'NOTE: mine' home/.config/coswitch/config.yaml
+
+# A child's plain value over its parent's keychain value.
+terminal bash child.sh
+stdout '^== the child has its own$'
+stdout '^  DB_PASSWORD +••••••'
+
+# An empty value saved over a keychain one of the same context is refused; over a parent's it wins.
+terminal zsh empty.sh
+stdout 'client keeps DB_PASSWORD in the keychain, so an empty value is not saved over it'
+stdout 'coswitch secret rm DB_PASSWORD -c client'
+stdout '^== empty 1 kept$'
+stdout '^== the child is empty$'
+
+# A secret that came with a lane taken from another context is taken over the same way, and is there again
+# after a reset.
+terminal zsh lane.sh
+! stdout 'zz-|WRONG'
+stdout '^Set LOGIN to •••••• in this terminal only \(was ••••••\)\.$'
+stdout '^LOGIN is back to ••••••, as taken from lanekeeper \(was ••••••\)\.$'
+stdout '^== lane refused 1$'
+stdout '^== the lane follows what is typed$'
+! grep 'zz-' home/.config/coswitch/config.yaml
+! grep 'zz-' home/.local/state/coswitch/history.jsonl
+
+# A context that sets the name itself, to nothing on purpose too, has its own again after a reset, not the
+# lane's secret, and the lane's lines that use the name still work.
+terminal zsh nothing.sh
+! stdout 'zz-|WRONG|as taken from'
+stdout '^LOGIN is back to .*, as saved in laneempty \(was ••••••\)\.$'
+stdout '^== nothing again$'
+stdout '^== its own again$'
+
+-- typed.sh --
+cfg=$HOME/.config/coswitch/config.yaml
+printf 'zz-kept\n' | coswitch secret set DB_PASSWORD -c client >/dev/null 2>&1
+coswitch use client >/dev/null
+is() { [ "$DB_PASSWORD" = "$1" ] && [ "$DATABASE_URL" = "postgres://app:$1@db.example/app" ] || echo "WRONG, wanted $1"; }
+is zz-kept
+coswitch set DB_PASSWORD=zz-mine
+is zz-mine
+sh -c '[ "$DB_PASSWORD" = zz-mine ]' || echo 'WRONG in a program'
+coswitch run client DB_PASSWORD=zz-once -- sh -c '[ "$DB_PASSWORD" = zz-once ] && [ "$DATABASE_URL" = postgres://app:zz-once@db.example/app ]' || echo 'WRONG in run'
+coswitch set DB_PASSWORD=
+is ''
+[ -n "${DB_PASSWORD+set}" ] || echo 'WRONG, not set at all'
+coswitch back >/dev/null
+is zz-mine
+coswitch reset DB_PASSWORD
+is zz-kept
+coswitch back >/dev/null
+is zz-mine
+coswitch set NOTE=mine >/dev/null
+cp "$cfg" "$WORK/before"
+coswitch save; one=$?
+coswitch save --dry-run; two=$?
+coswitch save copy; three=$?
+cmp "$cfg" "$WORK/before" || echo 'WRONG, the file changed'
+echo "== refused $one $two $three"
+is zz-mine
+echo '== the program had each value'
+
+-- advice.sh --
+coswitch use client >/dev/null
+coswitch set DB_PASSWORD=zz-mine NOTE=mine >/dev/null
+printf 'zz-newer\n' | coswitch secret set DB_PASSWORD -c client >/dev/null 2>&1
+coswitch reset DB_PASSWORD >/dev/null
+[ "$DB_PASSWORD" = zz-newer ] || echo WRONG
+coswitch save --yes >/dev/null || echo 'WRONG, not saved'
+[ "$DB_PASSWORD" = zz-newer ] && [ "$NOTE" = mine ] && echo '== kept and saved'
+
+-- child.sh --
+coswitch use laptop
+[ "$DB_PASSWORD" = plain-on-laptop ] && [ "$DATABASE_URL" = postgres://app:plain-on-laptop@db.example/app ] &&
+  coswitch run laptop -- sh -c '[ "$DB_PASSWORD" = plain-on-laptop ]' && echo '== the child has its own'
+
+-- empty.sh --
+coswitch use client >/dev/null
+coswitch set DB_PASSWORD= >/dev/null
+coswitch save --yes; rc=$?
+grep -q 'secrets:' "$HOME/.config/coswitch/config.yaml" && echo "== empty $rc kept"
+coswitch off >/dev/null
+coswitch use spare >/dev/null
+coswitch set DB_PASSWORD= >/dev/null
+coswitch save --yes >/dev/null && coswitch off >/dev/null && coswitch use spare >/dev/null
+[ -n "${DB_PASSWORD+set}" ] && [ -z "$DB_PASSWORD" ] && echo '== the child is empty'
+
+-- lane.sh --
+printf 'zz-lane\n' | coswitch secret set LOGIN -c lanekeeper >/dev/null 2>&1
+coswitch use laneplain >/dev/null
+coswitch take variables lanekeeper >/dev/null
+is() { [ "$LOGIN" = "$1" ] && [ "$URL" = "app:$1@db.example" ] || echo "WRONG, wanted $1"; }
+is zz-lane
+coswitch set LOGIN=zz-typed
+is zz-typed
+coswitch set LOGIN=zz-again
+is zz-again
+coswitch show
+coswitch save; echo "== lane refused $?"
+coswitch reset LOGIN
+is zz-lane
+# The advice of the refused save, followed.
+coswitch set LOGIN=zz-own >/dev/null
+printf 'zz-own\n' | coswitch secret set LOGIN -c laneplain >/dev/null 2>&1
+coswitch reset LOGIN >/dev/null
+is zz-own
+echo '== the lane follows what is typed'
+
+-- nothing.sh --
+coswitch use laneempty >/dev/null
+coswitch take variables lanekeeper >/dev/null
+is() { [ -n "${LOGIN+set}" ] && [ "$LOGIN" = "$1" ] && [ "$URL" = "app:$1@db.example" ] || echo "WRONG, wanted '$1'"; }
+coswitch set LOGIN=zz-typed >/dev/null
+is zz-typed
+coswitch reset LOGIN
+is ''
+coswitch set LOGIN=zz-typed >/dev/null
+coswitch set LOGIN= >/dev/null
+is ''
+echo '== nothing again'
+coswitch off >/dev/null
+coswitch use laneset >/dev/null
+coswitch take variables lanekeeper >/dev/null
+coswitch set LOGIN=zz-typed >/dev/null
+coswitch reset LOGIN >/dev/null
+is own-plain
+echo '== its own again'
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  client:
+    env:
+      DATABASE_URL: postgres://app:${DB_PASSWORD}@db.example/app
+    secrets:
+      DB_PASSWORD: client/DB_PASSWORD
+  laptop:
+    extends: client
+    env: {DB_PASSWORD: plain-on-laptop}
+  spare:
+    extends: client
+  laneplain:
+    env: {PENV: plain}
+  laneempty:
+    env: {LOGIN: ""}
+  laneset:
+    env: {LOGIN: own-plain}
+  lanekeeper:
+    env:
+      URL: app:${LOGIN}@db.example
+    secrets:
+      LOGIN: lanekeeper/LOGIN

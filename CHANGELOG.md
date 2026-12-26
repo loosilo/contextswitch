@@ -76,6 +76,9 @@ Every release of coswitch, newest first. The format follows
 - A variable like `SURVEY_DATA: ~/data/estuary` now reaches your program as a full path under your home
   directory, with `use`, `run` and `take`.
 - A comment after a value in a `.env` file is no longer imported as part of it.
+- A value you `set` over a keychain secret now reaches your program, and so does a child context's plain
+  value over its parent's secret. Before, both said they were set and the secret stayed. `save` does not
+  write such a value to the file; it gives the command that keeps it in the keychain.
 - A second copy of coswitch on your `PATH`, such as `coswitch-old`, is no longer run as a plugin, which
   made every command slow. A program that may be run and not read is not run, and `coswitch doctor` says so.
 

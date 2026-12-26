@@ -37,6 +37,8 @@ The other lanes stay where they are, and so does the file. On [Here](everyday.md
 
 - **A value of your own is all the lane then has.** `coswitch lane git bob@b.example` drops the name and SSH key
   the context had, and says so. `coswitch set` changes one key and leaves the rest.
+- **What you type wins, over a password in the keychain too.** `coswitch set DB_PASSWORD=mine` gives this
+  terminal `mine`. It is not written to the file: to keep it, `coswitch secret set DB_PASSWORD -c client-a`.
 - **A lane from a context that asks why keeps asking,** also after you change a value of it, until you put it
   back. `coswitch back` asks before it brings such a lane back, and an expiry that would have to turns
   coswitch off instead.

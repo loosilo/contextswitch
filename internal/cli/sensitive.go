@@ -26,11 +26,12 @@ const mask = plugins.Mask
 
 // sensitive says whether setting key of s is sensitive: its own name looks like a secret's
 // (env.API_TOKEN, vault.token), as one of the variables it sets does, or its value refers, directly or through other settings, to a
-// setting or variable whose name does, or to a keychain secret. The values under secrets: are only
-// the names of items.
+// setting or variable whose name does, or to a keychain secret. So is a plain value that took a
+// secret's place. The values under secrets: are only the names of items.
 func sensitive(s config.Settings, key string, reg *plugins.Registry) bool {
-	return reg.LooksSecret(key) || refersTo(s, key, reg, func(name string) bool {
-		return strings.HasPrefix(name, "secrets.") || reg.LooksSecret(name) || reg.Leaks(name, s[name])
+	hidden := func(name string) bool { return reg.LooksSecret(name) || reg.TookSecretsPlace(name, s[name]) }
+	return hidden(key) || refersTo(s, key, reg, func(name string) bool {
+		return strings.HasPrefix(name, "secrets.") || hidden(name) || reg.Leaks(name, s[name])
 	})
 }
 

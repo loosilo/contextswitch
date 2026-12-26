@@ -18,6 +18,7 @@ type Registry struct {
 	List     []Plugin
 	Problems []Problem // the user's plugins that are not in use as they are written
 	byName   map[string]Plugin
+	replaced map[[2]string]bool // a setting and a plain value of it that took a secret's place
 }
 
 // Problem is what is wrong with a file of the user's.
@@ -158,6 +159,19 @@ func (r *Registry) LooksSecret(full string) bool {
 		return true // nobody can say
 	}
 	return LooksSecret(name)
+}
+
+// Replaced notes a plain value that took a keychain secret's place.
+func (r *Registry) Replaced(full, value string) {
+	if r.replaced == nil {
+		r.replaced = map[[2]string]bool{}
+	}
+	r.replaced[[2]string{full, value}] = true
+}
+
+// TookSecretsPlace says whether Replaced was told of this value of this setting.
+func (r *Registry) TookSecretsPlace(full, value string) bool {
+	return r.replaced[[2]string{full, value}]
 }
 
 // Leaks says whether a script of the user's puts a setting's value in a variable named like a secret, as

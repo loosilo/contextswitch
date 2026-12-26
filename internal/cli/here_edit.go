@@ -251,7 +251,9 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		}
 		inherited, inheritedFolder = settings, parent.Folder
 		for key, value := range draft.Changes {
-			if name, ok := strings.CutPrefix(key, "env."); ok && value != "" && inherited["secrets."+name] != "" {
+			// A value the context already writes over the parent's secret is its own to change.
+			_, own := ctx.Settings[key]
+			if name, ok := strings.CutPrefix(key, "env."); ok && value != "" && inherited["secrets."+name] != "" && !own {
 				return fmt.Errorf("%s is inherited as a secret; choose secret to replace its value", name)
 			}
 		}
@@ -295,7 +297,8 @@ func (d *editData) Save(draft ui.EditDraft) error {
 			cfg.SetContextKey(draft.Name, "confirm", "true")
 		}
 		if name, ok := strings.CutPrefix(key, "env."); ok {
-			clearKey("secrets." + name)
+			// The context's own secret goes. A parent's stays written: the value here takes its place.
+			cfg.Unset(draft.Name, "secrets."+name)
 		}
 	}
 	for name := range draft.Secrets {

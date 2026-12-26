@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/plugins"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -629,5 +630,98 @@ func TestTheFormAndTheDisplayAgreeOnNames(t *testing.T) {
 		if got := holdsSecret(name, value); got != secret {
 			t.Errorf("%s asked about: %v", typed, got)
 		}
+	}
+}
+
+// Someone who goes on typing gets a variable wherever the form is: a row of it, or the list "+ add"
+// opens, where the first "=" says it is no tool that is being looked for.
+func TestEditStartsAnotherVariableFromTypingOrPaste(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, editFixture{})
+	editKeys(m, "enter", "MIN_COUNT=10", "enter") // the form is now on "+ add"
+	for _, c := range "SURVEY_DATA=~/data/estuary" {
+		editKeys(m, string(c))
+	}
+	editKeys(m, "enter")
+	editKeys(m, "enter") // "+ add" opens the list of tools
+	for _, c := range "SURVEY_SEASON=winter" {
+		editKeys(m, string(c))
+	}
+	editKeys(m, "enter")
+	editKeys(m, "down") // the save row
+	m.Update(tea.PasteMsg{Content: "SITE=north\n"})
+	editKeys(m, "enter", "enter")
+	m.Update(tea.PasteMsg{Content: "TIDE=low"})
+	editKeys(m, "enter", "down", "enter")
+	want := map[string]string{"env.MIN_COUNT": "10", "env.SURVEY_DATA": "~/data/estuary", "env.SURVEY_SEASON": "winter", "env.SITE": "north", "env.TIDE": "low"}
+	if !m.done || !maps.Equal(m.draft.Changes, want) {
+		t.Fatalf("saved = %v, changes = %v", m.done, m.draft.Changes)
+	}
+}
+
+func TestEditHidesASecretTypedIntoTheListOfTools(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, editFixture{})
+	m.goTo(rowAdd, "")
+	editKeys(m, "enter")
+	for _, c := range "API_TOKEN=abc123def456" {
+		editKeys(m, string(c))
+		if strings.Contains(m.View().Content, "abc") {
+			t.Fatalf("drawn:\n%s", ansi.Strip(m.View().Content))
+		}
+	}
+	if editKeys(m, "enter"); m.mode != "secret" {
+		t.Fatalf("not asked about: mode %q", m.mode)
+	}
+}
+
+func TestEditDrawsAPlainFolderAsItIsTypedAndWhenItIsFilledAgain(t *testing.T) {
+	for _, path := range []string{
+		"~/data/estuary", "~/data/estuary2026", "~/projects/internationalisation", "~/Noor's shop", "~/données",
+		"~/work/client (old)", "~/Dropbox/R&D", "$HOME/data", "/usr/local/estuary2026",
+	} {
+		m := newEditor(EditDraft{Name: "estuary"}, nil)
+		editKeys(m, "enter", "SURVEY_DATA=")
+		for _, c := range path {
+			editKeys(m, string(c))
+			if strings.Contains(m.View().Content, "••••") {
+				t.Errorf("%s hidden at %q", path, m.input)
+				break
+			}
+		}
+		if editKeys(m, "enter"); m.draft.Changes["env.SURVEY_DATA"] != path {
+			t.Errorf("%s not saved as plain: mode %q, %v", path, m.mode, m.draft.Changes)
+		}
+		m.input = ""
+		editKeys(m, "esc", "up", "up", "enter", "enter")
+		if got := ansi.Strip(m.View().Content); !strings.Contains(got, "› SURVEY_DATA="+path+"▏") {
+			t.Errorf("%s hidden when its field is filled again:\n%s", path, got)
+		}
+	}
+}
+
+// A name that asks for hiding still does, whatever the value looks like, and a slash at the start
+// alone makes no folder: a generated key can begin with one.
+func TestEditStillHidesWhatOnlyLooksLikeAFolder(t *testing.T) {
+	for _, typed := range []string{
+		"DB_PASSWORD=~/sunshine", "DB_PASS=/usr/sunshine", "X=/wJalrXUtnFEMIK7MDENG", "X=/nowhere-here/bPxRfiCY99",
+		"X=~/db?password=sunshine", "X=/tmp/sock:hunter2hunter@db",
+	} {
+		name, value, _ := strings.Cut(typed, "=")
+		if !holdsSecret(name, value) {
+			t.Errorf("%s is drawn", typed)
+		}
+	}
+}
+
+func TestEditTellsYouWhenAVariablePasteWouldLoseLines(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, editFixture{})
+	editKeys(m, "enter", "MIN_COUNT=10")
+	m.Update(tea.PasteMsg{Content: "\nOFFSET=2"})
+	if !strings.Contains(m.View().Content, "Paste one variable at a time") || m.input != "MIN_COUNT=10" {
+		t.Fatalf("paste was not refused intact:\n%s", ansi.Strip(m.View().Content))
+	}
+	editKeys(m, "enter", "enter") // into the list of tools
+	m.Update(tea.PasteMsg{Content: "A=1\nB=2"})
+	if !strings.Contains(m.View().Content, "Paste one variable at a time") || m.mode != "pick" {
+		t.Fatalf("paste into the list was not refused:\n%s", ansi.Strip(m.View().Content))
 	}
 }

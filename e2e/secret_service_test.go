@@ -10,7 +10,7 @@ import (
 )
 
 func TestSecretServiceRequiresPassingScript(t *testing.T) {
-	const passed = "--- PASS: TestScripts/secrets (0.1s)\n--- PASS: TestScripts/secret-fix (0.1s)\n--- PASS: TestScripts/first-hints (0.1s)\n--- PASS: TestScripts/secret-prune (0.1s)\n--- PASS: TestScripts/secret-removal (0.1s)\n--- PASS: TestScripts/import-env (0.1s)\n--- PASS: TestScripts/keychain-template (0.1s)\n"
+	const passed = "--- PASS: TestScripts/secrets (0.1s)\n--- PASS: TestScripts/secret-fix (0.1s)\n--- PASS: TestScripts/first-hints (0.1s)\n--- PASS: TestScripts/secret-prune (0.1s)\n--- PASS: TestScripts/secret-removal (0.1s)\n--- PASS: TestScripts/import-env (0.1s)\n--- PASS: TestScripts/keychain-template (0.1s)\n--- PASS: TestScripts/latest-word (0.1s)\n"
 	for _, tc := range []struct {
 		name, output, status string
 		wantOK               bool
@@ -25,6 +25,7 @@ func TestSecretServiceRequiresPassingScript(t *testing.T) {
 		{"missing prune", strings.ReplaceAll(passed, "--- PASS: TestScripts/secret-prune (0.1s)\n", ""), "0", false},
 		{"missing import", strings.ReplaceAll(passed, "--- PASS: TestScripts/import-env (0.1s)\n", ""), "0", false},
 		{"missing keychain template", strings.ReplaceAll(passed, "--- PASS: TestScripts/keychain-template (0.1s)\n", ""), "0", false},
+		{"missing latest word", strings.ReplaceAll(passed, "--- PASS: TestScripts/latest-word (0.1s)\n", ""), "0", false},
 		{"failed after pass", passed, "1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -249,11 +249,21 @@ func (a *app) word(key, value string, raw config.Settings) string {
 	if value != "" {
 		return value
 	}
+	// A variable kept in the keychain has no value written, and is set all the same.
+	if name, ok := strings.CutPrefix(key, "env."); ok && keptOnly(raw, name) {
+		return mask
+	}
 	plugin, _, _ := strings.Cut(key, ".")
 	if said := a.part(plugin).word(key, raw); said != "" {
 		return said
 	}
 	return "not set"
+}
+
+// keptOnly says whether the variable name comes from the keychain in s.
+func keptOnly(s config.Settings, name string) bool {
+	_, plain := s["env."+name]
+	return !plain && s["secrets."+name] != ""
 }
 
 // written is the settings of plan p in the order the context's file has them, then the ones only this

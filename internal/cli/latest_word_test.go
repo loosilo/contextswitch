@@ -95,6 +95,43 @@ func TestTheNearestAndLatestWordWins(t *testing.T) {
 	}
 }
 
+// A lane that is broken is the fault of the context it was taken from, not of the one the terminal is in.
+func TestABrokenLaneIsBlamedOnTheContextItCameFrom(t *testing.T) {
+	const yaml = `contexts:
+  stg:
+    env: {PENV: stg}
+  missing:
+    env:
+      URL: app:${NOWHERE}@db.example
+  unkept:
+    secrets:
+      DB_PASSWORD: unkept/DB_PASSWORD
+  nokey:
+    git:
+      ssh_key: ~/.ssh/not-here
+`
+	for from, lane := range map[string]string{"missing": "variables", "unkept": "variables", "nokey": "git"} {
+		t.Run(from, func(t *testing.T) {
+			w := newHereWorld(t)
+			cfg, err := config.Parse(w.a.cfg.Path, []byte(yaml))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.a.cfg = cfg
+			w.a.world.Secrets = func() (plugins.SecretStore, error) { return memorySecrets{}, nil }
+			theirs, err := w.a.theirs(from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := terminal.Frame{Context: "stg"}.WithLane(lane, theirs, w.a.savedSettings("stg"), from)
+			_, err = w.a.planHere(next)
+			if err == nil || !strings.HasPrefix(err.Error(), from+": ") {
+				t.Errorf("got %v, want it blamed on %s", err, from)
+			}
+		})
+	}
+}
+
 // A child that already writes its own value over a parent's secret can have it edited in the form. It
 // stays the child's, stays hidden, and the parent's references still read it.
 func TestTheFormEditsAPlainValueThatTookASecretsPlace(t *testing.T) {

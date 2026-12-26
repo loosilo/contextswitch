@@ -86,7 +86,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	readOnly := len(quiet) > 0 && quiet[0]
 	in, err := a.resolveSettings(f, p.raw, base, readOnly)
 	if err != nil {
-		return nil, inContext(f.Context, err)
+		return nil, inContext(a.blame(f, p.raw, "", err), err)
 	}
 	p.settings, p.input = in.Settings, in
 	if readOnly {
@@ -102,7 +102,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 			}
 		}
 		if err := pl.Apply(p.input, &p.effect); err != nil {
-			return nil, inContext(f.Context, a.scrub(p, err))
+			return nil, inContext(a.blame(f, p.raw, pl.Name(), err), a.scrub(p, err))
 		}
 	}
 	for _, part := range a.parts() {
@@ -111,6 +111,31 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		}
 	}
 	return p, nil
+}
+
+// blame is the context that a broken setting of frame f comes from, which is not the frame's own when
+// its lane was taken from another. The setting is the one the error begins with, else the first that
+// the failing plugin reads.
+func (a *app) blame(f terminal.Frame, raw config.Settings, plugin string, err error) string {
+	key, _, _ := strings.Cut(err.Error(), " ")
+	key = strings.TrimSuffix(key, ":")
+	if _, ok := raw[key]; !ok {
+		for _, k := range sortedKeys(raw) {
+			if strings.HasPrefix(k, plugin+".") {
+				key = k
+				break
+			}
+		}
+	}
+	lane := terminal.LaneOfSetting(key)
+	if from := f.Lanes[lane]; from != "" {
+		return from
+	}
+	// Changed by hand since it was taken: the settings left as they were are still that context's.
+	if from := f.Edited[lane]; from != "" && a.savedSettings(from)[key] == raw[key] {
+		return from
+	}
+	return f.Context
 }
 
 // resolveSettings is the part of planning that doctor can check without running a person's plugins.

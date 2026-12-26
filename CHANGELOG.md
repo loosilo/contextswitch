@@ -79,6 +79,7 @@ Every release of coswitch, newest first. The format follows
 - A value you `set` over a keychain secret now reaches your program, and so does a child context's plain
   value over its parent's secret. Before, both said they were set and the secret stayed. `save` does not
   write such a value to the file; it gives the command that keeps it in the keychain.
+- A broken reference in a lane you `take` is blamed on the context it comes from, not the one you are on.
 - A second copy of coswitch on your `PATH`, such as `coswitch-old`, is no longer run as a plugin, which
   made every command slow.
 

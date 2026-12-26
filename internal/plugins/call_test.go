@@ -9,12 +9,14 @@ import (
 	"time"
 )
 
-// applied is what the script `mine` in the plugins folder, with this body, sets. The body starts at most six
-// scripts, one inside the other, and each ends by itself.
+// applied is what the script `mine` in the plugins folder, with this body, sets. Whatever the body or coswitch
+// does, the script does nothing at the seventh level, nor from its 20th run on.
 func applied(t *testing.T, body string) *Effect {
 	t.Helper()
 	dir, home := t.TempDir(), t.TempDir()
-	stop := "#!/bin/sh\nDEPTH=$((${DEPTH:-0}+1)); export DEPTH\n[ $DEPTH -gt 6 ] && exit 1\n"
+	runs := "'" + filepath.Join(home, "runs") + "'"
+	stop := "#!/bin/sh\nDEPTH=$((${DEPTH:-0}+1)); export DEPTH\necho run >> " + runs +
+		"\n[ $DEPTH -le 6 ] && [ $(grep -c . " + runs + ") -lt 20 ] || exit 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "mine"), []byte(stop+body), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +56,7 @@ func TestAPluginThatGoesDeepIsNotStopped(t *testing.T) {
 		"itself":          end + `"$0" apply; exit`,
 		"through another": end + `sh -c '"$0" apply; exit' "$0"`,
 		"make": `[ "$1" = apply ] || exit 0
-printf 'all:\n\t@if [ $(MAKELEVEL) -eq 5 ]; then sleep 1; else $(MAKE); fi\n' > "$HOME/Makefile"
+printf 'all:\n\t@echo level >> levels; if [ $$(grep -c . levels) -lt 6 ]; then $(MAKE); else sleep 1; fi\n' > "$HOME/Makefile"
 cd "$HOME" && make >/dev/null && echo MINE=deep`,
 	} {
 		t.Run(name, func(t *testing.T) {

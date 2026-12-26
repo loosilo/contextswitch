@@ -1,5 +1,6 @@
 # What a plugin's apply starts and leaves open is no part of the call once that is over: coswitch switches in
-# it as in any terminal, also while the coswitch that made the call still runs.
+# it as in any terminal, also while the coswitch that made the call still runs. Whatever that does, the script
+# ends at the sixth level, and all of it at the 30th run.
 env TERMINAL_TIMEOUT=20s
 terminal zsh over.sh
 cmp stdout over.out
@@ -27,6 +28,8 @@ mv "$HOME/left.part" "$HOME/left"
 -- home/.config/coswitch/plugins/leaves --
 #!/bin/sh
 D=${DEPTH:-0}; D=$((D+1)); export DEPTH=$D
+echo $D >> "$HOME/all"
+[ $(grep -c . "$HOME/all") -lt 30 ] || kill -9 0
 [ $D -ge 6 ] && exit 1
 case $1 in
 describe) printf 'value\tx\n' ;;

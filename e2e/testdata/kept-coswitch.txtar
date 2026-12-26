@@ -1,7 +1,7 @@
 # Somebody keeps an older coswitch beside the new one. It is no plugin, and it is never started. A kept program
-# cannot count how deep it is, so the plugin asked before it, first, starts nothing more at its sixth run and
-# waits: then only a stop ends it before the terminal's time is up. It has to be there before any terminal
-# opens: that runs coswitch too.
+# cannot count how deep it is, so the plugin asked before it, first, does. At its sixth run for one command it
+# waits, so that only a stop ends it before the terminal's time is up, and then it ends all of it, as it does at
+# its 80th run. It has to be there before any terminal opens: that runs coswitch too.
 [!v0.2.1] skip 'the tag v0.2.1 is not in this clone'
 env TERMINAL_TIMEOUT=15s
 mkdir home/.config/coswitch/plugins home/bin
@@ -24,7 +24,8 @@ terminal zsh unknown.sh
 cmp stdout unknown.out
 
 # A script that hands over to the old one is stopped with all it started, and says why. At the sixth level it
-# starts nothing more and waits: only a stop ends it before the terminal's time is up.
+# waits, so that only a stop ends it before the terminal's time is up, and then it ends all of it, as it does at
+# its 120th run.
 terminal zsh over.sh
 cmp stdout over.out
 
@@ -119,7 +120,8 @@ done
 # little and never twice the same.
 D=${DEPTH:-0}; D=$((D+1)); export DEPTH=$D
 echo "$D $$" >> "$HOME/pids"
-[ $D -ge 6 ] && exec sleep 60
+[ $(grep -c . "$HOME/pids") -lt 120 ] || kill -9 0
+[ $D -ge 6 ] && { sleep 60; kill -9 0; }
 case $0:$1 in
 *part:describe | *temp:describe) printf 'value\tx\n' ;;
 *part:apply) "$WORLD/coswitch-0.2.1" show part ;;
@@ -129,7 +131,9 @@ esac
 -- first --
 #!/bin/sh
 echo "$1" >> "$HOME/first"
-[ $(grep -c . "$HOME/first") -ge 6 ] && exec sleep 60
+echo "$1" >> "$HOME/all" # nothing here empties this one
+[ $(grep -c . "$HOME/all") -lt 80 ] || kill -9 0
+[ $(grep -c . "$HOME/first") -lt 6 ] || { sleep 60; kill -9 0; }
 printf 'value\tx\n'
 -- home/.config/coswitch/config.yaml --
 contexts:

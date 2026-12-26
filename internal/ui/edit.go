@@ -417,9 +417,27 @@ func (m *editor) startVariable(text string) {
 	}
 }
 
+// cutAssignment splits NAME=value, also as a script or a notes file has it: after export, with spaces
+// around the =, and then with the value in quotes. A plain NAME=value is taken exactly as typed.
+func cutAssignment(line string) (name, value string, ok bool) {
+	left, value, ok := strings.Cut(line, "=")
+	name = strings.TrimSpace(left)
+	if after, export := strings.CutPrefix(name, "export "); export {
+		name = strings.TrimSpace(after)
+	}
+	if !ok || name == left && strings.TrimSpace(value) == value {
+		return name, value, ok
+	}
+	value = strings.TrimSpace(value)
+	if len(value) > 1 && (value[0] == '"' || value[0] == '\'') && strings.IndexByte(value[1:], value[0]) == len(value)-2 {
+		value = value[1 : len(value)-1]
+	}
+	return name, value, ok
+}
+
 // A selected variable takes either a bare value or its own assignment.
 func (m *editor) variableInput() (name, value, other string) {
-	typed, right, assignment := strings.Cut(m.input, "=")
+	typed, right, assignment := cutAssignment(m.input)
 	if m.variable == "" {
 		if !assignment {
 			return "", "", ""
@@ -445,12 +463,12 @@ func (m *editor) readsAsName(text string) bool {
 }
 
 // otherHint says why the field of one variable does not take what reads as another. What is typed there
-// is drawn only when it cannot be a secret of that variable.
-func otherHint(name, other string) string {
+// is drawn only when it cannot be a secret of that variable: stored says it is kept in the keychain.
+func otherHint(name, other string, stored bool) string {
 	switch {
 	case strings.EqualFold(name, other):
 		return "Names are upper case here. Type " + name + "= or just the value."
-	case holdsSecret(name, other):
+	case stored || holdsSecret(name, other):
 		return "This reads as another variable. Press esc to choose it, or type " + name + "= first to keep all of it."
 	}
 	return other + " is a different variable. Press esc to choose or add it."
@@ -765,7 +783,8 @@ func (m *editor) View() tea.View {
 			rows = append(rows, "    enter keeps it; type to replace it, backspace to clear")
 		}
 		if other != "" {
-			for line := range strings.SplitSeq(ansi.Wrap(otherHint(name, other), max(1, w-8), ""), "\n") {
+			stored := m.draft.Values["secrets."+name] != ""
+			for line := range strings.SplitSeq(ansi.Wrap(otherHint(name, other, stored), max(1, w-8), ""), "\n") {
 				rows = append(rows, "    "+m.yellow(line))
 			}
 		}

@@ -992,3 +992,82 @@ func TestFewRandomKeysPassForFoldersOrWords(t *testing.T) {
 		}
 	}
 }
+
+// A line out of a script or a notes file, typed or pasted over a value, gives the value: with export,
+// with spaces around the =, and quoted as a script quotes it.
+func TestEditReadsALineAsAScriptWritesIt(t *testing.T) {
+	for _, line := range []string{
+		"export MIN_COUNT=20", "MIN_COUNT = 20", "MIN_COUNT =20", "MIN_COUNT= 20", "  export  MIN_COUNT = 20  ",
+		`export MIN_COUNT="20"`, "export MIN_COUNT='20'", `MIN_COUNT = "20"`,
+	} {
+		for _, paste := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/paste=%t", line, paste), func(t *testing.T) {
+				m := newEditor(EditDraft{Name: "estuary", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+				editKeys(m, "enter", "enter")
+				if paste {
+					m.Update(tea.PasteMsg{Content: line})
+				} else {
+					editKeys(m, "backspace")
+					for _, c := range line {
+						editKeys(m, string(c))
+					}
+				}
+				if field := ansi.Strip(m.View().Content); !strings.Contains(field, "› MIN_COUNT=20▏") {
+					t.Errorf("hidden or misread:\n%s", field)
+				}
+				editKeys(m, "enter", "down", "enter")
+				if !m.done || m.draft.Changes["env.MIN_COUNT"] != "20" || len(m.draft.Secrets) != 0 {
+					t.Errorf("saved=%v, changes=%v, secrets=%v", m.done, m.draft.Changes, m.draft.Secrets)
+				}
+			})
+		}
+	}
+}
+
+func TestEditAddsAVariableFromAnExportLine(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, nil)
+	m.Update(tea.PasteMsg{Content: "export TIDE = low"})
+	editKeys(m, "enter", "down", "enter")
+	if !m.done || m.draft.Changes["env.TIDE"] != "low" {
+		t.Errorf("saved=%v, changes=%v\n%s", m.done, m.draft.Changes, ansi.Strip(m.View().Content))
+	}
+}
+
+func TestEditRefusesAnotherVariableHoweverItIsWritten(t *testing.T) {
+	for _, line := range []string{"export MAX_COUNT=50", "MAX_COUNT = 50"} {
+		m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+		editKeys(m, "enter", "enter")
+		m.Update(tea.PasteMsg{Content: line})
+		if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, "MAX_COUNT is a different variable") {
+			t.Errorf("%s:\n%s", line, screen)
+		}
+		editKeys(m, "enter", "enter", "tab")
+		if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+			t.Errorf("%s was taken: %v %v", line, m.draft.Changes, m.draft.Secrets)
+		}
+	}
+}
+
+// What was hidden stays hidden in these spellings too, at every key.
+func TestEditDrawsNoSecretInAScriptLine(t *testing.T) {
+	for _, tt := range []struct{ key, value, line, hidden string }{
+		{"env.API_PASSWORD", "old-one", "export API_PASSWORD = XK9Q2mfZ", "XK9"},
+		{"env.API_PASSWORD", "old-one", `export API_PASSWORD="XK9Q2mfZ"`, "XK9"},
+		{"env.API_PASSWORD", "old-one", "XK9Q = 2mf", "XK9"},
+		// A name kept in the keychain: what is typed for it may be it, however much it looks like a name.
+		{"secrets.LOGIN", "item", "Correct_Horse = battery", "Correct"},
+		{"secrets.LOGIN", "item", "correct_horse=battery", "correct"},
+		{"secrets.LOGIN", "item", "export LOGIN = battery-staple", "battery"},
+	} {
+		m := newEditor(EditDraft{Name: "desk", Values: map[string]string{tt.key: tt.value}}, nil)
+		editKeys(m, "enter", "enter", "backspace")
+		for i, c := range tt.line {
+			editKeys(m, string(c))
+			// Before its = or its space the text is a value still, and a secret's is dots from the first key.
+			if screen := ansi.Strip(m.View().Content); strings.Contains(screen, tt.hidden) {
+				t.Errorf("%q drew %q after %q:\n%s", tt.line, tt.hidden, tt.line[:i+1], screen)
+				break
+			}
+		}
+	}
+}

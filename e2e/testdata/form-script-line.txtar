@@ -1,0 +1,30 @@
+# A line pasted from notes or a script, typed over a value in the form, saves the number: it is not taken
+# for a secret and turned to dots. One that names another variable is still refused.
+env TERMINAL_COLUMNS=80
+cp home/.config/coswitch/config.yaml before.yaml
+terminal -tty zsh form.sh 'estuary' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=export MIN_COUNT=20' '20' '={enter}' 'enter add' '={down}{enter}'
+stdout '(?s)Saved estuary in .*MIN_COUNT +20  was 10'
+stdout '^== rc=0 count=20$'
+! stdout 'Keep this value secret'
+grep 'MIN_COUNT: "20"' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+
+terminal -tty bash form.sh 'estuary' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=MIN_COUNT = 20' '20' '={enter}' 'enter add' '={down}{enter}'
+stdout '(?s)Saved estuary in .*MIN_COUNT +20  was 10'
+stdout '^== rc=0 count=20$'
+! stdout 'Keep this value secret'
+grep 'MIN_COUNT: "20"' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+
+terminal -tty zsh form.sh 'estuary' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=export MAX_COUNT=50' 'MAX_COUNT is a different variable' '={esc}' 'esc cancel' '={esc}' 'new' '=q'
+stdout '^== rc=2 count=10$'
+cmp home/.config/coswitch/config.yaml before.yaml
+
+-- form.sh --
+coswitch use estuary >/dev/null 2>&1
+coswitch; rc=$?
+echo; echo "== rc=$rc count=$MIN_COUNT"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  estuary:
+    MIN_COUNT: "10"

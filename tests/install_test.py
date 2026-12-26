@@ -308,13 +308,14 @@ class InstallTest(unittest.TestCase):
 
 BOX = 'curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"'
 ONE_LINE = BOX.removesuffix(' && exec "$SHELL"')  # the first of the two lines the page had with 0.2.1
+ROLLBACK = BOX.replace("| sh", "| COSWITCH_VERSION=0.2.1 sh")
 MAC = platform.system() == "Darwin"
 QUESTION = r"\[Y/n\] $"
 ADDED = 'Added. If coswitch is not found here, type: exec "$SHELL"'
 CAN_SHOW_THE_NAME = "Your prompt can now show the context's name."
 
 
-def curl_stand_in(release):
+def curl_stand_in(release, download_base=""):
     """A curl that answers the two addresses of the box from a local folder."""
     return """#!/bin/sh
 out= url=
@@ -322,10 +323,14 @@ while [ $# -gt 0 ]; do
     case "$1" in -o) out=$2; shift ;; --connect-timeout | --max-time) shift ;; -*) ;; *) url=$1 ;; esac
     shift
 done
+base=%s
+if [ -n "$out" ] && [ -n "$base" ]; then
+    case "$url" in "$base"/*) ;; *) exit 22 ;; esac
+fi
 file=%s/${url##*/}
 [ -f "$file" ] || exit 22
 if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
-""" % shlex.quote(str(release))
+""" % (shlex.quote(download_base), shlex.quote(str(release)))
 
 
 class OlderReleaseTest(unittest.TestCase):
@@ -625,6 +630,42 @@ class BoxTest(unittest.TestCase):
                 after.run("coswitch init --uninstall")
                 # A file the older release's setup made stays, with nothing in it: nothing recorded that it was made.
                 self.assertEqual(self.contents(), {**dict.fromkeys(before, ""), **empty}, after.text())
+
+    def test_rollback_to_0_2_1_loads_the_function_with_prompt_setup(self):
+        self.assertIn(ROLLBACK, (ROOT / "docs/troubleshooting.md").read_text())
+        for shell in ["zsh", "bash"]:
+            with self.subTest(shell):
+                self.setUp()
+                t, _ = self.paste(shell, ["", ""])
+                config = self.home / ".config/coswitch/config.yaml"
+                config.write_text("contexts:\n  orders:\n    env: {API: orders}\n  billing:\n    env: {API: billing}\n")
+                before = self.contents()
+                self.assertIn("value=<orders>", t.run('export API=original; coswitch use orders && printf "value=<%s>\\n" "$API"'))
+                self.assertIn("[orders] ", t.run("true"))
+                self.assertIn("value=<billing>", t.run('coswitch use billing && printf "value=<%s>\\n" "$API"'))
+
+                tools = self.home / "rollback-tools"
+                tools.mkdir()
+                curl = tools / "curl"
+                curl.write_text(curl_stand_in(self.releases["old program"].parent / "old program",
+                                             "https://github.com/loosilo/contextswitch/releases/download/v0.2.1"))
+                curl.chmod(0o755)
+                t.run('export PATH=%s:"$PATH"' % shlex.quote(str(tools)))
+                self.assertNotIn("unknown flag", t.run(ROLLBACK))
+                self.assert_works(t, "v0.2.1")
+                self.assertIn("value=<orders>", t.run('coswitch back && printf "value=<%s>\\n" "$API"'))
+                self.assertIn("value=<original>", t.run('coswitch off && printf "value=<%s>\\n" "$API"'))
+
+                fresh = self.terminal(shell, "old program", new_window=True)
+                self.assertNotIn("unknown flag", fresh.text())
+                for window in [t, fresh]:
+                    self.assert_works(window, "v0.2.1")
+                    window.run("export API=original")
+                    self.assertIn("value=<orders>", window.run('coswitch use orders && printf "value=<%s>\\n" "$API"'))
+                    self.assertIn("value=<billing>", window.run('coswitch use billing && printf "value=<%s>\\n" "$API"'))
+                    self.assertIn("value=<orders>", window.run('coswitch back && printf "value=<%s>\\n" "$API"'))
+                    self.assertIn("value=<original>", window.run('coswitch off && printf "value=<%s>\\n" "$API"'))
+                self.assertEqual(self.contents(), before)
 
     def test_no_to_the_program_of_0_2_1_writes_nothing(self):
         t, _ = self.paste("zsh", ["n"], release="old program")

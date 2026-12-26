@@ -85,9 +85,9 @@ func (a *app) promptOwner(shell string) promptOwner {
 func (a *app) showsName(shell string) bool {
 	rc, _ := os.ReadFile(a.rcPath(shell))
 	for _, line := range strings.Split(string(rc), "\n") {
-		// Written by coswitch or by hand, the coswitch line says it with --prompt.
 		code, _, _ := strings.Cut(line, "#")
-		if (isInitLine(line, shell) || terminal.IsShellInitLine(line, shell, a.home)) && strings.Contains(code, "--prompt") {
+		if (isInitLine(line, shell) || terminal.IsShellInitLine(line, shell, a.home)) &&
+			(strings.Contains(code, initMode+"="+initWithPrompt) || strings.Contains(code, "--prompt")) {
 			return true
 		}
 	}

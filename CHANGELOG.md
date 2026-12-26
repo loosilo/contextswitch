@@ -11,6 +11,8 @@ Every release of coswitch, newest first. The format follows
 - Installing is one line, `curl ... | sh && exec "$SHELL"`, and `coswitch` is there in that window and every
   new one. The installer asks two questions, Enter being yes: show a context's name in the prompt, and add
   the lines it shows, the `PATH` line among them. No editor opens and no second command is needed.
+- [Reinstall an earlier release](docs/troubleshooting.md#go-back-to-an-earlier-version) by setting
+  `COSWITCH_VERSION=0.2.1` on the install command.
 - `coswitch init` writes the `PATH` line itself, and on a Mac the line that makes bash read `~/.bashrc`.
   `init --uninstall` removes every line it added.
 - `init` no longer asks where to keep your contexts: `coswitch init --contexts FOLDER` chooses that. A folder
@@ -61,7 +63,7 @@ Every release of coswitch, newest first. The format follows
 
 - Your own plugins named `node`, `python`, `go`, `variables` or `kubectl` work again with the same contexts.
   Existing built-in settings keep their meaning, and coswitch tells you when a plugin shares the name.
-
+- The shell function still loads after you [go back to 0.2.1 or 0.2.0](docs/troubleshooting.md#go-back-to-an-earlier-version), even if you enabled the context name in your prompt.
 - `coswitch` and `coswitch show` no longer put a ✓ beside a value your terminal does not have. When a
   context changes after you switched, because another terminal saved into it, you edited it or a password
   was stored again, they show what this terminal has, say what the context says now and give the command

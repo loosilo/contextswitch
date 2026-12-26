@@ -90,7 +90,7 @@ nothing. Nothing runs on cd.`,
 				if err != nil {
 					return err
 				}
-				if prompt {
+				if prompt || os.Getenv(initMode) == initWithPrompt {
 					code += terminal.PromptCode(args[0])
 				}
 				_, err = fmt.Fprint(a.stdout, code)
@@ -146,7 +146,7 @@ func (a *app) setUp(shell string, wantPrompt bool, stdin io.Reader) error {
 		a.say("You have a prompt of your own, and it stays as it is.")
 		a.say("`coswitch doctor` shows the line that would add a context's name to it.")
 	case wantPrompt && s.present > 0 && s.managed == 0 && !a.showsName(shell):
-		a.say("Your coswitch line in " + a.short(a.rcPath(shell)) + " is one you wrote: add --prompt to it, after init " + shell + ".")
+		a.say("Your coswitch line in " + a.short(a.rcPath(shell)) + " is one you wrote. Put " + initMode + "=" + initWithPrompt + " before coswitch inside that line.")
 	case !wantPrompt && s.present == 0 && terminalHere:
 		a.say("")
 		prompt, err = a.yes(in, "When a terminal is switched to client-a, show it in the prompt: [client-a] ~ %?")
@@ -245,8 +245,8 @@ func (a *app) finished(s setup, installer bool, changes []change, prompt, declin
 			a.say("Your prompt can now show the context's name. To have it, type:")
 			fmt.Fprintln(a.stderr, "  coswitch init --prompt")
 		} else {
-			a.say("Your prompt can now show the context's name. To have it, add --prompt to the coswitch line in " +
-				a.short(a.rcPath(s.shell)) + ", after init " + s.shell + ".")
+			a.say("Your prompt can now show the context's name. Put " + initMode + "=" + initWithPrompt +
+				" before coswitch inside the line in " + a.short(a.rcPath(s.shell)) + ".")
 		}
 	}
 	if len(changes) > 0 {

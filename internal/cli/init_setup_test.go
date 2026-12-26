@@ -374,12 +374,13 @@ func TestSetupAgainSaysHowToHaveTheNameInThePrompt(t *testing.T) {
 	const can = "Your prompt can now show the context's name."
 	mine := `export PATH="$HOME/.local/bin:$PATH"` + "\n"
 	marked := can + " To have it, type:\n  coswitch init --prompt\n"
-	byHand := can + " To have it, add --prompt to the coswitch line in ~/.zshrc, after init zsh.\n"
+	byHand := can + " Put COSWITCH_INIT=prompt before coswitch inside the line in ~/.zshrc.\n"
 	for _, tt := range []struct{ name, rc, want string }{
 		{"the line init wrote", mine + initLine("zsh") + "\n", marked},
 		{"a line written by hand", mine + `eval "$(coswitch init zsh)"` + "\n", byHand},
 		{"the name is on", mine + promptInitLine("zsh") + "\n", ""},
 		{"the name is on, by hand", mine + `eval "$(coswitch init zsh --prompt)"` + "\n", ""},
+		{"the name is on, by hand, with the compatible line", mine + `eval "$(COSWITCH_INIT=prompt coswitch init zsh)"` + "\n", ""},
 		{"a prompt of their own", mine + "PROMPT='%~ %# '\n" + initLine("zsh") + "\n", ""},
 		{"a theme", mine + "source ~/.oh-my-zsh/oh-my-zsh.sh\n" + initLine("zsh") + "\n", ""},
 		// Nothing was there to be set up before, but the PATH line was.
@@ -588,8 +589,33 @@ func TestPromptFlagChangesTheLineCoswitchWrote(t *testing.T) {
 	putFile(t, rc, `eval "$(coswitch init zsh)"`+"\n")
 	t.Setenv("PATH", filepath.Join(home, ".local", "bin"))
 	out, err = atTerminal(t, home, "linux", "", "--prompt")
-	if err != nil || !strings.Contains(out, "is one you wrote: add --prompt to it") || contents(t, rc) != `eval "$(coswitch init zsh)"`+"\n" {
+	if err != nil || !strings.Contains(out, "is one you wrote. Put COSWITCH_INIT=prompt before coswitch inside that line.") || contents(t, rc) != `eval "$(coswitch init zsh)"`+"\n" {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestPromptSetupKeepsInitArgumentsCompatibleWithOlderVersions(t *testing.T) {
+	for _, shell := range []string{"zsh", "bash"} {
+		t.Run(shell, func(t *testing.T) {
+			home := freshHome(t, shell)
+			if out, err := atTerminal(t, home, "linux", "\n\n"); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			// 0.2.1 only accepts the shell name. Keep the arguments it will see literal here.
+			want := pathInHome + "\n" + `eval "$(COSWITCH_INIT=prompt coswitch init ` + shell + `)" # added by coswitch` + "\n"
+			if got := contents(t, filepath.Join(home, "."+shell+"rc")); got != want {
+				t.Fatalf("startup file = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestUninstallRemovesEarlierManagedPromptLine(t *testing.T) {
+	home := freshHome(t, "zsh")
+	rc := filepath.Join(home, ".zshrc")
+	putFile(t, rc, "# mine\n"+`eval "$(coswitch init zsh --prompt)" # added by coswitch`+"\n")
+	if out, err := atTerminal(t, home, "linux", "", "--uninstall"); err != nil || contents(t, rc) != "# mine\n" {
+		t.Fatalf("%v: %s: %q", err, out, contents(t, rc))
 	}
 }
 

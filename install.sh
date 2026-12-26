@@ -1,5 +1,6 @@
 #!/bin/sh
 # COSWITCH_INSTALL_DIR changes the destination; COSWITCH_RELEASE_URL selects a release mirror;
+# COSWITCH_VERSION selects a release by number when no mirror URL is given;
 # COSWITCH_REPO (owner/name) selects the repository whose release is downloaded and whose build is verified.
 set -eu
 
@@ -38,6 +39,12 @@ case "$destination" in
 esac
 repo=${COSWITCH_REPO:-loosilo/contextswitch}
 url=${COSWITCH_RELEASE_URL:-https://github.com/$repo/releases/latest/download}
+if [ -z "${COSWITCH_RELEASE_URL:-}" ] && [ -n "${COSWITCH_VERSION:-}" ]; then
+    requested=${COSWITCH_VERSION#v}
+    printf '%s\n' "$requested" | awk 'NR > 1 || !/^[0-9]+\.[0-9]+\.[0-9]+$/ {exit 1}' ||
+        fail "COSWITCH_VERSION must be a release number such as 0.2.1"
+    url="https://github.com/$repo/releases/download/v$requested"
+fi
 asset="coswitch_${os}_${arch}"
 work=$(mktemp -d)
 staged=

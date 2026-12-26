@@ -35,6 +35,27 @@ func Init(shell string) (string, error) {
 	return "", fmt.Errorf("coswitch works with zsh and bash, not %q", shell)
 }
 
+// PromptCode puts the context's name before the prompt: "[client-a] " while a terminal has one, and
+// nothing otherwise. Only an interactive shell is touched (scripts test PS1 to tell which they are), and
+// a prompt that names COSWITCH_PROMPT already is left alone, so reading the startup file twice adds nothing.
+func PromptCode(shell string) string {
+	if shell == "zsh" {
+		return zshPrompt
+	}
+	return bashPrompt
+}
+
+const zshPrompt = `if [[ -o interactive && $PROMPT != *COSWITCH_PROMPT* ]]; then
+  setopt prompt_subst
+  PROMPT='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PROMPT
+fi
+`
+
+const bashPrompt = `case $- in *i*)
+  case ${PS1-} in *COSWITCH_PROMPT*) ;; *) PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'${PS1-} ;; esac ;;
+esac
+`
+
 const wrapper = `coswitch() {
   local __cs_code __cs_rc
   { __cs_code="$(COSWITCH_SHELL=%s COSWITCH_PID=$$ command coswitch "$@" 3>&1 1>&4 4>&-)"; __cs_rc=$?; } 4>&1

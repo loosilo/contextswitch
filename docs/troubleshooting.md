@@ -8,6 +8,7 @@ for most of what it finds.
 - [not what you expected](#a-tool-is-not-where-you-expected)
 - [a plugin isn't read](#a-plugin-is-not-read)
 - [the installer refuses](#the-installer-says-nothing-installed-or-stops)
+- [who built it was not checked](#who-built-it-was-not-checked)
 - [kubectl asks localhost:8080](#the-connection-to-the-server-localhost8080-was-refused)
 - [expired AWS sign-in](#token-has-expired-and-refresh-failed)
 - [wrong AWS account](#the-wrong-aws-account)
@@ -29,27 +30,24 @@ See whether the program is there:
 ls ~/.local/bin/coswitch
 ```
 
-If it isn't, [install it](../README.md#install). If it is, your shell isn't looking in that folder. Open
-`~/.zshrc` (bash: `~/.bashrc`) and add this line **above** the one ending `# added by coswitch`, or at the
-end if there's no such line:
+If it isn't, [install it](../README.md#install). If it is, and you have just installed, this terminal may not
+have read your startup file again: type `exec "$SHELL"`. Otherwise your shell isn't looking in that folder.
+Run it by its path, and it adds the `PATH` line where it belongs, after showing it to you:
+
+```sh
+~/.local/bin/coswitch init
+```
+
+Then open a new terminal. If it says the line is already there and a new terminal still opens with
+`command not found`, something later in `~/.zshrc` or `~/.bashrc` sets `PATH` afresh, or your `PATH` is set
+too late (Ubuntu does this over SSH). Put this line just above the one that runs `coswitch init`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Open a new terminal. The same fix applies if `coswitch` works when you type it but a new terminal opens with
-`command not found`: your `PATH` is being set too late (Ubuntu does this over SSH).
-
 If you installed with `COSWITCH_INSTALL_DIR`, write that folder's full path in place of all of
 `~/.local/bin` or `$HOME/.local/bin`.
-
-**bash on a Mac, and it still says so:** a new terminal there doesn't read `~/.bashrc`. Put this line in
-the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile` that you have, or in a new
-`~/.bash_profile` if you have none:
-
-```sh
-[ -r ~/.bashrc ] && . ~/.bashrc
-```
 
 ## this terminal has not loaded coswitch's shell function
 
@@ -65,7 +63,8 @@ The first is from a command, the second from `coswitch doctor`. The line under t
 - `~/.zshrc already has coswitch's line: open a new terminal`\
   Open a new terminal: this one started before the line was there. If the new one opens with `command not found`, [fix that](#command-not-found).
 - `~/.bashrc has coswitch's line, but ~/.bash_profile does not load it`\
-  Run `coswitch doctor`, run the command it prints under `function is not loaded`, then open a new terminal.
+  On a Mac, `coswitch init` adds the line that does. Elsewhere, run the command `coswitch doctor` prints under
+  `function is not loaded`. Then open a new terminal.
 
 **In a script** you get this message however many terminals you open: a script doesn't load the function. Use
 `run`, which needs none:
@@ -113,21 +112,38 @@ key in the contexts that used it.
   The download was damaged. Run the install command again. If it keeps failing, [report it](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml).
 - `coswitch: gh could not verify`, and the `Error:` line says `HTTP 404` or `no attestations found`\
   **Don't use that file.** [Report it privately](../SECURITY.md).
-- `gh 2.55.0 is too old to check the build`\
-  coswitch is installed, and its checksum matched. To also check who built it, upgrade the GitHub CLI to 2.62 or newer and run the install command again. An older one refuses a good file, with `unsupported tlog public key type`.
 - `coswitch: gh could not verify` and `HTTP 401: Bad credentials`\
   Your GitHub CLI login is stale. `gh auth status` shows which. Run `gh auth login`, or `unset GH_TOKEN` if the token comes from there, and install again. Without a login the file is only checked against the release's checksums.
 - `coswitch: could not write to` or `could not create`\
   You can't write to that folder. `ls -ld ~ ~/.local ~/.local/bin` shows whose it is. Use the command below.
 - `coswitch: COSWITCH_INSTALL_DIR must be an absolute path`\
   Use a full path, such as `"$HOME/bin"`.
+- `Nobody is here to answer, so no startup file was changed.`\
+  It ran without a terminal, or with `CI` set. coswitch is installed; run the command it prints to set up a shell.
+- `is read-only; add the lines above to it`\
+  Something else manages that file, such as a dotfile manager. Add the lines it showed there.
+- `PATH resolves coswitch to a different binary`\
+  Another copy comes first. Remove it, or run the `export` line it prints and add it to your startup file.
 
 If a folder is owned by `root`, take it back with `sudo chown "$(id -un)" ~/.local ~/.local/bin`. If it's
 yours but read-only, `chmod u+w` it. Or install somewhere else:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | COSWITCH_INSTALL_DIR="$HOME/bin" sh
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | COSWITCH_INSTALL_DIR="$HOME/bin" sh && exec "$SHELL"
 ```
+
+## Who built it was not checked
+
+The installer checked the download against the release's checksums. Checking who built it takes the
+[GitHub CLI](https://cli.github.com), 2.62 or newer and signed in (an older one refuses a good file). To
+check the program you have:
+
+```sh
+gh attestation verify ~/.local/bin/coswitch --repo loosilo/contextswitch
+```
+
+If it says `HTTP 404` or `no attestations found`, **don't use that file** and
+[report it privately](../SECURITY.md). `HTTP 401: Bad credentials` is your own login: `gh auth login`.
 
 ## The connection to the server localhost:8080 was refused
 
@@ -201,13 +217,13 @@ Run the install command again. If you chose a folder with `COSWITCH_INSTALL_DIR`
 after the `|`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"
 coswitch --version
 ```
 
-It replaces the program and nothing else: your contexts, secrets and shell line stay. You don't need to run
-`coswitch init` again. The installer may repeat its advice about the `PATH` line and, for bash on a Mac,
-your login file: if you've added those lines once, skip both.
+It replaces the program and nothing else: your contexts, secrets, prompt and startup lines stay, and lines
+that are there are not added again. To have the context's name in your prompt, see
+[In your prompt](everyday.md#in-your-prompt).
 
 Version didn't change? Compare it with the [latest release](https://github.com/loosilo/contextswitch/releases/latest).
 If there is a newer one, `coswitch doctor` shows which file runs when you type `coswitch`. It should be
@@ -238,14 +254,18 @@ secret-tool clear service coswitch
 To check they're gone, `security find-generic-password -s coswitch` (macOS) says the item could not be
 found, and `secret-tool search --all service coswitch` (Linux) prints nothing.
 
-**2. The shell line.** Run this in zsh, in bash, or once in each if you set up both:
+**2. The startup lines.** Run this in zsh, in bash, or once in each if you set up both:
 
 ```sh
 coswitch init --uninstall
 ```
 
-It removes the line `init` added. If it says `hand-written line kept`, delete yours yourself. Also delete any
-`coswitch completion` line you added, or new terminals will complain.
+It removes every line coswitch added, each ending `# added by coswitch`, and prints what it removed. If a
+program older than this did the removing, delete what is left ending that way in `~/.zshrc`, `~/.bashrc` and
+`~/.bash_profile`. If other programs live in `~/.local/bin`, keep a `PATH` line of your own.
+
+If it says `hand-written line kept`, delete yours yourself. Also delete any `coswitch completion` line you
+added, or new terminals will complain.
 
 **3. AWS profiles**, if you ran `coswitch discover`. Open `~/.aws/config` and delete from `# BEGIN coswitch`
 to `# END coswitch`, both lines included. Leave the rest: it's yours. Scripts that use one of the deleted
@@ -260,7 +280,7 @@ rm ~/.local/bin/coswitch      # or in the folder you chose
 **5. Its folders.** Look first, because some of this is your own work:
 
 - `~/.config/coswitch/config.yaml`\
-  **Yours:** your contexts. Keep a copy if you might come back. If `ls -l` shows it's a link, the file is in the folder you chose at `init`: deleting the link keeps it.
+  **Yours:** your contexts. Keep a copy if you might come back. If `ls -l` shows it's a link, the file is in the folder you chose: deleting the link keeps it.
 - `~/.config/coswitch/plugins/`\
   **Yours:** plugins you wrote, if any.
 - `.edit-*.yaml`, next to `config.yaml`\
@@ -277,6 +297,6 @@ rm -r ~/.config/coswitch ~/.local/state/coswitch
 If you set `XDG_CONFIG_HOME`, `XDG_STATE_HOME` or `COSWITCH_CONFIG`, look where they point. With
 `COSWITCH_KEYCHAIN`, put that file at the end of each `security` command in step 1.
 
-**What's left** is empty folders, and things that aren't coswitch's to delete: the `PATH` and `~/.bashrc` lines you added (other tools may need
-them), any `COSWITCH_PROMPT` you put in your prompt (now empty), `~/.aws/cli` and `~/.aws/sso` (the AWS
+**What's left** is empty folders, and things that aren't coswitch's to delete: lines you wrote yourself (other
+tools may need a `PATH` line), any `COSWITCH_PROMPT` you put in your prompt (now empty), `~/.aws/cli` and `~/.aws/sso` (the AWS
 CLI's sign-ins), and `~/coswitch-demo` if you tried the demo, which you can delete.

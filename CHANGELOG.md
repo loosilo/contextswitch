@@ -8,6 +8,18 @@ Every release of coswitch, newest first. The format follows
 
 ### Changed
 
+- Installing is one line, `curl ... | sh && exec "$SHELL"`, and `coswitch` is there in that window and every
+  new one. The installer asks two questions, Enter being yes: show a context's name in the prompt, and add
+  the lines it shows, the `PATH` line among them. No editor opens and no second command is needed.
+- `coswitch init` writes the `PATH` line itself, and on a Mac the line that makes bash read `~/.bashrc`.
+  `init --uninstall` removes every line it added.
+- `init` no longer asks where to keep your contexts: `coswitch init --contexts FOLDER` chooses that. A folder
+  you chose before stays.
+- `coswitch init --prompt` shows the context's name in your prompt. A prompt of your own is left alone, and
+  `coswitch doctor` says what would add the name to it. Run the install line again over an earlier set-up and
+  it says how to have the name there, without asking.
+- When the installer cannot check who built the download, it says so in one sentence and asks nothing of you.
+  Without a terminal it asks nothing and changes no startup file.
 - A number on Here means the same context every time, whatever you switched to meanwhile and in every
   terminal. Before, the list put the context used last first, so every switch renumbered it. The context you
   are on has its number too.

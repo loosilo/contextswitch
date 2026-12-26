@@ -1,10 +1,9 @@
+// `coswitch init`: what it asks and says. init_lines.go adds the lines a shell's startup files need
+// and takes them out, init_contexts.go is --contexts, and prompt.go is whose prompt it is.
 package cli
 
 import (
 	"bufio"
-	"bytes"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,12 +12,17 @@ import (
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/config"
-	"github.com/loosilo/contextswitch/internal/safefile"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/spf13/cobra"
 )
 
+// fromInstaller is set by install.sh. The line on the front page restarts the shell after it, so this
+// terminal has coswitch as soon as the lines are in, and nobody has read any documentation yet.
+const fromInstaller = "COSWITCH_FROM_INSTALLER"
+
 var errShellUnset = errors.New("$SHELL is not set, so coswitch cannot tell which shell this is")
+
+var errNoAnswer = errors.New("confirmation was not read; run it again in a terminal and answer the prompt")
 
 // shellHint adds the repair to errShellUnset where nothing else prints one (doctor prints its own).
 func shellHint(err error) error {
@@ -46,52 +50,38 @@ func checkShell(shell string) error {
 	return nil
 }
 
-func (a *app) rcPath(shell string) string {
-	dir := a.home
-	if shell == "zsh" && os.Getenv("ZDOTDIR") != "" {
-		dir = os.Getenv("ZDOTDIR")
-	}
-	return filepath.Join(dir, "."+shell+"rc")
-}
-
-func initLine(shell string) string {
-	return `eval "$(coswitch init ` + shell + `)" # added by coswitch`
-}
-
-// The receipt identifies the separator we added to a file without a final newline.
-// It never stores the person's rc contents, which may include credentials.
-type initReceipt struct {
-	Path      string
-	Prefix    string
-	Separator bool
-	Created   bool
-}
-
-func prefixHash(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
-
 func (a *app) initCmd() *cobra.Command {
-	var uninstall bool
+	var uninstall, prompt bool
+	var contexts string
 	cmd := &cobra.Command{
 		Use: "init [zsh|bash]", Short: "Set up this shell, or print its shell function",
-		Long: `With no argument, detect zsh or bash from the loaded function or SHELL, ask, and
-add one marked line to ~/.zshrc (ZDOTDIR when set) or ~/.bashrc, unless a line
-is already there. A line you wrote yourself counts and is kept. The coswitch on
-PATH must be the one you are running, or nothing is written. Open a new terminal
-afterwards.
+		Long: `With no argument, set up zsh or bash, whichever you use: show the lines a new
+terminal needs and the files they go in, and add them once you agree.
 
-The first time, it also asks which folder holds your contexts: press Enter for
-the default, or type an absolute path (~/, $HOME/ and ${HOME}/ work). Existing
-config files are kept, and COSWITCH_CONFIG takes precedence.
+  the coswitch line   ~/.zshrc (ZDOTDIR when set) or ~/.bashrc
+  a PATH line         the same file, when coswitch is not on PATH yet
+  bash on a Mac       a line in your login file that loads ~/.bashrc
 
---uninstall removes only the marked line; the function stays loaded until the
-terminal closes. init zsh or init bash prints the function and writes nothing.
-Nothing runs on cd.`,
+It also asks whether your prompt should show the context's name, unless you have
+a prompt of your own. A coswitch line you wrote yourself counts and is kept.
+With no terminal and no answer piped in, nothing changes.
+
+Your contexts are in ~/.config/coswitch. --contexts keeps them in a folder you
+name, and links to it from there. A file that exists is kept. --prompt adds the
+name to your prompt without asking.
+
+--uninstall removes the lines coswitch added; the function stays loaded until
+the terminal closes. init zsh or init bash prints the function and writes
+nothing. Nothing runs on cd.`,
 		Example: "  coswitch init",
 		Args:    cobra.MaximumNArgs(1), ValidArgs: []string{"zsh", "bash"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				if uninstall {
 					return fmt.Errorf("--uninstall takes no shell argument; run coswitch init --uninstall")
+				}
+				if cmd.Flags().Changed("contexts") {
+					return fmt.Errorf("--contexts takes no shell argument; run coswitch init --contexts FOLDER")
 				}
 				if err := checkShell(args[0]); err != nil {
 					return err
@@ -100,285 +90,228 @@ Nothing runs on cd.`,
 				if err != nil {
 					return err
 				}
+				if prompt {
+					code += terminal.PromptCode(args[0])
+				}
 				_, err = fmt.Fprint(a.stdout, code)
 				return err
+			}
+			if uninstall && (prompt || cmd.Flags().Changed("contexts")) {
+				return fmt.Errorf("--uninstall goes alone; run coswitch init --uninstall")
 			}
 			shell, err := shellName()
 			if err != nil {
 				return shellHint(err)
 			}
-			rc, err := resolveRC(a.rcPath(shell))
-			if err != nil {
-				return err
-			}
 			if uninstall {
-				return a.removeLine(rc, shell)
+				return a.removeLines(shell)
 			}
-			exe, exeErr := os.Executable()
-			ok, description, fix := binaryCheck(exe, exeErr)
-			if !ok {
-				if fix == "" {
-					return errors.New(description)
+			if cmd.Flags().Changed("contexts") {
+				if err := a.chooseContexts(contexts); err != nil {
+					return err
 				}
-				return fmt.Errorf("%s; run this, and add it to %s before running init again:\n  %s", description, a.short(a.rcPath(shell)), fix)
 			}
-			in := bufio.NewReader(cmd.InOrStdin())
-			present, err := a.addLine(rc, shell, in)
-			if err != nil {
-				return err
-			}
-			if present {
-				if isTerminal() {
-					if err := a.initContextsHome(in); err != nil {
-						return err
-					}
-				}
-				a.bashInitNote(shell)
-				fmt.Fprintln(a.stderr, "Open a new terminal and type coswitch. If anything is off, coswitch doctor says what.")
-			}
-			return nil
+			return a.setUp(shell, prompt, cmd.InOrStdin())
 		},
 	}
-	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "remove the marked line from this shell's rc file")
+	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "remove the lines coswitch added")
+	cmd.Flags().BoolVar(&prompt, "prompt", false, "show the context's name in your prompt")
+	cmd.Flags().StringVar(&contexts, "contexts", "", "keep your contexts in this folder")
 	return cmd
 }
 
-type rcFile struct {
-	path    string
-	raw     []byte
-	mode    os.FileMode
-	created bool
-}
-
-func resolveRC(path string) (rcFile, error) {
-	// Follow dotfile symlinks rather than replacing them.
-	target, err := filepath.EvalSymlinks(path)
-	if err == nil {
-		path = target
-	} else if !os.IsNotExist(err) {
-		return rcFile{}, fmt.Errorf("read %s: %w", path, err)
-	} else if _, e := os.Lstat(path); e == nil {
-		return rcFile{}, fmt.Errorf("%s is a dangling symlink; repair it before running coswitch init", path)
-	} else if parent, e := filepath.EvalSymlinks(filepath.Dir(path)); e == nil {
-		path = filepath.Join(parent, filepath.Base(path))
-	}
-	raw, err := os.ReadFile(path)
-	created := os.IsNotExist(err)
-	if err != nil && !created {
-		return rcFile{}, fmt.Errorf("read %s: %w", path, err)
-	}
-	mode := os.FileMode(0600)
-	if !created {
-		info, err := os.Stat(path)
-		if err != nil {
-			return rcFile{}, err
-		}
-		mode = info.Mode().Perm()
-		if mode&0222 == 0 {
-			return rcFile{}, fmt.Errorf("%s is read-only; manage the shell line with your dotfile manager", path)
-		}
-	}
-	return rcFile{path: path, raw: raw, mode: mode, created: created}, nil
-}
-
-func isInitLine(part, shell string) bool {
-	return strings.TrimSuffix(strings.TrimSuffix(part, "\n"), "\r") == initLine(shell)
-}
-
-func initLineCounts(raw []byte, shell, home string) (present, managed int) {
-	for _, part := range strings.SplitAfter(string(raw), "\n") {
-		if isInitLine(part, shell) {
-			present++
-			managed++
-		} else if terminal.IsShellInitLine(part, shell, home) {
-			present++
-		}
-	}
-	return present, managed
-}
-
-func (a *app) addLine(rc rcFile, shell string, in io.Reader) (bool, error) {
-	path, raw, mode, created := rc.path, rc.raw, rc.mode, rc.created
-	display := a.short(a.rcPath(shell))
-	line := initLine(shell)
-	receiptPath := filepath.Join(stateDir(a.home), "shell-init-"+shell+".json")
-
-	if present, _ := initLineCounts(raw, shell, a.home); present > 0 {
-		fmt.Fprintf(a.stderr, "%s: coswitch line already present\n", display)
-		return true, nil
-	}
-	fmt.Fprintf(a.stderr, "Add coswitch to %s? [Y/n] ", display)
-	reader, ok := in.(*bufio.Reader)
-	if !ok {
-		reader = bufio.NewReader(in)
-	}
-	answer, err := reader.ReadString('\n')
-	if err != nil && !(errors.Is(err, io.EOF) && strings.TrimSpace(answer) != "") {
-		return false, fmt.Errorf("confirmation was not read; run coswitch init and answer the prompt")
-	}
-	answer = strings.ToLower(strings.TrimSpace(answer))
-	if answer != "" && answer != "y" && answer != "yes" {
-		fmt.Fprintln(a.stderr, "No files changed")
-		return false, nil
-	}
-	current, readErr := os.ReadFile(path)
-	if readErr != nil && !os.IsNotExist(readErr) {
-		return false, fmt.Errorf("read %s before writing: %w", display, readErr)
-	}
-	if !bytes.Equal(raw, current) || created != os.IsNotExist(readErr) {
-		return false, fmt.Errorf("%s changed while confirming; run coswitch init again", display)
-	}
-	receipt := initReceipt{Path: path, Prefix: prefixHash(string(raw)), Separator: len(raw) > 0 && raw[len(raw)-1] != '\n', Created: created}
-	b, err := json.Marshal(receipt)
+// setUp asks what has to be asked, shows every line before the yes that adds it, and says what
+// happened. Running it again adds nothing that is there.
+func (a *app) setUp(shell string, wantPrompt bool, stdin io.Reader) error {
+	s, err := a.readSetup(shell)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if err = safefile.Write(receiptPath, b, 0600); err != nil {
-		return false, fmt.Errorf("save uninstall receipt %s: %w", receiptPath, err)
+	installer := os.Getenv(fromInstaller) != ""
+	in := bufio.NewReader(stdin)
+	// Without a terminal, only an answer that was piped in is one: nothing is asked of nobody.
+	terminalHere := a.terminalHere()
+	canAsk := terminalHere
+	if !canAsk {
+		_, peekErr := in.Peek(1)
+		canAsk = peekErr == nil
 	}
-	out := string(raw)
-	if receipt.Separator {
-		out += "\n"
-	}
-	out += line + "\n"
-	if err = safefile.Write(path, []byte(out), mode); err != nil {
-		cleanup := os.Remove(receiptPath)
-		return false, fmt.Errorf("write %s: %w", display, errors.Join(err, cleanup))
-	}
-	fmt.Fprintf(a.stderr, "%s: added %s\n", display, line)
-	return true, nil
-}
 
-func (a *app) removeLine(rc rcFile, shell string) error {
-	path, raw, mode := rc.path, rc.raw, rc.mode
-	display := a.short(a.rcPath(shell))
-	receiptPath := filepath.Join(stateDir(a.home), "shell-init-"+shell+".json")
-	var receipt initReceipt
-	b, err := os.ReadFile(receiptPath)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", receiptPath, err)
-	}
-	if err == nil {
-		if err = json.Unmarshal(b, &receipt); err != nil {
-			return fmt.Errorf("read %s: %w", receiptPath, err)
+	prompt, declinedPrompt := wantPrompt, false
+	own := a.promptOwner(shell) != noPrompt
+	switch {
+	case own && (s.present == 0 && terminalHere || wantPrompt):
+		prompt = false
+		a.say("")
+		a.say("You have a prompt of your own, and it stays as it is.")
+		a.say("`coswitch doctor` shows the line that would add a context's name to it.")
+	case wantPrompt && s.present > 0 && s.managed == 0 && !a.showsName(shell):
+		a.say("Your coswitch line in " + a.short(a.rcPath(shell)) + " is one you wrote: add --prompt to it, after init " + shell + ".")
+	case !wantPrompt && s.present == 0 && terminalHere:
+		a.say("")
+		prompt, err = a.yes(in, "When a terminal is switched to client-a, show it in the prompt: [client-a] ~ %?")
+		if err != nil {
+			return err
 		}
+		declinedPrompt = !prompt
 	}
-	out := ""
-	parts := strings.SplitAfter(string(raw), "\n")
-	for i, part := range parts {
-		if isInitLine(part, shell) {
-			if strings.Join(parts[i+1:], "") == "" && receipt.Path == path && receipt.Separator && prefixHash(strings.TrimSuffix(out, "\n")) == receipt.Prefix {
-				out = strings.TrimSuffix(out, "\n")
+
+	changes := a.changes(s, prompt)
+	if len(changes) == 0 {
+		if s.present > 0 {
+			if installer { // apart from what the installer said, like every other block
+				a.say("")
 			}
-			continue
+			fmt.Fprintf(a.stderr, "%s: coswitch line already present\n", a.short(a.rcPath(shell)))
 		}
-		out += part
+		return a.finished(s, installer, nil, prompt, false)
 	}
-	if out == string(raw) {
-		if present, _ := initLineCounts(raw, shell, a.home); present > 0 {
-			fmt.Fprintf(a.stderr, "%s: no marked coswitch line to remove; hand-written line kept\n", display)
-		} else {
-			fmt.Fprintf(a.stderr, "%s: no coswitch line to remove\n", display)
+	a.showChanges(changes)
+	again := a.howToRunAgain(s)
+	if wantPrompt && prompt { // without it, init over its own line asks nothing
+		again += " --prompt"
+	}
+	for _, c := range changes {
+		if c.file.readOnly {
+			return fmt.Errorf("%s is read-only; add the lines above to it with your dotfile manager", c.name)
+		}
+	}
+	if !canAsk {
+		a.say("Nothing was changed. To set this up, run this in a terminal: " + again)
+		return errNoAnswer
+	}
+	question := "Add it?"
+	switch {
+	case len(changes) > 1:
+		question = "Add both?"
+	case changes[0].replaces:
+		question = "Change it?"
+	}
+	ok, err := a.yes(in, question)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		a.say("")
+		a.say("Nothing was added. To be asked again: " + again)
+		if installer {
+			a.say("")
 		}
 		return nil
 	}
-	if receipt.Path == path && receipt.Created && out == "" {
-		err = os.Remove(path)
-	} else {
-		err = safefile.Write(path, []byte(out), mode)
+	if err := a.writeChanges(changes); err != nil {
+		return err
 	}
-	if err != nil {
-		return fmt.Errorf("remove coswitch line from %s: %w", display, err)
+	return a.finished(s, installer, changes, prompt, declinedPrompt)
+}
+
+// finished says what happened and what to do next. changes is empty when everything was there, and
+// prompt says that the line with the name in the prompt is what was asked for.
+func (a *app) finished(s setup, installer bool, changes []change, prompt, declinedPrompt bool) error {
+	if a.terminalHere() {
+		if err := a.ensureContextsFile(); err != nil {
+			return err
+		}
 	}
-	if err := os.Remove(receiptPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove %s: %w", receiptPath, err)
+	a.bashInitNote(s.shell)
+	if !installer {
+		for _, c := range changes {
+			for _, line := range c.shown {
+				fmt.Fprintf(a.stderr, "%s: added %s\n", c.name, line)
+			}
+		}
+		if declinedPrompt {
+			a.say("To add the name to your prompt later: coswitch init --prompt")
+		}
+		a.say("Open a new terminal and type coswitch. If anything is off, coswitch doctor says what.")
+		return nil
 	}
-	fmt.Fprintf(a.stderr, "%s: removed coswitch line; close this terminal to unload the function\n", display)
+	a.say("")
+	if len(changes) > 0 {
+		// True with the restart that ends the line on the page, and without it.
+		a.say(`Added. If coswitch is not found here, type: exec "$SHELL"`)
+		a.say("coswitch never switches by itself.")
+		if declinedPrompt {
+			a.say("To add the name to your prompt later: coswitch init --prompt")
+		}
+	}
+	// A set-up from before the installer asked about the name is told how to have it, not asked.
+	told := s.present > 0 && !prompt && a.promptOwner(s.shell) == noPrompt && !a.showsName(s.shell)
+	if told {
+		if len(changes) > 0 {
+			a.say("")
+		}
+		if s.managed > 0 {
+			a.say("Your prompt can now show the context's name. To have it, type:")
+			fmt.Fprintln(a.stderr, "  coswitch init --prompt")
+		} else {
+			a.say("Your prompt can now show the context's name. To have it, add --prompt to the coswitch line in " +
+				a.short(a.rcPath(s.shell)) + ", after init " + s.shell + ".")
+		}
+	}
+	if len(changes) > 0 {
+		a.firstContextNext()
+	}
+	if len(changes) > 0 || told {
+		a.say("")
+	}
 	return nil
+}
+
+// firstContextNext ends a first install on the way to a first context: the form behind +, and, in a
+// folder with a .env file, the command that makes one from it.
+func (a *app) firstContextNext() {
+	cfg, err := config.Load(config.DefaultPath(a.home))
+	if err != nil || len(cfg.Order) > 0 {
+		return
+	}
+	a.say("")
+	a.say("Next, go to a folder you work in and type: coswitch")
+	a.say("Press + to give that work a name and say what it needs.")
+	if info, err := os.Stat(".env"); err == nil && info.Mode().IsRegular() {
+		a.say("Or make one from the .env file here, with a name in place of NAME:")
+		fmt.Fprintln(a.stderr, "  coswitch secret import .env -c NAME")
+	}
+}
+
+// yes asks until it gets an answer: Enter is yes, and anything that is no answer is asked again.
+func (a *app) yes(in *bufio.Reader, question string) (bool, error) {
+	for {
+		fmt.Fprint(a.stderr, a.folded(question+" [Y/n]")+" ")
+		line, err := in.ReadString('\n')
+		if err != nil && (!errors.Is(err, io.EOF) || strings.TrimSpace(line) == "") {
+			fmt.Fprintln(a.stderr)
+			return false, errNoAnswer
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "", "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		}
+	}
+}
+
+// folded breaks a sentence between words to fit the terminal it is read on.
+func (a *app) folded(text string) string {
+	if a.width <= 0 {
+		return text
+	}
+	return wrapWords(text, a.width)
+}
+
+func (a *app) say(text string) { fmt.Fprintln(a.stderr, a.folded(text)) }
+
+// terminalHere says whether somebody is at a terminal to be asked.
+func (a *app) terminalHere() bool {
+	if a.interactive != nil {
+		return a.interactive()
+	}
+	return isTerminal()
 }
 
 func (a *app) bashInitNote(shell string) {
 	if shell == "bash" && !a.bashSourcesRC() {
-		fmt.Fprintf(a.stderr, "For bash login shells, %s must source ~/.bashrc; if the function is missing, coswitch doctor prints the repair\n", a.short(a.bashLoginPath()))
+		a.say("For bash login shells, " + a.short(a.bashLoginPath()) + " must source ~/.bashrc; if the function is missing, coswitch doctor prints the repair")
 	}
-}
-
-// A symlink remembers the folder without shell variables or a second config format.
-// Exclusive creation keeps an existing file, including an empty one, untouched.
-func (a *app) initContextsHome(in *bufio.Reader) error {
-	if os.Getenv("COSWITCH_CONFIG") != "" {
-		return nil
-	}
-	link := filepath.Join(config.Dir(a.home), "config.yaml")
-	if _, err := os.Lstat(link); err == nil {
-		return nil
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("read %s: %w", link, err)
-	}
-	fmt.Fprintf(a.stderr, "Contexts folder [%s] (Enter keeps it): ", a.short(config.Dir(a.home)))
-	answer, err := in.ReadString('\n')
-	if err != nil {
-		return fmt.Errorf("contexts folder was not read; run coswitch init and answer the prompt")
-	}
-	dir := strings.TrimSpace(answer)
-	if dir == "" {
-		dir = config.Dir(a.home)
-	}
-	for _, prefix := range []string{"~", "$HOME", "${HOME}"} {
-		if dir == prefix {
-			dir = a.home
-			break
-		}
-		if strings.HasPrefix(dir, prefix+"/") {
-			dir = filepath.Join(a.home, dir[len(prefix)+1:])
-			break
-		}
-	}
-	if !filepath.IsAbs(dir) {
-		return fmt.Errorf("contexts folder %q must be an absolute path; use ~/%s or an absolute path and run coswitch init again", dir, dir)
-	}
-	dir = filepath.Clean(dir)
-	info, err := os.Stat(dir)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read contexts folder %s: %w", dir, err)
-	}
-	ext := strings.ToLower(filepath.Ext(dir))
-	if ext == ".yaml" || ext == ".yml" || (err == nil && !info.IsDir()) {
-		dir = filepath.Dir(dir)
-	}
-	path := filepath.Join(dir, "config.yaml")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("create contexts folder %s: %w", dir, err)
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	created := err == nil
-	if err != nil && !os.IsExist(err) {
-		return fmt.Errorf("create contexts file %s: %w", path, err)
-	}
-	if created {
-		_, writeErr := f.WriteString("contexts: {}\n")
-		closeErr := f.Close()
-		if err := errors.Join(writeErr, closeErr); err != nil {
-			return fmt.Errorf("write contexts file %s: %w", path, err)
-		}
-	} else if _, err := config.Load(path); err != nil {
-		return fmt.Errorf("read contexts file %s: %w", path, err)
-	}
-	if path != link {
-		if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
-			return fmt.Errorf("create contexts link folder (file kept at %s): %w", path, err)
-		}
-		if err := os.Symlink(path, link); err != nil {
-			return fmt.Errorf("remember contexts file (file kept at %s): %w", path, err)
-		}
-	}
-	if created {
-		fmt.Fprintf(a.stderr, "%s: created contexts file\n", a.short(path))
-	} else {
-		fmt.Fprintf(a.stderr, "%s: using existing contexts file\n", a.short(path))
-	}
-	if path != link {
-		fmt.Fprintf(a.stderr, "%s: linked to %s\n", a.short(link), a.short(path))
-	}
-	return nil
 }

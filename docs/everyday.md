@@ -44,15 +44,24 @@ coswitch off
 
 ## In your prompt
 
-`COSWITCH_PROMPT` holds the name, with `*` when something changed in this terminal and `!` for a context that
-asks before switching. In zsh:
+The installer asks whether to show the context's name before your prompt: `[client-a] ~ %`. If you said no,
+or installed before it asked:
+
+```sh
+coswitch init --prompt
+```
+
+`*` after the name means something changed in this terminal, `!` a context that asks before switching.
+
+A prompt of your own stays as it is, and `coswitch doctor` prints what to add to it: a module for Starship,
+a segment for Powerlevel10k or Oh My Posh, or for a `PROMPT` line of yours, this after it in zsh:
 
 ```sh
 setopt PROMPT_SUBST
 PROMPT='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PROMPT
 ```
 
-In bash:
+and this in bash:
 
 ```sh
 PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1

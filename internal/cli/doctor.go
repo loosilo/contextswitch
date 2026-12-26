@@ -25,7 +25,8 @@ func (a *app) doctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use: "doctor", Short: "Check the shell setup, your plugins and the tools you use",
 		Long: `Check the binary on PATH, the function in this shell, the rc line and your own
-plugins. Check a tool only when something here needs it: the AWS CLI and its
+plugins. With a prompt of your own, say what would add a context's name to it.
+Check a tool only when something here needs it: the AWS CLI and its
 sign-ins when ~/.aws/config uses SSO, kubectl when a kubeconfig or a context
 does. Print the report and repair commands to stdout, and with no contexts yet,
 how to make the first. Nothing is changed or signed in.
@@ -48,6 +49,11 @@ Exit status is 0 when all checks pass, 1 when anything is missing.`,
 			}
 			if cfg, err := config.Load(config.DefaultPath(a.home)); err == nil && cfg.Exists && len(cfg.Order) == 0 {
 				fmt.Fprintln(a.stdout, "next: no contexts yet; "+a.firstContextHint())
+			}
+			if shell, err := shellName(); err == nil {
+				if tip := a.promptTip(shell); tip != "" {
+					fmt.Fprintln(a.stdout, tip)
+				}
 			}
 			if failed {
 				return exitError(1)

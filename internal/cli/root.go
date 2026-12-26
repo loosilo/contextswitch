@@ -42,6 +42,10 @@ type app struct {
 	lookup  func(string) (string, bool)
 	color   bool
 	width   int // columns of the terminal people read; 0 when it is not one
+
+	// Tests stand in for these; unset, they are asked of the machine.
+	interactive func() bool // somebody is at a terminal to answer
+	goos        string
 }
 
 func newApp() (*app, error) {

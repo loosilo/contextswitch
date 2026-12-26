@@ -1,19 +1,19 @@
 # Without the shell function, the picker, use and save say what to do before anything can be chosen:
 # run coswitch init when the shell file has no coswitch line, open a new terminal when it has.
-terminal -tty zsh missing.sh '[Y/n] ' y
+terminal -tty zsh missing.sh '[Y/n] ' y '[Y/n] ' y
 stdout -count=9 '^coswitch: this terminal has not loaded coswitch''s shell function$'
 stdout -count=9 '^in a script, use `coswitch run CONTEXT -- COMMAND`: it needs no shell function$'
 stdout -count=3 '^~/\.zshrc has no coswitch line: run `coswitch init`, then open a new terminal$'
 stdout -count=1 '^~/\.zshrc: added '
 stdout -count=1 '^~/\.zshrc: coswitch line already present$'
 stdout -count=6 '^~/\.zshrc already has coswitch''s line: open a new terminal$'
-terminal -tty bash missing.sh '[Y/n] ' y
+terminal -tty bash missing.sh '[Y/n] ' y '[Y/n] ' y
 stdout -count=9 '^coswitch: this terminal has not loaded coswitch''s shell function$'
 stdout -count=3 '^~/\.bashrc has no coswitch line: run `coswitch init`, then open a new terminal$'
 stdout -count=6 '^~/\.bashrc already has coswitch''s line: open a new terminal$'
 # A bash login shell that does not load ~/.bashrc never loads the function, so the message after init
 # sends the person to doctor, and doctor's repair, run as printed, makes a new login shell work.
-terminal -tty bash login.sh '[Y/n] ' y
+terminal -tty bash login.sh '[Y/n] ' y '[Y/n] ' y
 stdout -count=1 '^~/\.bashrc: added '
 stdout -count=1 '^~/\.bashrc has coswitch''s line, but ~/\.bash_profile does not load it$'
 stdout -count=1 '^run `coswitch doctor` for the repair, then open a new terminal$'
@@ -50,6 +50,8 @@ export HOME="$WORK/login-bash" XDG_STATE_HOME="$WORK/login-bash/state"
 mkdir -p "$HOME/.config/coswitch"
 cp "$WORK/config.yaml" "$HOME/.config/coswitch/config.yaml"
 coswitch init
+# On a Mac init adds the line a login shell needs; take it out again, as somebody's own file may lack it.
+rm -f "$HOME/.bash_profile"
 coswitch use acme-dev || true
 coswitch doctor > "$HOME/report" || true
 repair=$(sed -n 's/^    run: \(printf .*\)/\1/p' "$HOME/report")

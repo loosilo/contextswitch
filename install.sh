@@ -62,32 +62,28 @@ awk -v asset="$asset" '$2 == asset {print; found++} END {if (found != 1) exit 1}
 ) >/dev/null 2>&1 || fail "checksum verification failed for $asset; nothing installed"
 
 # Only a signed-in gh can fetch the attestation, so that is the only case where we claim more than the checksum.
+# gh older than 2.62 is not asked: it refuses a genuine release, as 2.49 and 2.55 do.
 # `gh auth token` only looks for a token. `gh auth status` also checks it online, so it fails when GitHub cannot
 # be reached, which would turn verification off for anyone who can block the API but not the download.
 # The release is on github.com whichever host gh defaults to. Under `curl | sh` stdin is this script, so gh gets none.
 export GH_HOST=github.com
 attested=
-gh_note=
-if ! command -v gh >/dev/null 2>&1; then
-    gh_note="gh is not installed (https://cli.github.com)"
-elif old=$(gh --version 2>/dev/null </dev/null |
-    awk '/^gh version [0-9]/ {split($3, v, "."); if (v[1] < 2 || v[1] == 2 && v[2] < 62) print $3; exit}') &&
-    [ -n "$old" ]; then # it refuses a genuine release: 2.49 and 2.55 do
-    gh_note="gh $old is too old to check the build (it needs 2.62 or newer)"
-elif ! gh attestation verify --help >/dev/null 2>&1 </dev/null; then
-    gh_note="gh cannot run \`gh attestation verify\` (it needs gh 2.62 or newer)"
-elif ! gh auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
-    gh_note="gh is not signed in to github.com (run gh auth login)"
-elif gh attestation verify "$work/$asset" --repo "$repo" >"$work/gh-output" 2>&1 </dev/null; then
-    attested=1
-else
-    printf 'coswitch: gh could not verify %s:\n' "$asset" >&2
-    sed -e '/^$/d' -e 's/^/  /' "$work/gh-output" >&2
-    printf 'coswitch: nothing installed.\n' >&2
-    printf 'If gh said "HTTP 404" or "no attestations found", GitHub has no record that\n' >&2
-    printf '%s built this file: do not use it.\n' "$repo" >&2
-    printf 'For any other error, check your connection and run the installer again.\n' >&2
-    exit 1
+if command -v gh >/dev/null 2>&1 &&
+    [ -z "$(gh --version 2>/dev/null </dev/null |
+        awk '/^gh version [0-9]/ {split($3, v, "."); if (v[1] < 2 || v[1] == 2 && v[2] < 62) print $3; exit}')" ] &&
+    gh attestation verify --help >/dev/null 2>&1 </dev/null &&
+    gh auth token --hostname github.com >/dev/null 2>&1 </dev/null; then
+    if gh attestation verify "$work/$asset" --repo "$repo" >"$work/gh-output" 2>&1 </dev/null; then
+        attested=1
+    else
+        printf 'coswitch: gh could not verify %s:\n' "$asset" >&2
+        sed -e '/^$/d' -e 's/^/  /' "$work/gh-output" >&2
+        printf 'coswitch: nothing installed.\n' >&2
+        printf 'If gh said "HTTP 404" or "no attestations found", GitHub has no record that\n' >&2
+        printf '%s built this file: do not use it.\n' "$repo" >&2
+        printf 'For any other error, check your connection and run the installer again.\n' >&2
+        exit 1
+    fi
 fi
 
 mkdir -p "$destination" || fail "could not create $destination"
@@ -98,46 +94,203 @@ if cp "$work/$asset" "$staged" && chmod 755 "$staged" && mv -f "$staged" "$desti
 else
     fail "could not install $destination/coswitch"
 fi
-printf 'Installed coswitch to %s/coswitch\n' "$destination" >&2
+# Sentences break between words on the terminal they are read on.
+columns=$( (stty size </dev/tty) 2>/dev/null | awk '{print $2}')
+say() {
+    if [ "${columns:-0}" -gt 20 ] && command -v fold >/dev/null 2>&1; then
+        printf '%s\n' "$*" | fold -s -w "$columns" | sed 's/ *$//' >&2
+    else
+        printf '%s\n' "$*" >&2
+    fi
+}
+
+# A path as a person writes it, with ~ for their home.
+tilde() {
+    case "$1" in
+        "$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+version=$("$destination/coswitch" --version 2>/dev/null </dev/null | awk 'NR == 1 {sub(/^v/, "", $2); print $2}') || version=
+said="coswitch ${version:+$version }is in $(tilde "$destination"). Its checksum matches the release"
 if [ -n "$attested" ]; then
-    printf 'Verified with gh: a GitHub attestation shows it was built by %s.\n' "$repo" >&2
+    say "$said, and GitHub attests that $repo built it."
 else
-    printf 'Checked only that it matches the release'"'"'s checksums.txt, not who built it.\n' >&2
-    printf '%s.\nThe build was not checked. To check it, run:\n' "$gh_note" >&2
-    printf '  gh attestation verify %s --repo %s\n' "$(shell_quote "$destination/coswitch")" "$(shell_quote "$repo")" >&2
+    say "$said. Who built it was not checked."
 fi
-path_line=
+
+# The folder is always quoted: `coswitch init --uninstall` knows the line in that form.
+if [ "$destination" = "$HOME/.local/bin" ]; then
+    export_line="export PATH=\"\$HOME/.local/bin:\$PATH\""
+else
+    export_line="export PATH='$(printf '%s' "$destination" | sed "s/'/'\\\\''/g")':\"\$PATH\""
+fi
+path_line= # what this window lacks
 case ":${PATH-}:" in
     *:"$destination":*) ;;
-    *)
-        path_line=1
-        printf 'Add this line to ~/.zshrc (or ~/.bashrc), above the coswitch line:\n' >&2
-        if [ "$destination" = "$HOME/.local/bin" ]; then
-            printf '%s\n' "export PATH=\"\$HOME/.local/bin:\$PATH\"" >&2
-        else
-            printf "export PATH=%s:\$PATH\n" "$(shell_quote "$destination")" >&2
-        fi
-        ;;
+    *) path_line=$export_line ;;
 esac
 
-# A Mac's terminal starts bash as a login shell, which reads the first of these files and not ~/.bashrc,
-# so neither the PATH line nor coswitch's own would load.
-case "$os/${SHELL-}" in
-    Darwin/*/bash)
-        login=.bash_profile
+ask() { # Enter is yes, and anything that is no answer is asked again.
+    while :; do
+        printf '%s [Y/n] ' "$1" >/dev/tty
+        IFS= read -r answer </dev/tty || return 1
+        case "$answer" in
+            '' | y | Y | yes) return 0 ;;
+            n | N | no) return 1 ;;
+        esac
+    done
+}
+
+append() { # file, line
+    if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then echo >>"$1" || fail "could not write to $1"; fi
+    printf '%s\n' "$2" >>"$1" || fail "could not write to $1"
+}
+
+# Says that two names are one file, whichever of them is a link to the other.
+same_file() {
+    [ -n "$(find -L "$1" -prune -samefile "$2" 2>/dev/null)" ]
+}
+
+# Says that a file given puts the folder on PATH, written in any of the usual ways.
+sets_path() {
+    rest=${destination#"$HOME"}
+    spelled=$destination
+    if [ "$rest" != "$destination" ]; then spelled=$(printf '%s\n' "$destination" "\$HOME$rest" "\${HOME}$rest" "~$rest"); fi
+    grep -hsE '^[[:space:]]*(export[[:space:]]+|typeset[[:space:]].*)?(PATH|path)\+?=' "$@" |
+        tr ":\"' =();" '\n' | grep -qxF -e "$spelled"
+}
+
+# A release from before `coswitch init` could do all of this: this script and the program can be published
+# minutes apart. It adds the same lines, marked the same, after showing them. Delete it once the latest release
+# has `init --contexts`.
+set_up_for_an_older_release() {
+    if [ "$shell" = zsh ]; then rc=${ZDOTDIR:-$HOME}/.zshrc; else rc=$HOME/.bashrc; fi
+    line="eval \"\$(coswitch init $shell)\" # added by coswitch"
+    present=
+    if grep -qs "^[^#]*coswitch init $shell" "$rc"; then present=1 line=; fi
+    # This window's PATH may have been typed into it. A coswitch line that is there already is
+    # trusted to work; before the first one, only a startup file says that a new window has the folder.
+    needed=1
+    if [ -z "$path_line" ]; then
+        case $destination in /usr/local/bin | /usr/bin | /bin) needed= ;; esac
+        if [ -n "$present" ]; then needed=; fi
+    fi
+    if [ "$shell" = bash ]; then
+        if sets_path "$rc"; then needed=; fi
+    elif [ "$os" = Darwin ]; then # a login shell, which reads .zprofile too
+        if sets_path "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "${ZDOTDIR:-$HOME}/.zprofile" "$rc"; then needed=; fi
+    else
+        if sets_path "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "$rc"; then needed=; fi
+    fi
+    path=
+    if [ -n "$needed" ]; then path="$export_line # added by coswitch"; fi
+    if [ -n "$present" ] && [ -n "$path" ]; then
+        say "Add this line to $(tilde "$rc"), above the coswitch line:"
+        printf '  %s\n' "$path" >&2
+        path=
+    fi
+    login=
+    if [ "$os/$shell" = Darwin/bash ]; then
+        login=$HOME/.bash_profile
         for name in .bash_profile .bash_login .profile; do
-            if [ -f "$HOME/$name" ]; then login=$name; break; fi
+            if [ -f "$HOME/$name" ]; then login=$HOME/$name; break; fi
         done
-        printf "A Mac's terminal starts bash with ~/%s, not ~/.bashrc.\n" "$login" >&2
-        printf 'Unless that file already loads ~/.bashrc, add this line to it:\n' >&2
-        printf '%s\n' '[ -r ~/.bashrc ] && . ~/.bashrc' >&2
-        ;;
+        # Not where the two are one file, or one of them loads the other already.
+        if same_file "$login" "$rc" || grep -qs '^[^#]*\.bashrc' "$login" ||
+            grep -qs "^[^#]*$(basename "$login")" "$rc"; then
+            login=
+        fi
+    fi
+    for file in "$rc" ${login:+"$login"}; do
+        if [ -L "$file" ] && [ ! -e "$file" ]; then
+            say "$(tilde "$file") is a link to a file that is not there. Repair it, then run the install line again."
+            return
+        fi
+    done
+    if [ -z "$path$line$login" ]; then return; fi
+    say ""
+    if [ -n "$path$line" ]; then
+        say "So that every new terminal has it, this goes at the end of $(tilde "$rc"):"
+        [ -z "$path" ] || printf '  %s\n' "$path" >&2
+        [ -z "$line" ] || printf '  %s\n' "$line" >&2
+    fi
+    question="Add it?"
+    login_line='[ -r ~/.bashrc ] && . ~/.bashrc # added by coswitch'
+    if [ -n "$login" ]; then
+        if [ -n "$path$line" ]; then
+            say "and this in $(tilde "$login"), the file a Mac's terminal reads first:"
+            question="Add both?"
+        else
+            say "So that every new terminal has it, this goes in $(tilde "$login"), the file a Mac's terminal reads first:"
+        fi
+        printf '  %s\n' "$login_line" >&2
+    fi
+    # Nothing is written unless all of it can be.
+    for file in ${path:+"$rc"} ${line:+"$rc"} ${login:+"$login"}; do
+        if [ -e "$file" ] && [ ! -w "$file" ]; then
+            say "$(tilde "$file") is read-only; add the lines above to it with your dotfile manager."
+            return
+        fi
+    done
+    if ! ask "$question"; then
+        say ""
+        say "Nothing was added. To be asked again, run the install line again."
+        return
+    fi
+    [ -z "$path" ] || append "$rc" "$path"
+    [ -z "$line" ] || append "$rc" "$line"
+    [ -z "$login" ] || append "$login" "$login_line"
+    say ""
+    # True with the restart that ends the line on the page, and without it.
+    say "Added. If coswitch is not found here, type: exec \"\$SHELL\""
+    say "coswitch never switches by itself."
+    if [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/coswitch/config.yaml" ]; then
+        say ""
+        say "Next, go to a folder you work in and type: coswitch"
+        say "Press + to give that work a name and say what it needs."
+    fi
+    say ""
+}
+
+# The program's path as it is typed.
+again=$(tilde "$destination/coswitch")
+case "$again" in
+    *[!A-Za-z0-9_./~-]*) again=$(shell_quote "$destination/coswitch") ;;
 esac
 
-# init refuses to run until coswitch is on PATH.
-if [ -n "$path_line" ]; then
-    printf 'Then open a new terminal, so that the PATH line takes effect.\n' >&2
+# Where somebody can answer, the program asks its questions. A CI job or a build has no terminal: it is
+# asked nothing, and no startup file is changed.
+if [ -z "${CI-}" ] && (: </dev/tty >/dev/tty) 2>/dev/null; then
+    shell=${SHELL-}
+    shell=${shell##*/}
+    case $shell in
+        zsh | bash)
+            case $("$destination/coswitch" init --help 2>/dev/null </dev/null) in
+                *--contexts*)
+                    COSWITCH_FROM_INSTALLER=1 COSWITCH_INSTALL_DIR="$destination" \
+                        "$destination/coswitch" init </dev/tty >/dev/tty 2>&1
+                    ;;
+                *) set_up_for_an_older_release ;;
+            esac
+            ;;
+        '')
+            say ""
+            say "\$SHELL is not set, so no startup file was changed. For zsh, run:"
+            printf '  SHELL=/bin/zsh %s init\n' "$again" >&2
+            ;;
+        *)
+            say ""
+            say "coswitch sets up zsh and bash, and your shell is $shell, so no startup file was changed. The program is $again."
+            ;;
+    esac
+else
+    say ""
+    say "Nobody is here to answer, so no startup file was changed."
+    if [ -n "$path_line" ]; then
+        say "A script finds coswitch after this line:"
+        printf '  %s\n' "$path_line" >&2
+    fi
+    say "To set up your shell, run this in a terminal: $again init"
 fi
-
-quoted=$(printf '%s' "$destination/coswitch" | sed "s/'/'\\\\''/g")
-printf "Run '%s' init to set up your shell, then open a new terminal and run coswitch doctor\n" "$quoted" >&2

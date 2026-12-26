@@ -14,6 +14,8 @@ export AWS_CONFIG_FILE="$HOME/.aws/config"
 mkdir -p "$HOME"
 export RC="$HOME/.${shell}rc"
 printf 'eval "$(coswitch init %s)"' "$shell" > "$RC"
+# A Mac's terminal reads this file, not ~/.bashrc.
+[ "$shell" != bash ] || printf '[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' > "$HOME/.profile"
 cp "$RC" "$HOME/original"
 "$shell" -i "$WORK/readme-session.sh"
 

@@ -307,13 +307,15 @@ func (a *app) fit(s string) string {
 	return wrapWords(s, a.width)
 }
 
-// printReport prints the lanes, one line each in the screen's own words, and where the old value does
-// not fit on the line, under it. Nothing is wider than the terminal.
-func (a *app) printReport(r *hereReport, notes []string) {
-	width := 80
+func (a *app) reportWidth() int {
 	if a.width > 0 {
-		width = min(a.width, 80)
+		return min(a.width, 80)
 	}
+	return 80
+}
+
+func (a *app) printReport(r *hereReport, notes []string) {
+	width := a.reportWidth()
 	title := a.paint("1", r.title)
 	if r.undone { // its heading is a sentence, broken at spaces and never cut
 		lines := strings.Split(r.title, "\n")
@@ -335,13 +337,28 @@ func (a *app) printReport(r *hereReport, notes []string) {
 		title = ansi.Truncate(title, width, "…")
 	}
 	fmt.Fprintln(a.stderr, title)
+	a.printReportLanes(r.lanes, width, r.production)
+	if r.nothing {
+		fmt.Fprintln(a.stderr, "  No variable or file changed.")
+	}
+	a.columns(r.rows)
+	if r.stays != "" {
+		a.sayStays(r.stays)
+	}
+	for _, note := range notes {
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, width-2), "\n", "\n  "))
+	}
+}
+
+// printReportLanes puts the old value under the new one when both do not fit on the same line.
+func (a *app) printReportLanes(lanes []ui.HereLane, width int, production bool) {
 	labelW := 11 // from ordinary names: one long variable name overhangs its own line, not every line
-	for _, l := range r.lanes {
+	for _, l := range lanes {
 		if len(l.Label) <= 16 { // the settings' own names; a longer variable overhangs
 			labelW = max(labelW, len(l.Label)+2)
 		}
 	}
-	for _, l := range r.lanes {
+	for _, l := range lanes {
 		value := l.Value
 		if value == "" {
 			value = a.dim(l.DisplayValue())
@@ -350,7 +367,7 @@ func (a *app) printReport(r *hereReport, notes []string) {
 		var roleBelow string
 		if l.Role != "" {
 			role := a.dim(l.Role)
-			if r.production && visible(line+value+"  "+role) > width {
+			if production && visible(line+value+"  "+role) > width {
 				roleBelow = ansi.Truncate(strings.Repeat(" ", 2+labelW)+role, width, "…")
 			} else {
 				value += "  " + role
@@ -384,16 +401,6 @@ func (a *app) printReport(r *hereReport, notes []string) {
 		if left != "" {
 			fmt.Fprintln(a.stderr, strings.Repeat(" ", 2+labelW)+left)
 		}
-	}
-	if r.nothing {
-		fmt.Fprintln(a.stderr, "  No variable or file changed.")
-	}
-	a.columns(r.rows)
-	if r.stays != "" {
-		a.sayStays(r.stays)
-	}
-	for _, note := range notes {
-		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, width-2), "\n", "\n  "))
 	}
 }
 

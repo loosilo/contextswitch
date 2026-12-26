@@ -496,11 +496,11 @@ func TestEditKeepsReplacesOrClearsAHiddenValue(t *testing.T) {
 		{"untouched in the keychain", "secrets.API_TOKEN", []string{"enter"}, kept},
 		{"left with esc", "env.API_TOKEN", []string{"backspace", "esc"}, kept},
 		{"an arrow key is no edit", "env.API_TOKEN", []string{"up", "enter"}, kept},
-		{"typed", "env.API_TOKEN", []string{"new", "enter", "n"}, "new"},
+		{"typed", "env.API_TOKEN", []string{"new", "enter", "n", "p"}, "new"},
 		{"typed for the keychain", "secrets.API_TOKEN", []string{"new", "enter", "y"}, "new"},
 		{"erased", "env.API_TOKEN", []string{"backspace", "enter"}, ""},
 		{"erased in the keychain", "secrets.API_TOKEN", []string{"backspace", "enter"}, ""},
-		{"erased, then typed", "env.API_TOKEN", []string{"backspace", "new", "enter", "n"}, "new"},
+		{"erased, then typed", "env.API_TOKEN", []string{"backspace", "new", "enter", "n", "p"}, "new"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{tt.key: "saved"}}, editFixture{})
@@ -551,6 +551,154 @@ func TestEditFieldShowsAMaskOnlyOverAValue(t *testing.T) {
 	editKeys(m, "n")
 	if got := field(); got != "› API_TOKEN=••••▏" {
 		t.Errorf("typed: %q", got)
+	}
+}
+
+func TestEditSelectedVariableAcceptsItsNameOrJustTheValue(t *testing.T) {
+	for _, tt := range []struct {
+		text  string
+		paste bool
+	}{
+		{text: "20"},
+		{text: "MIN_COUNT=20"},
+		{text: "MIN_COUNT=20", paste: true},
+	} {
+		t.Run(fmt.Sprintf("%s/paste=%t", tt.text, tt.paste), func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "estuary", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+			editKeys(m, "enter", "enter")
+			if tt.paste {
+				m.Update(tea.PasteMsg{Content: tt.text})
+			} else {
+				for _, c := range tt.text {
+					editKeys(m, string(c))
+				}
+			}
+			if field := ansi.Strip(m.View().Content); !strings.Contains(field, "› MIN_COUNT=20▏") {
+				t.Errorf("replacement hidden or misread:\n%s", field)
+			}
+			editKeys(m, "enter", "down", "enter")
+			if !m.done || m.draft.Changes["env.MIN_COUNT"] != "20" {
+				t.Errorf("saved=%v, changes=%v", m.done, m.draft.Changes)
+			}
+		})
+	}
+}
+
+func TestEditSelectedVariableFlagsAnotherAssignmentBeforeAcceptingIt(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+	editKeys(m, "enter", "enter")
+	m.Update(tea.PasteMsg{Content: "API_TOKEN=example-private-value"})
+	screen := ansi.Strip(m.View().Content)
+	if !strings.Contains(screen, "API_TOKEN is a different variable") || strings.Contains(screen, "example-private-value") {
+		t.Errorf("different assignment was not flagged safely:\n%s", screen)
+	}
+	editKeys(m, "enter", "n", "p")
+	if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+		t.Fatal("accepted a different variable's assignment into the selected value")
+	}
+}
+
+// A padded key ends in =, and what is before that reads as a name: it is a value, and is never drawn.
+func TestEditSelectedVariableTakesAPaddedKeyAsItsValue(t *testing.T) {
+	for _, key := range []string{"JBSWY3DPEHPK3PXPJBSWY3DPEE======", "JBSWY3DPEHPK3PXPJBSWY3DPEE=", "KRUGS4ZANFZSA===="} {
+		t.Run(key, func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"secrets.TOTP_SECRET": "kept"}}, nil)
+			editKeys(m, "enter", "enter")
+			m.Update(tea.PasteMsg{Content: key})
+			if screen := ansi.Strip(m.View().Content); strings.Contains(screen, strings.TrimRight(key, "=")) || strings.Contains(screen, "different variable") {
+				t.Errorf("a key was drawn or read as a name:\n%s", screen)
+			}
+			editKeys(m, "enter", "enter")
+			if m.draft.Secrets["TOTP_SECRET"] != key {
+				t.Errorf("not kept whole in the keychain: %v %v", m.draft.Secrets, m.draft.Changes)
+			}
+		})
+	}
+}
+
+func TestEditSelectedVariableFlagsWhatReadsAsAnotherName(t *testing.T) {
+	for _, tt := range []struct {
+		variable, typed, says, hidden string
+	}{
+		{"MIN_COUNT", "MAX_COUNT=50", "MAX_COUNT is a different variable. Press esc to choose or add it.", ""},
+		{"MIN_COUNT", "max_count=50", "max_count is a different variable. Press esc to choose or add it.", ""},
+		{"MIN_COUNT", "min_count=20", "Names are upper case here. Type MIN_COUNT= or just the value.", ""},
+		{"MIN_COUNT", "JBSWY3DPEHPK3PXPJBSWY3DPEE=x", "type MIN_COUNT= first", "JBSWY3DP"},
+		{"MIN_COUNT", "ghp_q8Zr2LmN=x", "type MIN_COUNT= first", "q8Zr2LmN"},
+		// What is typed for a secret may be the secret, however much it looks like a name.
+		{"API_PASSWORD", "XK9Q=2mf", "type API_PASSWORD= first", "XK9Q"},
+	} {
+		t.Run(tt.typed, func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env." + tt.variable: "10"}}, nil)
+			editKeys(m, "enter", "enter")
+			m.Update(tea.PasteMsg{Content: tt.typed})
+			screen := ansi.Strip(m.View().Content)
+			var words []string
+			for line := range strings.SplitSeq(screen, "\n") {
+				words = append(words, strings.Fields(strings.Trim(line, " ┃"))...)
+			}
+			if !strings.Contains(strings.Join(words, " "), tt.says) {
+				t.Errorf("missing %q:\n%s", tt.says, screen)
+			}
+			if tt.hidden != "" && strings.Contains(screen, tt.hidden) {
+				t.Errorf("drew %q:\n%s", tt.hidden, screen)
+			}
+			editKeys(m, "enter", "enter", "tab")
+			if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+				t.Fatalf("taken into %s: %v %v", tt.variable, m.draft.Changes, m.draft.Secrets)
+			}
+			// Its own name in front keeps the whole of it, on purpose.
+			editKeys(m, "ctrl+u", tt.variable+"="+tt.typed, "enter", "enter")
+			if got := m.draft.Changes["env."+tt.variable] + m.draft.Secrets[tt.variable]; got != tt.typed {
+				t.Errorf("with its own name in front: %q", got)
+			}
+		})
+	}
+}
+
+// A connection string begins with a word and =, and is one variable's value.
+func TestEditSelectedVariableTakesAConnectionStringAsItsValue(t *testing.T) {
+	for _, value := range []string{"host=db.test port=5432", "Server=db.test;Database=survey", "env=prod,team=field"} {
+		m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.STORE": "old"}}, nil)
+		editKeys(m, "enter", "enter")
+		m.Update(tea.PasteMsg{Content: value})
+		editKeys(m, "enter", "enter")
+		if m.draft.Secrets["STORE"] != value {
+			t.Errorf("%q: %v %v\n%s", value, m.draft.Secrets, m.draft.Changes, ansi.Strip(m.View().Content))
+		}
+	}
+}
+
+func TestEditPlainTextForAPossibleSecretRequiresASecondChoice(t *testing.T) {
+	for _, answer := range []string{"p", "enter", "esc"} {
+		t.Run(answer, func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "estuary"}, nil)
+			editKeys(m, "API_TOKEN=example-private-value", "enter", "n")
+			screen := ansi.Strip(m.View().Content)
+			if !strings.Contains(screen, "Use plain text?") || strings.Contains(screen, "example-private-value") {
+				t.Errorf("no safe confirmation after n:\n%s", screen)
+			}
+			editKeys(m, "n")
+			m.Update(tea.PasteMsg{Content: "p"})
+			if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+				t.Fatal("repeated n or pasted confirmation staged the value")
+			}
+			editKeys(m, answer)
+			switch answer {
+			case "p":
+				if m.draft.Changes["env.API_TOKEN"] != "example-private-value" {
+					t.Fatal("explicit confirmation did not stage plain text")
+				}
+			case "enter":
+				if m.draft.Secrets["API_TOKEN"] != "example-private-value" || len(m.draft.Changes) != 0 {
+					t.Fatal("Enter did not keep the value secret")
+				}
+			case "esc":
+				if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+					t.Fatal("Escape staged the value")
+				}
+			}
+		})
 	}
 }
 

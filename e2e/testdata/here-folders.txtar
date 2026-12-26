@@ -11,7 +11,7 @@ grep '^    WORK_TMP: /var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/tmp.Xa81kQ
 
 # Asked, then left out: nothing is kept, so this needs no keychain.
 cp home/.config/coswitch/config.yaml before.yaml
-terminal -tty zsh key.sh 'new' '=+' 'What do you call it?' 'other' 'enter fill' '={enter}' 'Which variable?' '=SIGNING=/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY{enter}' 'Keep this value secret?' '={esc}' 'enter next' '={esc}' 'enter fill' '={esc}' 'new' '=q'
+terminal -tty zsh key.sh 'new' '=+' 'What do you call it?' 'other' 'enter fill' '={enter}' 'Which variable?' '=SIGNING=/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY{enter}' 'Keep this value secret?' '={esc}' 'Which variable?' '={esc}' 'enter fill' '={esc}' 'new' '=q'
 stdout 'SIGNING=••••'
 ! stdout 'bPxRfiCY'
 cmp home/.config/coswitch/config.yaml before.yaml

@@ -61,8 +61,15 @@ shape, like `sk-live-…`, or by a part that reads as random. Import says which 
 values. If a name it wrote in the file does hold a secret, `coswitch secret set NAME -c client-a` moves it to
 the keychain.
 
-A line that uses another, like `SURVEY_FILE=${SURVEY_DATA}/survey.csv`, is kept as written, so your program
-gets the `${SURVEY_DATA}` and not what it stands for. In a folder written in the context you see it as
+A line made with a password, like `DATABASE_URL=postgres://app:${DB_PASSWORD}@db.example/app`, is written
+in the context with its reference: your program gets the whole address, and the password stays in the
+keychain. If neither the file nor the context sets `DB_PASSWORD`, or the context keeps it in the keychain
+and it is not there, import gives the command that stores it.
+A line with a secret of its own beside the reference goes to the keychain with the `${...}` filled in, and a
+later change to what it uses does not reach it. In single quotes, `${...}` is text.
+
+Another line that uses a variable, like `SURVEY_FILE=${SURVEY_DATA}/survey.csv`, is kept as written, so your
+program gets the `${SURVEY_DATA}` and not what it stands for. In a folder written in the context you see it as
 `$${SURVEY_DATA}`, which is how coswitch writes those two characters. Import names these lines. coswitch can
 fill one itself if you write it as `SURVEY_FILE: ${env.SURVEY_DATA}/survey.csv`, or `${HOME}/logs` for
 `$HOME/logs`, in `coswitch edit client-a`, outside `secrets`. For one kept in the keychain,

@@ -79,6 +79,9 @@ Every release of coswitch, newest first. The format follows
 - A value you `set` over a keychain secret now reaches your program, and so does a child context's plain
   value over its parent's secret. Before, both said they were set and the secret stayed. `save` does not
   write such a value to the file; it gives the command that keeps it in the keychain.
+- Importing `DATABASE_URL=postgres://app:${DB_PASSWORD}@host/app` gives your program the password, where
+  before it got the `${DB_PASSWORD}` as text. If the password is nowhere, import gives the command that
+  stores it.
 - A broken reference in a lane you `take` is blamed on the context it comes from, not the one you are on.
 - A second copy of coswitch on your `PATH`, such as `coswitch-old`, is no longer run as a plugin, which
   made every command slow. A program that may be run and not read is not run, and `coswitch doctor` says so.

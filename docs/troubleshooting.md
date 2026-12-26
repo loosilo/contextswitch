@@ -89,6 +89,8 @@ coswitch show     # what this terminal is on, and what's in the way
   This terminal was never switched: each one is separate. `coswitch use NAME`.
 - The lane isn't listed\
   The context says nothing about that tool, so coswitch left it as it was. `coswitch edit NAME` adds it.
+- `context now says …`, `keychain now has another` or `context no longer sets it`\
+  The context changed after this terminal was switched. The line under the list is the command that brings it.
 - `changed here` or `taken from`\
   You switched that lane alone. `coswitch reset` goes back to the context as saved.
 

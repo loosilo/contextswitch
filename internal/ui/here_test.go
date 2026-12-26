@@ -1043,3 +1043,32 @@ func TestLettersGoToAPartByItsName(t *testing.T) {
 		t.Fatalf("esc left mode %v, query %q", m.mode, m.query)
 	}
 }
+
+type longChange struct{ hereFixture }
+
+const longURL = "https://records.health-office.example/north/api/"
+
+func (longChange) Terminal() HereTerminal {
+	t := hereFixture{}.Terminal()
+	t.Lanes = []HereLane{{Label: "RECORDS_URL", Value: longURL + "v2", Off: true, Note: "context now says " + longURL + "v3"}}
+	t.Update = "cd ~/work/clients/north-records-office/services/patient-records-and-appointments/api"
+	return t
+}
+
+// Two long values that part only at the end still look different, and a command too long for its line is
+// not cut: `coswitch show` has it whole.
+func TestALongChangedValueKeepsBothItsEnds(t *testing.T) {
+	for _, width := range []int{60, 80} {
+		m := newHere(longChange{}, "")
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		s := screen(m)
+		for _, want := range []string{"/v2", "context now says https://", "/v3", "To update, see: coswitch show"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("at %d columns, no %q in:\n%s", width, want, s)
+			}
+		}
+		if strings.Contains(s, "cd ~/work") {
+			t.Errorf("at %d columns, a command is cut:\n%s", width, s)
+		}
+	}
+}

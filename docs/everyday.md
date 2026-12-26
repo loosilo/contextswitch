@@ -30,6 +30,23 @@ Numbers are remembered on this machine, for each config file. To have them hande
 
 In the form that `+` and `e` open, type `NAME=value`, press Enter, and type the next one.
 
+## When a context changes under you
+
+A ✓ means a program started in this terminal gets that value. A context can change after you switched: you
+save into it from another terminal, edit it, or store a password again. This terminal keeps what it has, and
+Here and `coswitch show` say so:
+
+```text
+SLOT   saturday   context now says sunday
+DESK   east-wing  ✓
+
+To update: coswitch use hospital
+```
+
+A password is never shown: the line reads `keychain now has another`. Nothing switches until you run the
+command. What you changed in this terminal with `set`, `l` or `take` is still shown as your own change, and
+the command keeps it.
+
 ## Commands you'll type
 
 ```sh

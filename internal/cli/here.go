@@ -126,6 +126,7 @@ func (a *app) hereTerminal(quiet ...bool) ui.HereTerminal {
 		t.Production = true
 	}
 	t.Lanes = a.hereLanes(p, true)
+	t.Update = a.update(p, p.changed)
 	t.Mix = len(f.Set)+len(f.Lanes) > 0
 	t.Putback = t.Mix
 	for _, l := range t.Lanes {
@@ -197,6 +198,10 @@ func (d *hereData) bringPlan(t *ui.HereTerminal, p *plan) {
 		var from string // the variable the lane is read from
 		if names := vars[l.Key]; len(names) > 0 {
 			from = names[0]
+		} else if plugin == "env" || plugin == "secrets" { // no longer set: its variable goes back
+			from = name
+		}
+		if from != "" {
 			gone.Value, _ = before(from)
 		} else if reader, ok := a.reg.Get(plugin).(plugins.Reader); ok {
 			gone.Value = reader.Now(before, name)
@@ -281,7 +286,7 @@ func (d *hereData) BringLane(lane string, c ui.HereContext) ui.HereTerminal {
 // what this terminal has for it.
 func (d *hereData) Lanes() []ui.HereLane {
 	a := d.a
-	now := a.rawSettings(a.state.Frame)
+	now := a.terminalSettings(a.state.Frame)
 	all := []config.Settings{now}
 	for _, n := range a.cfg.Order {
 		if _, raw, err := a.cfg.Resolve(n); err == nil {

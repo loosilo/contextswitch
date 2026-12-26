@@ -54,4 +54,14 @@ func bold(s string) string {
 }
 
 func clip(s string, n int) string { return ansi.Truncate(s, max(0, n), "…") }
-func pad(s string, n int) string  { return s + strings.Repeat(" ", max(0, n-ansi.StringWidth(s))) }
+
+// clipMiddle shortens s by its middle: two values that part only at their ends still look different.
+func clipMiddle(s string, n int) string {
+	w := ansi.StringWidth(s)
+	if w <= n || n < 4 {
+		return clip(s, n)
+	}
+	tail := (n - 1) / 3
+	return ansi.Truncate(s, n-1-tail, "") + "…" + ansi.TruncateLeft(s, w-tail, "")
+}
+func pad(s string, n int) string { return s + strings.Repeat(" ", max(0, n-ansi.StringWidth(s))) }

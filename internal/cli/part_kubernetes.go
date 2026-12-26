@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -37,19 +38,17 @@ func (k kubePart) lanes(p *plan, live bool) []ui.HereLane {
 			haveNs = "default"
 		}
 		if haveCtx != want {
-			c.Off, c.Value, c.Note = true, haveCtx, "should be "+want
-			if want == "" {
-				c.Note = "should be none"
-			}
+			c.Off, c.Value, c.Note = true, haveCtx, p.should(cmp.Or(want, "none"), "kubernetes.context")
 		}
 		if haveNs != ns {
-			n.Off, n.Value, n.Note = true, haveNs, "should be "+ns
+			// Another cluster brings its own namespace.
+			n.Off, n.Value, n.Note = true, haveNs, p.should(ns, "kubernetes.context", "kubernetes.namespace", "kubernetes.kubectl_namespace")
 		}
 	}
 	c = p.masked("kubernetes.context", c)
 	if want == "" {
 		if live && a.changedOutside(p, "kubernetes.context") {
-			c.Off, c.Note = true, "should be none"
+			c.Off, c.Note = true, p.should("none", "kubernetes.context")
 		}
 		return []ui.HereLane{c}
 	}

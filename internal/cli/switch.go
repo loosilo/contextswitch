@@ -301,6 +301,7 @@ func (a *app) set(set map[string]string, order []string) error {
 	}
 	var header []string
 	before := a.rawSettings(cur)
+	edited := a.contextChangesFor(cur) // the terminal still has the value from before the context was changed
 	next.Over = overAfter(cur, before, order)
 	typed := next
 	typed.Set = maps.Clone(next.Set)
@@ -319,11 +320,17 @@ func (a *app) set(set map[string]string, order []string) error {
 		if variable, ok := strings.CutPrefix(k, "env."); ok && keptOnly(before, variable) {
 			old = mask // there is a value, though none is written
 		}
-		if a.reg.Same(k, v, before) {
+		n, stale := edited[k]
+		if stale {
+			old, shownOld = n.had, cmp.Or(n.had, "not set")
+		}
+		if a.reg.Same(k, v, before) && !stale {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", name, shown))
 			continue
 		}
-		next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
+		if !a.reg.Same(k, v, before) {
+			next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
+		}
 		if strings.HasPrefix(k, "secrets.") {
 			delete(next.Set, otherKind(k)) // the newer of the two
 		}
@@ -487,7 +494,9 @@ func (a *app) resetCmd() *cobra.Command {
 argument, or only the ones named. A lane is variables, git, docker or any other
 that ` + "`coswitch plugin`" + ` lists, whether it was switched alone or taken from
 another context; a setting is a key, like API_URL. With no argument, it also
-goes into the context's folder when the terminal is not in it.`,
+goes into the context's folder when the terminal is not in it. A reset brings
+what the context says now: naming one the context was changed for after the
+switch keeps the changes made here.`,
 		Example:           "  coswitch reset    # every lane and setting",
 		ValidArgsFunction: a.completeChanged,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -498,9 +507,22 @@ goes into the context's folder when the terminal is not in it.`,
 			keys, lanes := sortedKeys(cur.Set), sortedKeys(cur.Lanes)
 			if len(args) > 0 {
 				keys, lanes = nil, nil
+				edited := a.contextChangesFor(cur)
+				if len(edited) > 0 {
+					if p, err := a.planHere(cur); err == nil {
+						edited = a.contextChanges(p) // a secret stored again shows only when the keychain is read
+					}
+				}
+				anyEdited := func(match func(key string) bool) bool {
+					return slices.ContainsFunc(sortedKeys(edited), match)
+				}
 				for _, k := range args {
 					if lane, of := a.lanePlugins(k); len(of) > 0 {
 						if kind, _ := cur.LaneSource(lane); kind == "context" {
+							// Nothing of the terminal's own to drop: the switch brings what the context says now.
+							if anyEdited(func(key string) bool { return terminal.LaneOfSetting(key) == lane }) {
+								continue
+							}
 							return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", k)
 						}
 						lanes = append(lanes, lane)
@@ -511,6 +533,9 @@ goes into the context's folder when the terminal is not in it.`,
 						return fmt.Errorf("%w\n`coswitch set` lists the settings", err)
 					}
 					if _, ok := cur.Set[full]; !ok {
+						if anyEdited(func(key string) bool { return key == full }) {
+							continue
+						}
 						return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", full)
 					}
 					keys = append(keys, full)
@@ -552,8 +577,8 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 	saved := a.savedSettings(cur.Context)
 	next := cur
 	var header []string
-	raw := a.rawSettings(cur)
-	a.learn(raw)
+	a.learn(a.rawSettings(cur))
+	raw := a.terminalSettings(cur) // what each was, in this terminal
 	a.learn(saved)
 	for _, lane := range lanes {
 		kind, from := cur.LaneSource(lane)

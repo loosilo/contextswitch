@@ -106,7 +106,10 @@ have to be worked out. Either sets variables only, so back and off undo it.`,
 			if err := plugins.CheckName(name); err != nil {
 				return fmt.Errorf("%w; choose another name", err)
 			}
-			if _, of := a.lanePlugins(name); len(of) > 0 {
+			if from := a.reg.UserSource(name); from != "" {
+				return fmt.Errorf("there is a %s lane already; `coswitch plugin` lists them", a.reg.NamedLane(name))
+			}
+			if _, of := a.lanePlugins(name); a.reg.Get(name) != nil || len(of) > 0 && a.reg.NamedLane(name) == name {
 				return fmt.Errorf("there is a %s lane already; `coswitch plugin` lists them", name)
 			}
 			if script == (len(sets) > 0) {
@@ -132,7 +135,11 @@ have to be worked out. Either sets variables only, so back and off undo it.`,
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(a.stderr, "Wrote %s\nA context can now have it:\n\n  my-context:\n    %s: VALUE\n\nOr try it in this terminal: coswitch lane %s VALUE\n", a.short(path), name, name)
+			lane, setting := a.reg.NamedLane(name), name
+			if lane != name {
+				setting += ".name"
+			}
+			fmt.Fprintf(a.stderr, "Wrote %s\nA context can now have it:\n\n  my-context:\n    %s: VALUE\n\nOr try it in this terminal: coswitch lane %s VALUE\n", a.short(path), setting, lane)
 			return nil
 		},
 	}

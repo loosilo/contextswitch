@@ -160,12 +160,13 @@ func (a *app) lanePlugins(lane string) (name string, found []string) {
 	for _, pl := range a.reg.List {
 		part := a.reg.Part(pl)
 		if part.Each {
-			if lane != "" && terminal.LaneOfSetting(pl.Name()+"."+lane) == lane && a.reg.Key(pl.Name()+"."+lane).Help != "" {
+			key := pl.Name() + "." + strings.TrimPrefix(lane, pl.Name()+".")
+			if lane != "" && terminal.LaneOfSetting(key) == lane && a.reg.Key(key).Help != "" {
 				return lane, []string{pl.Name()}
 			}
 			continue
 		}
-		if part.Name == lane || pl.Name() == lane || slices.Contains(part.Also, lane) {
+		if part.Name == lane || pl.Name() == lane && part.Name != "plugin:"+lane || slices.Contains(part.Also, lane) {
 			name, found = part.Name, append(found, pl.Name())
 		}
 	}
@@ -182,7 +183,7 @@ func (a *app) laneNames() []string {
 		part := a.reg.Part(pl)
 		if part.Each {
 			for _, k := range pl.Keys() {
-				out = append(out, k.Name)
+				out = append(out, terminal.LaneOfSetting(pl.Name()+"."+k.Name))
 			}
 		} else if !slices.Contains(out, part.Name) {
 			out = append(out, part.Name)
@@ -206,7 +207,7 @@ func (a *app) lanesIn(settings ...config.Settings) []string {
 func (a *app) leading(lane string) string {
 	if _, of := a.lanePlugins(lane); len(of) == 1 {
 		if a.reg.Part(a.reg.Get(of[0])).Each {
-			return of[0] + "." + lane
+			return of[0] + "." + strings.TrimPrefix(lane, of[0]+".")
 		}
 		if main := a.reg.Main(a.reg.Get(of[0])); main != "" {
 			return of[0] + "." + main
@@ -222,7 +223,7 @@ func (a *app) lanePart(lane string) part {
 		return plainPart{of: a, name: lane}
 	}
 	if a.reg.Part(a.reg.Get(of[0])).Each {
-		return plainPart{a, of[0], lane}
+		return plainPart{a, of[0], strings.TrimPrefix(lane, of[0]+".")}
 	}
 	return a.part(of[0])
 }

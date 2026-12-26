@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -77,7 +79,8 @@ func newApp() (*app, error) {
 
 // nameParts tells the config which names of a context are whose.
 func (a *app) nameParts() {
-	config.Short, config.Plugin, config.Unknown = a.reg.Short, a.reg.Plugin, a.unknownPart
+	config.Short, config.Section, config.Unknown = a.reg.Short, a.reg.Section, a.unknownPart
+	config.UserSource = a.reg.UserSource
 	config.Replaced = a.reg.Replaced
 }
 
@@ -85,6 +88,9 @@ func (a *app) nameParts() {
 func (a *app) unknownPart(name string) string {
 	if a.reg.Get(name) != nil {
 		return ""
+	}
+	if key := a.reg.Key("versions." + name); key.Example != "" {
+		return fmt.Sprintf("%s takes a version, like `%s: %s`", name, name, key.Example)
 	}
 	said := name + " is not a lane coswitch knows"
 	if near := plugins.Closest(name, a.laneNames()); near != "" {
@@ -117,6 +123,26 @@ func (a *app) load() error {
 	}
 	a.cfg = cfg
 	return nil
+}
+
+func (a *app) sayNameNotes(f terminal.Frame, failed bool) {
+	if a.cfg == nil || len(a.cfg.Notes) == 0 {
+		return
+	}
+	from := map[string]bool{}
+	for _, name := range slices.AppendSeq([]string{f.Context}, maps.Values(f.Lanes)) {
+		for ctx := a.cfg.Contexts[name]; ctx != nil && !from[ctx.Name]; ctx = a.cfg.Contexts[ctx.Extends] {
+			from[ctx.Name] = true
+		}
+	}
+	for _, note := range a.cfg.Notes {
+		if from[note.Context] {
+			fmt.Fprintln(a.stderr, "coswitch: "+a.shortValue(note.Text))
+			if failed {
+				fmt.Fprintln(a.stderr, note.Hint)
+			}
+		}
+	}
 }
 
 func (a *app) check(cfg *config.Config) error {

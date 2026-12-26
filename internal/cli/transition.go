@@ -44,6 +44,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		return a.needShell()
 	}
 	p, err := a.planHere(f)
+	a.sayNameNotes(f, err != nil)
 	if err != nil {
 		return err
 	}

@@ -47,6 +47,7 @@ is not changed.`,
 			base := a.state.BaseLookup(a.lookup)
 			id := "run-" + strconv.Itoa(os.Getpid())
 			p, err := a.plan(f, base, id)
+			a.sayNameNotes(f, err != nil)
 			if err != nil {
 				return err
 			}

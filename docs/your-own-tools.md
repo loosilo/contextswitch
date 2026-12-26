@@ -71,15 +71,18 @@ plugin again, itself included. coswitch then stops the switch and names your plu
 
 ## Names, and what goes wrong
 
-- Your plugin comes before one coswitch brings with the same name, such as `terraform`.
-- A word a context has a meaning for already, such as `node`, `k8s` or `folder`, can't be a plugin's name.
+- A name you chose for your plugin stays yours when coswitch adds tools or settings.
+- A setting that already worked as a built-in in 0.2.1, such as `node: "22"`, keeps its meaning. If you have a
+  plugin with the same name, coswitch says which setting it used and where your plugin lives.
+  Write `node.workspace: shop` to name your plugin's setting explicitly, or use `coswitch lane plugin:node shop`
+  to switch the plugin alone. `coswitch plugin` lists the lane names.
+- Sections and context settings already reserved in 0.1.0, such as `venv` and `folder`, remain reserved.
 - An older coswitch you keep as `coswitch-old`, or under any other name, is not taken for a plugin. A script that
   calls it is stopped if the two start each other again and again: have it call the coswitch you use now.
 - coswitch can't stop such a script when it starts the older coswitch in the background and ends, when that
   coswitch is a file you may run and not read, or a compressed one, or when coswitch may not see which processes
   run, as in some macOS sandboxes and on systems other than macOS and Linux. It goes on until you end it.
 - `coswitch plugin` and `coswitch doctor` say which file isn't read and why. Only the contexts that use it stop.
-- If a newer coswitch takes your plugin's name, the message names your file. Rename it, and the key in the contexts that use it; those stop until you do.
 - If the variable is named like a secret, such as `OPENAI_API_KEY`, coswitch shows `••••••` for the value. It is
   still stored as written, so [keep it in the keychain](secrets.md) instead.
 - A script can put a setting in a variable like that too, so `coswitch list --json` and the form mask all of a

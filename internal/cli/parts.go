@@ -286,6 +286,9 @@ func (a *app) written(p *plan) []string {
 // that is not the context's value.
 func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 	var out []ui.HereLane
+	if live {
+		p.changed = a.contextChanges(p)
+	}
 	asked := map[string]bool{}
 	special := map[string][]ui.HereLane{}
 	for _, pl := range a.reg.List {
@@ -330,10 +333,13 @@ func (a *app) hereLanes(p *plan, live bool) []ui.HereLane {
 				l.Off, l.Note = true, err.Error()
 			} else if dir != nil {
 				was, _ := os.Getwd()
-				l.Off, l.Value, l.Note = true, a.short(was), "should be "+p.context.Folder
+				l.Off, l.Value, l.Note = true, a.short(was), p.should(p.context.Folder, folderKey)
 			}
 		}
 		out = append(out, l)
+	}
+	if live {
+		out = append(out, a.goneLanes(p, out)...)
 	}
 	for i := range out {
 		out[i].Check = live && !out[i].Off && !out[i].Missing
@@ -375,13 +381,17 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	if !live {
 		return l
 	}
+	if n, ok := p.changed[key]; ok {
+		l.Value, l.Off, l.Note = n.had, true, n.note
+		return l
+	}
 	if !a.changedOutside(p, key) {
 		if why := p.effect.Missing[key]; why != "" && !l.Off {
 			l.Missing, l.Note = true, strings.TrimPrefix(why, plugin+": ")
 		}
 		return l
 	}
-	l.Off, l.Note = true, "changed outside coswitch"
+	l.Off, l.Note = true, changedOutsideNote
 	var have string
 	if reader, ok := a.reg.Get(plugin).(plugins.Reader); ok {
 		have = reader.Now(a.lookup, name)
@@ -390,11 +400,26 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	} else {
 		return l
 	}
-	l.Note, l.Value = "should be "+l.Value, a.shortValue(have)
+	l.Note, l.Value = shouldBe+l.Value, a.shortValue(have)
 	if sensitiveVar(name, p.sensitive(key)) {
-		l.Note, l.Value = "should be "+mask, mask
+		l.Note, l.Value = shouldBe+mask, mask
 	}
 	return l
+}
+
+// What a lane says when something other than its context gave the terminal another value.
+const shouldBe, changedOutsideNote = "should be ", "changed outside coswitch"
+
+// handChanged are the settings something else changed in this terminal, each as the screen has it: what a
+// program gets, and what it should be.
+func (a *app) handChanged(p *plan) map[string]ui.HereLane {
+	out := map[string]ui.HereLane{}
+	for _, l := range a.hereLanes(p, true) {
+		if l.Off && (strings.HasPrefix(l.Note, shouldBe) || l.Note == changedOutsideNote) {
+			out[l.Key] = l
+		}
+	}
+	return out
 }
 
 // changedOutside says whether a variable that a setting of plan p set has another value now.
@@ -413,7 +438,7 @@ func (p *plan) masked(key string, l ui.HereLane) ui.HereLane {
 		l.Value = mask
 	}
 	if l.Role = ""; l.Note != "" {
-		l.Note = "should be " + mask
+		l.Note = p.should(mask, key)
 	}
 	return l
 }

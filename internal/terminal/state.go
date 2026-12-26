@@ -70,6 +70,31 @@ type State struct {
 	Hidden  []bool             `json:"h,omitempty"` // which of Path must not be shown; nil: none
 	Folder  *Move              `json:"f,omitempty"` // from before the first move to the last one, for `coswitch off`
 	By      map[string]string  `json:"y"`           // the setting behind each variable in Applied; nil: not kept
+	Given   map[string]Given   `json:"n"`           // each setting as it was at the last switch; nil: not kept
+}
+
+// Given is a setting as a terminal was switched with it: what says whether its context has said
+// something else since. A secret one is kept as a short hash.
+type Given struct {
+	Value  string `json:"v,omitempty"`
+	Hashed bool   `json:"h,omitempty"`
+}
+
+// AsGiven is value as State.Given keeps it.
+func AsGiven(value string, secret bool) Given {
+	if secret {
+		return Given{expect(&value, true), true}
+	}
+	return Given{Value: value}
+}
+
+// Is says whether value is the one that was given.
+func (g Given) Is(value string) bool { return g == AsGiven(value, g.Hashed) }
+
+// Gave says whether coswitch gave the variable name the value v, or unset it when v is nil.
+func (s *State) Gave(name string, v *string) bool {
+	want, ok := s.Applied[name]
+	return ok && expect(v, hashed(want)) == want
 }
 
 // Dir is a directory to put first on PATH.
@@ -96,7 +121,7 @@ func (s *State) Copy() *State {
 	c := *s
 	c.Back = append([]Frame(nil), s.Back...)
 	c.Path, c.Hidden = slices.Clone(s.Path), slices.Clone(s.Hidden)
-	c.Base, c.Applied, c.By = maps.Clone(s.Base), maps.Clone(s.Applied), maps.Clone(s.By)
+	c.Base, c.Applied, c.By, c.Given = maps.Clone(s.Base), maps.Clone(s.Applied), maps.Clone(s.By), maps.Clone(s.Given)
 	return &c
 }
 

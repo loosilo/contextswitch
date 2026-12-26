@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -65,6 +66,7 @@ type settingRow struct {
 	Changed bool   `json:"changed_here,omitempty"`
 	Saved   string `json:"saved,omitempty"`
 	From    string `json:"from,omitempty"` // the other context a lane's setting was taken from
+	Now     string `json:"now,omitempty"`  // what the context says now, when the terminal has something else
 }
 
 func (a *app) rows(p *plan) []settingRow {
@@ -77,10 +79,24 @@ func (a *app) rows(p *plan) []settingRow {
 		if _, ok := p.frame.Set[k]; ok {
 			r.Changed, r.Saved, r.From = true, a.shown(p.saved, k), p.frame.Lanes[terminal.LaneOfSetting(k)]
 		}
+		if l, ok := p.hand[k]; ok {
+			r.Value, r.Written, r.Note = joinShown(l.DisplayValue(), l.Role), "", l.Note
+		}
+		if n, ok := p.changed[k]; ok { // what the terminal has is not what the context says now
+			r.Value, r.Written, r.Note, r.Now = joinShown(n.had, n.role), "", n.note, n.now
+		}
 		out = append(out, r)
 	}
 	for _, key := range a.written(p) {
 		add(key)
+	}
+	for _, key := range p.dropped() {
+		n := p.changed[key]
+		out = append(out, settingRow{Key: key, Value: joinShown(n.had, n.role), Note: n.note})
+	}
+	if n, ok := p.changed[folderKey]; ok {
+		wd, _ := os.Getwd()
+		out = append(out, settingRow{Key: folderKey, Value: a.short(wd), Note: n.note, Now: n.now})
 	}
 	return out
 }
@@ -128,12 +144,15 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	if err != nil {
 		return fmt.Errorf("this terminal is %s, but %v", describe(f), err)
 	}
+	p.changed = a.contextChanges(p)
+	p.hand = a.handChanged(p)
+	update := a.update(p, p.changed)
 	drift := a.state.Drift(a.lookup)
 	outranked := a.outranked(p)
 	overrides := a.overridden(p)
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
-		if !c.removed {
+		if !c.removed && !a.changedByContext(p, c.Path) {
 			fileDrift = append(fileDrift, fmt.Sprintf("%s was changed outside coswitch. `coswitch use %s` makes it: %s", a.short(c.Path), terminal.Quote(f.Context), c.About))
 		}
 	}
@@ -151,6 +170,9 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		if len(p.effect.Missing) > 0 {
 			out["missing"] = p.effect.Missing
 		}
+		if update != "" {
+			out["to_update"] = update
+		}
 		return a.json(out)
 	}
 	head := "This terminal: " + describe(f)
@@ -165,10 +187,13 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	if l := a.laneSources(p); l != "" {
 		fmt.Fprintln(a.stderr, "  lanes: "+l)
 	}
+	if update != "" {
+		a.sayUpdate(update)
+	}
 	if verbose {
 		fmt.Fprintln(a.stderr, "\nVariables coswitch sets here:")
 		var rows [][2]string
-		for _, v := range p.vars() {
+		for _, v := range a.varsHere(p) {
 			line := v.Name + "=" + mask
 			switch {
 			case v.Value == nil:
@@ -178,7 +203,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 			}
 			rows = append(rows, [2]string{line, a.source(p, v.From)})
 		}
-		if len(p.effect.Path) > 0 {
+		if len(p.effect.Path) > 0 && len(p.changed) == 0 && !slices.Contains(drift, "PATH") {
 			base, _ := a.state.BaseLookup(a.lookup)("PATH")
 			var first []string
 			for _, d := range p.dirs() {
@@ -186,6 +211,14 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 			}
 			path := terminal.PrependPath(base, first)
 			rows = append(rows, [2]string{"PATH=" + a.shortValue(path), a.pathSource(p)})
+		} else if path, ok := a.lookup("PATH"); ok && len(a.state.Path) > 0 {
+			var hidden []string
+			for i, d := range a.state.Path {
+				if i < len(a.state.Hidden) && a.state.Hidden[i] {
+					hidden = append(hidden, d)
+				}
+			}
+			rows = append(rows, [2]string{"PATH=" + a.shortValue(*shownPath(&path, hidden)), ""})
 		}
 		a.columns(rows)
 	}
@@ -310,7 +343,10 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 func (a *app) listKeys() error {
 	var p *plan
 	if !a.state.Frame.Empty() {
-		p, _ = a.planHere(a.state.Frame)
+		if p, _ = a.planHere(a.state.Frame); p != nil {
+			p.changed = a.contextChanges(p)
+			p.hand = a.handChanged(p)
+		}
 	}
 	head := "Settings, and their values in this terminal (" + describe(a.state.Frame) + ")."
 	fmt.Fprintln(a.stderr, head+" Change one with `coswitch set key=value`.")
@@ -335,6 +371,14 @@ func (a *app) listKeys() error {
 				val = p.shown(full)
 				if _, changed := p.frame.Set[full]; changed {
 					val += "*"
+				}
+			}
+			if p != nil {
+				if l, ok := p.hand[full]; ok {
+					val = joinShown(l.DisplayValue(), l.Role)
+				}
+				if n, ok := p.changed[full]; ok {
+					val = cmp.Or(joinShown(n.had, n.role), "-")
 				}
 			}
 			changes := "changes " + k.Changes

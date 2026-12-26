@@ -11,6 +11,7 @@ import (
 	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
+	"github.com/loosilo/contextswitch/internal/ui"
 )
 
 // plan is what a frame means: its settings and the effect the plugins say it has.
@@ -23,10 +24,12 @@ type plan struct {
 	effect     plugins.Effect
 	input      *plugins.Input
 	reg        *plugins.Registry
-	asIs       func(string) bool // of a quiet plan: whether a value a script was given is in a secret's variable here
-	kubeIs     string            // where kubectl is again, leaving a terminal that had no cluster
-	cd         *folderMove       // set when the terminal changes folder
-	folderNote string            // set when undoing leaves it where it is
+	asIs       func(string) bool        // of a quiet plan: whether a value a script was given is in a secret's variable here
+	kubeIs     string                   // where kubectl is again, leaving a terminal that had no cluster
+	cd         *folderMove              // set when the terminal changes folder
+	folderNote string                   // set when undoing leaves it where it is
+	changed    map[string]contextChange // what the context says something else for than the terminal has
+	hand       map[string]ui.HereLane   // what something else changed in this terminal, as the screen has it
 }
 
 // terminalID names this terminal's own files.

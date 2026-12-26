@@ -102,6 +102,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 	if p.cd != nil && p.cd.was != "" {
 		a.moved(p.cd.was, p.cd.to, o.undo)
 	}
+	a.recordSettings(p)
 	behind := map[string]string{}
 	maps.Copy(behind, a.state.By)
 	maps.Copy(behind, terminal.Behind(p.vars()))
@@ -172,7 +173,7 @@ func (a *app) off(header string, expired bool) error {
 	undone.title = header
 	behind := maps.Clone(a.state.By)
 	a.state.Frame = terminal.Frame{}
-	a.state.Back, a.state.Folder = nil, nil
+	a.state.Back, a.state.Folder, a.state.Given = nil, nil, nil
 	files := a.fileChanges(terminalID(), nil)
 	left.kubeIs = a.kubeAgain(&plan{}, files)
 	changes := a.state.Apply(nil, nil, a.lookup)

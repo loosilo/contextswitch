@@ -46,6 +46,7 @@ type HereTerminal struct {
 	Problem    string // why the lanes could not be worked out
 	Putback    bool   // a lane differs from the context's, so `r` has something to put back
 	Mix        bool   // a lane was switched or taken here, so `s` has something to save
+	Update     string // the command that brings what the context says now, "" when the terminal has it
 }
 
 // HereLane is one thing a context sets: a variable, a git identity, a cluster, a folder.
@@ -577,9 +578,22 @@ func (m *here) block(t HereTerminal, w, limit int) []string {
 			wasAt = max(wasAt, end)
 		}
 	}
-	var lanes []string
+	var lanes, update []string
 	for _, l := range t.Lanes {
 		lanes = append(lanes, m.laneLines(l, labelW, wasAt, inner)...)
+	}
+	// The command is on a line of its own where the two do not fit, so that it can be copied. One too long
+	// for that is not cut: `show` prints it whole.
+	if t.Update != "" {
+		switch said := "To update: " + t.Update; {
+		case ansi.StringWidth(said) <= inner:
+			update = []string{"", said}
+		case ansi.StringWidth(t.Update) <= inner:
+			update = []string{"", "To update, run:", t.Update}
+		default:
+			update = []string{"", "To update, see: coswitch show"}
+		}
+		limit = max(3, limit-len(update))
 	}
 	if len(lanes) > limit {
 		window := limit - 1
@@ -594,7 +608,7 @@ func (m *here) block(t HereTerminal, w, limit int) []string {
 		more := fmt.Sprintf("+%d more  %s", len(lanes)-window, hint)
 		lanes = append(append([]string{}, lanes[m.top:m.top+window]...), dim(more))
 	}
-	return append(rows, lanes...)
+	return append(append(rows, lanes...), update...)
 }
 
 // laneLines is one lane: its label, value and a check at the right, and when the value is going to
@@ -607,6 +621,10 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 		value = dim(l.DisplayValue())
 	case l.Off || l.Missing:
 		value = m.yellow(value)
+	}
+	cut := clip
+	if l.Off { // it is compared with what it should be
+		cut = clipMiddle
 	}
 	avail := inner - labelW
 	check := ""
@@ -635,7 +653,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 			right = strings.TrimSpace(check + " " + note)
 		}
 		if !fits(right) {
-			below = append(below, indent+clip(dim(l.Note), avail))
+			below = append(below, indent+cut(dim(l.Note), avail))
 			right, note = check, ""
 		}
 	}
@@ -677,7 +695,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 			below = append(below, indent+clip(was, avail))
 		}
 	}
-	value = clip(value, avail-ansi.StringWidth(right)-1)
+	value = cut(value, avail-ansi.StringWidth(right)-1)
 	line := dim(pad(clip(l.Label, labelW-1), labelW)) + value
 	if inline {
 		line += right

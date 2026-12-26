@@ -1,0 +1,147 @@
+# A context can change after a terminal was switched to it: another terminal saves into it, or the file is
+# edited. What coswitch and show say this terminal has is still what a program here gets, with what the
+# context says now and the command that brings it.
+env TERMINAL_COLUMNS=80
+cp home/.config/coswitch/config.yaml before.yaml
+
+terminal zsh other-terminal.sh
+stdout '(?s)This terminal: hospital.*SLOT +saturday +context now says sunday'
+! stdout '(?s)SLOT +sunday.*here saturday'
+stdout 'To update: coswitch use hospital'
+stdout '^here saturday$'
+stdout '^after sunday$'
+stdout '(?s)again.*SLOT +sunday\n'
+! stdout '(?s)again.*context now says'
+
+cp before.yaml home/.config/coswitch/config.yaml
+terminal bash edited.sh
+stdout 'ADDED +not set +context now says yes'
+stdout 'ROWS +200 +context no longer sets it'
+stdout 'git.email +a@work\.example +context now says b@work\.example'
+stdout 'folder +\S+ +context now says ~/story'
+stdout 'SLOT +saturday\n'
+stdout 'To update: coswitch use hospital'
+stdout '^here saturday 200 a@work\.example -$'
+stdout '^after saturday - b@work\.example yes$'
+
+cp before.yaml home/.config/coswitch/config.yaml
+terminal zsh kept.sh
+stdout 'ROWS +10 +changed here, saved: 200'
+stdout 'SLOT +saturday +context now says sunday'
+stdout 'To update: coswitch reset SLOT'
+stdout '^kept sunday 10$'
+
+# The screen says the same, at 80 and at 60 columns.
+cp before.yaml home/.config/coswitch/config.yaml
+terminal -tty zsh screen.sh 'To update: coswitch use hospital' '=q'
+stdout 'context now says sunday'
+stdout 'here saturday$'
+cp before.yaml home/.config/coswitch/config.yaml
+env TERMINAL_COLUMNS=60
+terminal -tty zsh screen.sh 'To update: coswitch use hospital' '=q'
+stdout 'context now says sunday'
+
+# A value changed by hand is listed as the program gets it, as the screen says it, not as the context has it.
+env TERMINAL_COLUMNS=80
+cp before.yaml home/.config/coswitch/config.yaml
+terminal zsh hand.sh
+stdout '^  SLOT +hand +should be saturday$'
+stdout '^  git\.email +hand@work\.example +should be a@work\.example$'
+stdout '(?s)== settings.*git\.email +hand@work\.example '
+
+# A changed folder is still told after a command that does not go there, until the terminal does.
+cp folders.yaml home/.config/coswitch/config.yaml
+terminal zsh folder.sh
+stdout '(?s)folder +~/one +context now says ~/two.*To update: coswitch reset SLOT.*== after reset, in one'
+stdout '(?s)== after reset, in one.*folder +~/one +context now says ~/two.*To update: cd ~/two.*== after set'
+stdout '(?s)== after set.*folder +~/one +context now says ~/two.*To update: cd ~/two.*== moved to two sunday 10'
+! stdout '(?s)== moved to two.*context now says'
+! stdout '(?s)== moved to two.*To update'
+
+-- hand.sh --
+coswitch use hospital >/dev/null 2>&1
+export SLOT=hand GIT_AUTHOR_EMAIL=hand@work.example
+coswitch show
+echo "== settings"
+coswitch set
+
+-- folder.sh --
+mkdir -p "$HOME/one" "$HOME/two"
+coswitch use work >/dev/null 2>&1
+coswitch set ROWS=10 >/dev/null 2>&1
+cp "$HOME/../moved.yaml" "$HOME/.config/coswitch/config.yaml"
+coswitch show
+eval "$(coswitch show 2>&1 | sed -n 's/^ *To update: //p')" >/dev/null 2>&1
+echo "== after reset, in ${PWD##*/}"
+coswitch show
+coswitch set EXTRA=1 >/dev/null 2>&1
+echo "== after set"
+coswitch show
+eval "$(coswitch show 2>&1 | sed -n 's/^ *To update: //p')"
+echo "== moved to ${PWD##*/} $SLOT $ROWS"
+coswitch show
+
+-- folders.yaml --
+contexts:
+  work:
+    folder: ~/one
+    env:
+      SLOT: saturday
+      ROWS: "200"
+-- moved.yaml --
+contexts:
+  work:
+    folder: ~/two
+    env:
+      SLOT: sunday
+      ROWS: "200"
+-- other-terminal.sh --
+coswitch use hospital >/dev/null 2>&1
+(coswitch use hospital >/dev/null 2>&1; coswitch set SLOT=sunday >/dev/null 2>&1; coswitch save --yes >/dev/null 2>&1)
+coswitch show
+echo "here $SLOT"
+coswitch use hospital >/dev/null 2>&1
+echo "after $SLOT"
+echo again
+coswitch show
+
+-- edited.sh --
+coswitch use hospital >/dev/null 2>&1
+cp changed.yaml home/.config/coswitch/config.yaml
+mkdir -p home/story
+coswitch show
+echo "here $SLOT $ROWS $GIT_AUTHOR_EMAIL ${ADDED:--}"
+coswitch use hospital >/dev/null 2>&1
+echo "after $SLOT ${ROWS:--} $GIT_AUTHOR_EMAIL ${ADDED:--}"
+
+-- kept.sh --
+coswitch use hospital >/dev/null 2>&1
+coswitch set ROWS=10 >/dev/null 2>&1
+(coswitch use hospital >/dev/null 2>&1; coswitch set SLOT=sunday >/dev/null 2>&1; coswitch save --yes >/dev/null 2>&1)
+coswitch show
+eval "$(coswitch show 2>&1 | sed -n 's/^ *To update: //p')" >/dev/null 2>&1
+echo "kept $SLOT $ROWS"
+
+-- screen.sh --
+coswitch use hospital >/dev/null 2>&1
+(coswitch use hospital >/dev/null 2>&1; coswitch set SLOT=sunday >/dev/null 2>&1; coswitch save --yes >/dev/null 2>&1)
+coswitch
+echo "here $SLOT"
+
+-- changed.yaml --
+contexts:
+  hospital:
+    folder: ~/story
+    env:
+      SLOT: saturday
+      ADDED: "yes"
+    git:
+      email: b@work.example
+-- home/.config/coswitch/config.yaml --
+contexts:
+  hospital:
+    env:
+      SLOT: saturday
+      ROWS: "200"
+    git:
+      email: a@work.example

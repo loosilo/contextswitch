@@ -59,6 +59,12 @@ Every release of coswitch, newest first. The format follows
 
 ### Fixed
 
+- `coswitch` and `coswitch show` no longer put a ✓ beside a value your terminal does not have. When a
+  context changes after you switched, because another terminal saved into it, you edited it or a password
+  was stored again, they show what this terminal has, say what the context says now and give the command
+  that brings it. Nothing switches by itself.
+- `coswitch show` and `coswitch set` list a value changed by hand as your program gets it, as the `coswitch`
+  screen does, instead of the context's value.
 - `coswitch back` and `coswitch off` take you back to the folder you were in, not only the settings, so
   your next commit no longer lands in the other project. If you have since gone somewhere else, you
   stay there and they say so. An expiry never moves you, and says when you are left in another folder.

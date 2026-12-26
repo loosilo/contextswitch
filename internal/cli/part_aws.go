@@ -32,7 +32,7 @@ func (w awsPart) lanes(p *plan, live bool) []ui.HereLane {
 			if have, _ := a.lookup("AWS_PROFILE"); have != profile {
 				l.Off = true
 				l.Value, l.Role = a.awsShown(have)
-				l.Note = "should be " + joinShown(a.awsShown(profile))
+				l.Note = p.should(joinShown(a.awsShown(profile)), "aws.profile")
 			}
 			if names := a.outranked(p); len(names) > 0 {
 				l.Off, l.Outranked, l.Ignored = true, names, "AWS tools may not use this profile"

@@ -1,0 +1,54 @@
+# A selected variable takes either spelling, shows the number, and says what was saved before.
+env TERMINAL_COLUMNS=80
+cp home/.config/coswitch/config.yaml before.yaml
+terminal -tty zsh form.sh 'estuary' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=20' '20' '={enter}' 'enter add' '={down}{enter}'
+stdout '(?s)Saved estuary in .*MIN_COUNT +20  was 10'
+stdout '^== rc=0 count=20$'
+grep 'MIN_COUNT: "20"' home/.config/coswitch/config.yaml
+cp before.yaml home/.config/coswitch/config.yaml
+terminal -tty bash form.sh 'estuary' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=MAX_COUNT=50{enter}' 'MAX_COUNT is a different variable' '=MIN_COUNT=20' '20' '={enter}' 'enter add' '={down}{enter}'
+stdout '(?s)Saved estuary in .*MIN_COUNT +20  was 10'
+stdout '^== rc=0 count=20$'
+grep 'MIN_COUNT: "20"' home/.config/coswitch/config.yaml
+! grep 'MAX_COUNT' home/.config/coswitch/config.yaml
+
+# Check the stray key even on machines without a keychain.
+cp home/.config/coswitch/config.yaml before-token.yaml
+terminal -tty zsh token.sh 'estuary' '=e' 'enter fill' '=FORM_EDIT_TOKEN=example-private-value{enter}n' 'Use plain text?' '=' 'one lane' '=q'
+stdout '^== rc=2 secret-ok=no$'
+! stdout 'example-private-value'
+cmp before-token.yaml home/.config/coswitch/config.yaml
+! grep 'example-private-value' home/.config/coswitch/config.yaml
+
+# Enter and a stray n in the same burst still leave a choice. Enter keeps the value in the keychain.
+[keychain] terminal -tty zsh token.sh 'estuary' '=e' 'enter fill' '=FORM_EDIT_TOKEN=example-private-value{enter}n' 'Use plain text?' '={enter}' 'enter add' '={down}{enter}'
+[keychain] stdout '^== rc=0 secret-ok=yes$'
+[keychain] ! stdout 'example-private-value'
+[keychain] grep 'FORM_EDIT_TOKEN: estuary/FORM_EDIT_TOKEN/' home/.config/coswitch/config.yaml
+[keychain] ! grep 'example-private-value' home/.config/coswitch/config.yaml
+[keychain] terminal -tty zsh rotate.sh 'estuary' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=another-private-value{enter}' 'Keep this value secret?' '={enter}' 'enter add' '={down}{enter}'
+[keychain] stdout '(?s)Saved estuary in .*FORM_EDIT_TOKEN +••••••  was ••••••'
+[keychain] stdout '^== rc=0 secret-ok=yes$'
+[keychain] ! stdout '(example|another)-private-value'
+[keychain] ! grep '(example|another)-private-value' home/.config/coswitch/config.yaml
+
+-- form.sh --
+coswitch use estuary >/dev/null 2>&1
+coswitch; rc=$?
+echo; echo "== rc=$rc count=$MIN_COUNT"
+-- token.sh --
+coswitch use estuary >/dev/null 2>&1
+coswitch; rc=$?
+ok=no
+[ "$FORM_EDIT_TOKEN" = example-private-value ] && ok=yes
+echo; echo "== rc=$rc secret-ok=$ok"
+-- rotate.sh --
+coswitch use estuary >/dev/null 2>&1
+coswitch; rc=$?
+ok=no
+[ "$FORM_EDIT_TOKEN" = another-private-value ] && ok=yes
+echo; echo "== rc=$rc secret-ok=$ok"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  estuary:
+    MIN_COUNT: "10"

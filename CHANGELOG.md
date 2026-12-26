@@ -47,6 +47,10 @@ Every release of coswitch, newest first. The format follows
   of going nowhere.
 - Folders such as `~/data/estuary2026` or `~/Noor's shop` are no longer drawn as dots and asked about as
   secrets, and a variable you open again shows its value unless it may be a password.
+- To change `MIN_COUNT` in the form, type `20` or `MIN_COUNT=20`. Both show and save `20`. If you type
+  another variable's name, the form asks you to correct it.
+- When you save a context from the form, each changed setting says what it was. Secret values stay hidden.
+- Keeping a possible secret in the keychain takes Enter. To use plain text, press `n` and then confirm with `p`.
 - A variable like `SURVEY_DATA: ~/data/estuary` now reaches your program as a full path under your home
   directory, with `use`, `run` and `take`.
 - A comment after a value in a `.env` file is no longer imported as part of it.

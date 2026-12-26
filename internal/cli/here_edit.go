@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -30,7 +31,13 @@ func (a *app) editScreen(name string) (string, error) {
 		draft.Values = maps.Clone(settings)
 		draft.Values["folder"] = ctx.Folder
 	}
-	return ui.Edit(&editData{a: a, original: name}, draft)
+	// The saved report belongs in the shell after the form leaves the alternate screen.
+	var saved bytes.Buffer
+	form := *a
+	form.stderr = &saved
+	made, err := ui.Edit(&editData{a: &form, original: name}, draft)
+	_, writeErr := saved.WriteTo(a.stderr)
+	return made, errors.Join(err, writeErr)
 }
 
 type editData struct {
@@ -218,6 +225,15 @@ func (d *editData) Save(draft ui.EditDraft) error {
 	if draft.Name == "" {
 		return fmt.Errorf("give the context a name")
 	}
+	var before config.Settings
+	if d.original != "" {
+		ctx, settings, err := cfg.Resolve(draft.Name)
+		if err != nil {
+			return err
+		}
+		before = settings
+		before["folder"] = ctx.Folder
+	}
 	for _, key := range sortedKeys(draft.Changes) {
 		if err := d.Validate(key, draft.Changes[key], draft.Values); err != nil {
 			return err
@@ -330,6 +346,15 @@ func (d *editData) Save(draft ui.EditDraft) error {
 	if err != nil {
 		return fmt.Errorf("prepare context %s: %w%s", draft.Name, err, cleanup())
 	}
+	var changes []ui.HereLane
+	if before != nil {
+		ctx, after, err := next.Resolve(draft.Name)
+		if err != nil {
+			return fmt.Errorf("prepare context %s: %w%s", draft.Name, err, cleanup())
+		}
+		after["folder"] = ctx.Folder
+		changes = a.savedSettingChanges(before, after)
+	}
 	if err := cfg.Save(); err != nil {
 		return fmt.Errorf("save context %s: %w%s", draft.Name, err, cleanup())
 	}
@@ -343,6 +368,7 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		saved = ansi.Wrap(saved, a.width, "")
 	}
 	fmt.Fprintln(a.stderr, saved)
+	a.printReportLanes(changes, a.reportWidth(), false)
 	for _, key := range sortedKeys(draft.Changes) { // the form asks about a variable; a tool's it tells
 		if name := a.plainSecret(key, draft.Changes); name != "" && !strings.HasPrefix(key, "env.") {
 			fmt.Fprintln(a.stderr, a.fit(plainNote(a.reg.Said(key), name)))
@@ -350,4 +376,46 @@ func (d *editData) Save(draft ui.EditDraft) error {
 	}
 	a.pruneChangedSecrets(old, next.Contexts)
 	return nil
+}
+
+// savedSettingChanges compares the context on disk, which may differ from the live terminal.
+func (a *app) savedSettingChanges(before, after config.Settings) []ui.HereLane {
+	keys := map[string]bool{}
+	for key := range union(before, after) {
+		if name, ok := strings.CutPrefix(key, "secrets."); ok {
+			key = "env." + name
+		}
+		keys[key] = true
+	}
+	var changes []ui.HereLane
+	for _, key := range sortedKeys(keys) {
+		oldValue, had := before[key]
+		newValue, has := after[key]
+		name, variable := strings.CutPrefix(key, "env.")
+		var oldItem, newItem string
+		if variable {
+			oldItem, newItem = before["secrets."+name], after["secrets."+name]
+		}
+		if oldValue == newValue && had == has && oldItem == newItem {
+			continue
+		}
+		show := func(settings config.Settings, item string) string {
+			value, set := settings[key]
+			switch {
+			case item != "", value != "" && (oldItem != "" || newItem != ""):
+				return mask
+			case variable && ui.HoldsSecret(name, value):
+				return mask
+			case variable && set && value == "":
+				return `""`
+			}
+			return a.word(key, a.shortValue(a.shown(settings, key)), settings)
+		}
+		changes = append(changes, ui.HereLane{
+			Label: a.reg.Label(key),
+			Value: show(after, newItem),
+			Was:   show(before, oldItem),
+		})
+	}
+	return changes
 }

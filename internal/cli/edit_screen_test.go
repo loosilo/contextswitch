@@ -3,15 +3,16 @@ package cli
 import (
 	"bytes"
 	"fmt"
-	"github.com/loosilo/contextswitch/internal/plugins"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/secret"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
@@ -57,6 +58,57 @@ contexts:
 	_, settings, err := cfg.Resolve("local")
 	if err != nil || settings["env.KEEP"] != "inherited" {
 		t.Fatalf("inheritance lost: %v %v", settings, err)
+	}
+}
+
+func TestEditSaveReportsWhatTheSavedSettingsWere(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	original := `contexts:
+  survey:
+    env: {MIN_COUNT: "10"}
+  estuary:
+    extends: survey
+    env:
+      SURVEY_SEASON: winter
+      SURVEY_SITE: estuary
+      LOGIN: Sunny-Day-2024
+`
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	a := &app{reg: plugins.NewRegistry(nil), cfg: cfg, stderr: &out, width: 60}
+	err = (&editData{original: "estuary", a: a}).Save(ui.EditDraft{
+		Name: "estuary",
+		Changes: map[string]string{
+			"env.MIN_COUNT":     "20",
+			"env.SURVEY_LABEL":  "",
+			"env.SURVEY_SEASON": "winter",
+			"env.LOGIN":         "Cloudy-Day-2025",
+		},
+		Removed: map[string]bool{"SURVEY_SITE": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`(?m)^  MIN_COUNT +20  was 10$`,
+		`(?m)^  SURVEY_LABEL +""  was not set$`,
+		`(?m)^  SURVEY_SITE +not set  was estuary$`,
+		`(?m)^  LOGIN +` + mask + `  was ` + mask + `$`,
+	} {
+		if !regexp.MustCompile(want).MatchString(out.String()) {
+			t.Errorf("missing %s in:\n%s", want, &out)
+		}
+	}
+	for _, absent := range []string{"SURVEY_SEASON", "Sunny-Day-2024", "Cloudy-Day-2025"} {
+		if strings.Contains(out.String(), absent) {
+			t.Errorf("unexpected %q in:\n%s", absent, &out)
+		}
 	}
 }
 

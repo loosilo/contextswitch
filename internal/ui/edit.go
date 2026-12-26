@@ -67,6 +67,7 @@ type editor struct {
 	mode                    string
 	row                     int
 	input, problem, pickKey string
+	variable                string            // the selected variable, if any
 	pending                 map[string]string // settings chosen before the one that comes with them
 	saved                   bool              // the field holds the variable's value as it was, which nobody has touched
 	pick                    *picker
@@ -206,11 +207,10 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.pick.cursor = min(m.pick.cursor, len(names)-1)
 				}
 			case "enter":
-				m.input, m.saved = "", false
+				m.input, m.variable, m.saved = "", "", false
 				if m.pick.cursor < len(names) {
-					name := names[m.pick.cursor]
-					m.input = name + "="
-					m.saved = m.draft.Values["env."+name]+m.draft.Values["secrets."+name] != ""
+					m.variable = names[m.pick.cursor]
+					m.saved = m.draft.Values["env."+m.variable]+m.draft.Values["secrets."+m.variable] != ""
 				}
 				m.mode = "variable"
 			default:
@@ -234,8 +234,11 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break // nothing typed yet to keep secret
 			}
 			if k == "enter" || k == "tab" {
-				name, value, ok := strings.Cut(m.input, "=")
-				if !ok || !plugins.IsVariable(name) {
+				name, value, other := m.variableInput()
+				if other != "" {
+					break // the field already explains whose value it takes
+				}
+				if !plugins.IsVariable(name) {
 					m.problem = "Use NAME=value, like APP_ENV=dev"
 					break
 				}
@@ -253,16 +256,21 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.typeKey(msg)
 				m.saved = m.saved && m.input == before
 			}
-		case "secret":
-			if k == "esc" {
-				m.mode = "variable"
-				break
-			}
-			if k == "y" || k == "n" {
-				name, value, _ := strings.Cut(m.input, "=")
-				m.stage(name, value, k == "y")
-			} else if printable(msg.Text) != "" {
-				m.problem = "Choose y or n for this value"
+		case "secret", "plain":
+			switch {
+			case k == "esc":
+				if m.mode == "plain" {
+					m.mode = "secret"
+				} else {
+					m.mode = "variable"
+				}
+			case k == "n" && m.mode == "secret":
+				m.mode = "plain"
+			case k == "y" || k == "enter" || k == "p" && m.mode == "plain":
+				name, value, _ := m.variableInput()
+				m.stage(name, value, k != "p")
+			case printable(msg.Text) != "":
+				m.problem = "Use the keys below to choose"
 			}
 		case "pick":
 			if k == "esc" {
@@ -361,7 +369,7 @@ func (m *editor) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.done = true
 					return m, tea.Quit
 				case rowVariables:
-					m.mode, m.input, m.saved = "variable", "", false
+					m.mode, m.input, m.variable, m.saved = "variable", "", "", false
 					if len(m.variableNames()) > 0 {
 						m.mode = "variables"
 						m.pick = &picker{}
@@ -387,8 +395,8 @@ func (m *editor) paste(content string) (tea.Model, tea.Cmd) {
 	onForm := m.mode == "" || m.mode == "variables"
 	m.problem = ""
 	switch {
-	case m.mode == "secret":
-		m.problem = "Choose y or n for this value"
+	case m.mode == "secret" || m.mode == "plain":
+		m.problem = "Use the keys below to choose"
 	case strings.ContainsAny(text, "\r\n") && (onForm || list || m.mode == "variable"):
 		m.problem = "Paste one variable at a time"
 	case onForm:
@@ -405,8 +413,47 @@ func (m *editor) paste(content string) (tea.Model, tea.Cmd) {
 
 func (m *editor) startVariable(text string) {
 	if text = printable(text); strings.TrimSpace(text) != "" {
-		m.mode, m.input, m.saved = "variable", text, false
+		m.mode, m.input, m.variable, m.saved = "variable", text, "", false
 	}
+}
+
+// A selected variable takes either a bare value or its own assignment.
+func (m *editor) variableInput() (name, value, other string) {
+	typed, right, assignment := strings.Cut(m.input, "=")
+	if m.variable == "" {
+		if !assignment {
+			return "", "", ""
+		}
+		return typed, right, ""
+	}
+	switch {
+	case assignment && typed == m.variable:
+		return m.variable, right, ""
+	// A key that ends in = is padded, not an assignment.
+	case !assignment || strings.Trim(right, "= ") == "" || !m.readsAsName(typed):
+		return m.variable, m.input, ""
+	}
+	return m.variable, "", typed
+}
+
+// readsAsName says whether what comes before an = is meant as a variable. In lower case that takes an
+// underscore or a name the context has: a connection string begins with host= or Server=.
+func (m *editor) readsAsName(text string) bool {
+	upper := strings.ToUpper(text)
+	return plugins.IsVariable(text) || plugins.IsVariable(upper) &&
+		(strings.Contains(text, "_") || slices.Contains(m.variableNames(), upper))
+}
+
+// otherHint says why the field of one variable does not take what reads as another. What is typed there
+// is drawn only when it cannot be a secret of that variable.
+func otherHint(name, other string) string {
+	switch {
+	case strings.EqualFold(name, other):
+		return "Names are upper case here. Type " + name + "= or just the value."
+	case holdsSecret(name, other):
+		return "This reads as another variable. Press esc to choose it, or type " + name + "= first to keep all of it."
+	}
+	return other + " is a different variable. Press esc to choose or add it."
 }
 
 // stage takes a variable's new value into the draft, as a secret or as plain text.
@@ -697,14 +744,15 @@ func (m *editor) View() tea.View {
 		help = "↑↓ choose   enter fill   delete remove   esc back"
 	case "variable":
 		shown := m.input
-		if name, value, ok := strings.Cut(shown, "="); ok {
+		name, value, other := m.variableInput()
+		if name != "" || strings.Contains(shown, "=") {
 			stored := m.draft.Values["secrets."+name] != ""
 			if m.saved && !stored {
 				value = m.shown("env." + name)
 			}
 			// An @ is not drawn past while it is typed, though an address is plain: it may turn out a password.
 			typedAt := !m.saved && strings.Contains(value, "@")
-			if (m.saved || value != "") && (stored || typedAt || holdsSecret(name, value)) {
+			if other != "" || (m.saved || value != "") && (stored || typedAt || holdsSecret(name, value)) {
 				value = "••••"
 			}
 			shown = name + "=" + value
@@ -716,10 +764,18 @@ func (m *editor) View() tea.View {
 		if m.saved {
 			rows = append(rows, "    enter keeps it; type to replace it, backspace to clear")
 		}
+		if other != "" {
+			for line := range strings.SplitSeq(ansi.Wrap(otherHint(name, other), max(1, w-8), ""), "\n") {
+				rows = append(rows, "    "+m.yellow(line))
+			}
+		}
 		help = "enter next   tab keep it secret   esc back"
 	case "secret":
 		rows = append(rows, "    Keep this value secret?", "    The value will be stored in the keychain.")
-		help = "y secret   n plain text   esc back"
+		help = "enter secret   n plain text   esc back"
+	case "plain":
+		rows = append(rows, "    Use plain text?", "    Anyone with the file can read it.")
+		help = "enter secret   p plain text   esc back"
 	case "pick":
 		title := m.setting(m.pickKey).Ask
 		switch {

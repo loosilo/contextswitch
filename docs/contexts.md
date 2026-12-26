@@ -22,7 +22,11 @@ contexts:
     expires: 1h
 ```
 
-Anything in capitals is a variable; if you'd rather keep them together, put them under `variables:`. Anything else is a [lane](lanes.md).
+Anything in capitals is a variable. You can group them under `variables:`. Other settings belong to a
+[lane](lanes.md).
+
+To make a context by hand, run `coswitch` and press `+`. If you already have a .env file, use
+[`coswitch secret import .env -c client-a`](secrets.md#bring-your-env).
 
 **A context touches only what it names.** If it says nothing about Docker, Docker stays as it was.
 

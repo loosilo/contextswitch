@@ -15,7 +15,20 @@ Every release of coswitch, newest first. The format follows
   them. Tab, then a letter, reaches others you used lately.
 - A number whose context you removed or renamed says whose it was the first time you press it, and switches on
   the second.
-- When there is no context of the name you typed, coswitch says how to make one.
+- `coswitch secret import .env -c client-a` makes the context if there is none of that name, and asks first
+  when the name is nearly one you have.
+- Import writes addresses and names as variables you can read when you switch. A value that may be a secret
+  still goes to the keychain.
+- An email address on its own, like `MAIL_FROM=shop@bakery.example`, is no longer treated as a secret, in the
+  form and in import, unless its name sounds like one.
+- Import names the lines that use another, like `${SURVEY_DATA}/survey.csv`, since it keeps them as written,
+  with the `${env.SURVEY_DATA}` form coswitch fills in itself. It says how to keep a value that goes over
+  several lines, which it does not read.
+- Import only adds. Run again after the file changed, it no longer overwrites a value the context has; it
+  names it, with the command that changes it.
+- When there is no context of the name you typed, coswitch says how to make one, from a `.env` file too.
+- One word with capitals, small letters and digits, like `Sunny-Day-2024`, now counts as a secret, in the
+  form and in import.
 
 ### Fixed
 
@@ -28,6 +41,7 @@ Every release of coswitch, newest first. The format follows
   secrets, and a variable you open again shows its value unless it may be a password.
 - A variable like `SURVEY_DATA: ~/data/estuary` now reaches your program as a full path under your home
   directory, with `use`, `run` and `take`.
+- A comment after a value in a `.env` file is no longer imported as part of it.
 
 ## [0.2.1] - 2026-12-26
 

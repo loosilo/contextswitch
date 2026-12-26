@@ -266,7 +266,8 @@ func TestNoContextsYetPointsWhereThePersonCanGo(t *testing.T) {
 		if want := "No contexts in ~/.config/coswitch/config.yaml yet; " + tt.want + "\n"; out.String() != want {
 			t.Errorf("list: %q, want %q", out.String(), want)
 		}
-		if _, err := a.findContext("x"); err == nil || err.Error() != "there are no contexts yet; "+tt.want {
+		fromFile := "\nfrom a .env file: `coswitch secret import .env -c x`"
+		if _, err := a.findContext("x"); err == nil || err.Error() != "there are no contexts yet; "+tt.want+fromFile {
 			t.Errorf("use: %v", err)
 		}
 	}
@@ -351,5 +352,23 @@ func TestAMissingNameSaysHowToMakeIt(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "to create it, run `coswitch` and press +, or run `coswitch edit`") {
 			t.Errorf("%s: %v", typed, err)
 		}
+		if err == nil || !strings.Contains(err.Error(), "`coswitch secret import .env -c "+typed+"`") {
+			t.Errorf("%s: no way from a .env file: %v", typed, err)
+		}
+	}
+}
+
+func TestAMissingNameInAnEmptyConfigNamesTheImport(t *testing.T) {
+	a := emptyApp(t, &bytes.Buffer{}, t.TempDir())
+	for typed, want := range map[string]string{
+		"yoga": "coswitch secret import .env -c yoga`", "Orin's shop": `coswitch secret import .env -c 'Orin'\''s shop'`,
+	} {
+		if _, err := a.findContext(typed); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", typed, err)
+		}
+	}
+	// NAME=value typed where a context goes is often a password: it is not put in a command to run.
+	if _, err := a.findContext("DB_PASSWORD=pw-fixture"); err == nil || strings.Contains(err.Error(), "secret import") {
+		t.Errorf("offered to import into an assignment: %v", err)
 	}
 }

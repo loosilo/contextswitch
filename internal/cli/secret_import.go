@@ -1,0 +1,608 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
+	"github.com/loosilo/contextswitch/internal/safefile"
+	"github.com/loosilo/contextswitch/internal/secret"
+	"github.com/loosilo/contextswitch/internal/ui"
+)
+
+// envImport is one run of `secret import`: what each name of the file comes to in a context. It only adds.
+// What the context already says stays, since a password that is overwritten is gone.
+type envImport struct {
+	a       *app
+	context string
+	store   secret.Store    // opened on the first value that needs it
+	used    map[string]bool // items that some context names
+	values  []itemValue     // to store before the config names them
+
+	added, hidden, moved, unchanged, different []string
+	repairs                                    []string // how to take the file's value, for those in different
+	edit                                       bool     // one of them is a variable written in the config
+}
+
+type itemValue struct{ name, item, value string }
+
+func (a *app) importEnv(path, name string) error {
+	if err := a.load(); err != nil {
+		return err
+	}
+	switch {
+	case name != "":
+		if err := config.CheckName(name); err != nil {
+			return err
+		}
+		if strings.IndexFunc(name, unicode.IsControl) >= 0 {
+			return errors.New("a context name can't contain control characters")
+		}
+	case a.state.Context == "":
+		return errors.New("this terminal has no context; name one with `coswitch secret import FILE -c NAME`")
+	case a.cfg.Contexts[a.state.Context] == nil:
+		// Only a name that was typed makes a context.
+		return fmt.Errorf("this terminal's context %s is not in %s\nname one with `coswitch secret import FILE -c NAME`", a.state.Context, a.short(a.cfg.Path))
+	default:
+		name = a.state.Context
+	}
+	create := a.cfg.Contexts[name] == nil
+	var saved config.Settings
+	if !create {
+		var err error
+		if _, saved, err = a.cfg.Resolve(name); err != nil {
+			return err
+		}
+	}
+	values, err := readDotenv(path)
+	var long *severalLines
+	if errors.As(err, &long) {
+		// secret set asks for a context that is there, so the other lines go first.
+		return fmt.Errorf("%w\nimport does not read such a value, so nothing was imported\nimport a copy without it, then put its value, without quotes, in value.txt\nand run:\n  coswitch secret set %s -c %s < value.txt",
+			err, long.name, shellWord(name))
+	}
+	if err != nil {
+		return err
+	}
+	if len(values) == 0 {
+		return fmt.Errorf("%s has no NAME=value lines", a.short(path))
+	}
+	if near := nearNames(name, a.cfg.Order); create && len(near) > 0 {
+		if err := a.askToCreate(path, name, near); err != nil {
+			return err
+		}
+	}
+
+	im := &envImport{a: a, context: name, used: secretItems(a.cfg.Contexts)}
+	written, err := a.cfg.Bytes()
+	if err != nil {
+		return err
+	}
+	for _, key := range sortedKeys(values) {
+		if err := im.take(key, values[key], saved); err != nil {
+			return err
+		}
+	}
+	data, err := a.cfg.Bytes()
+	if err != nil {
+		return err
+	}
+	if err := im.write(written, data); err != nil {
+		return err
+	}
+	asWritten := unfilled(values, slices.Concat(im.added, im.hidden))
+	lines, forms := im.fillable(values, asWritten, saved)
+	im.report(path, create, asWritten, lines, forms)
+	return nil
+}
+
+var (
+	reference      = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))`) // ${NAME, or $NAME
+	wholeReference = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))`)
+)
+
+// asText is a value of a .env file as the config writes it: there ${ begins coswitch's own, and $${ is
+// the two characters.
+func asText(value string) string { return strings.ReplaceAll(value, "${", "$${") }
+
+// fillable are the lines, of those kept as written, that coswitch could fill itself from the context's
+// variables and the home folder, and what to write for each name they use. A line is one only when it is plainly no secret,
+// both as written and filled: to write it in the file must not put a password there.
+func (im *envImport) fillable(values map[string]string, asWritten []string, saved config.Settings) (lines, forms []string) {
+	variable := func(name string) bool {
+		if slices.Contains(im.added, name) {
+			return true
+		}
+		_, plain := saved["env."+name]
+		_, hidden := saved["secrets."+name]
+		return plain && !hidden && !slices.Contains(im.hidden, name) && !slices.Contains(im.moved, name)
+	}
+	for _, line := range asWritten {
+		var uses []string
+		other := false
+		filled := wholeReference.ReplaceAllStringFunc(values[line], func(ref string) string {
+			m := wholeReference.FindStringSubmatch(ref)
+			name := m[1] + m[2]
+			if _, inFile := values[name]; inFile && name != line && variable(name) {
+				uses = append(uses, "${env."+name+"}")
+				return values[name]
+			}
+			if name == "HOME" {
+				uses = append(uses, "${HOME}")
+				return "~"
+			}
+			other = true
+			return ref
+		})
+		rest := wholeReference.ReplaceAllString(values[line], "")
+		if other || len(uses) == 0 || strings.Contains(rest, "$") || ui.HoldsSecret(line, rest) || ui.HoldsSecret(line, filled) {
+			continue
+		}
+		lines = append(lines, line)
+		forms = append(forms, uses...)
+	}
+	slices.Sort(forms)
+	return lines, slices.Compact(forms)
+}
+
+// unfilled are the names, of those taken from the file, whose value uses another variable: it is kept as
+// written. A $word is one only when the file or every terminal has it, since a password may hold a $.
+func unfilled(values map[string]string, stored []string) []string {
+	slices.Sort(stored)
+	return slices.DeleteFunc(stored, func(name string) bool {
+		return !slices.ContainsFunc(reference.FindAllStringSubmatch(values[name], -1), func(m []string) bool {
+			_, inFile := values[m[2]]
+			return m[1] != "" || inFile || m[2] == "HOME"
+		})
+	})
+}
+
+// take decides what one name of the file comes to, given what the context resolves to now.
+func (im *envImport) take(name, value string, saved config.Settings) error {
+	var own config.Settings
+	var parent config.Settings
+	if ctx := im.a.cfg.Contexts[im.context]; ctx != nil {
+		own = ctx.Settings
+		if ctx.Extends != "" {
+			_, s, err := im.a.cfg.Resolve(ctx.Extends)
+			if err != nil {
+				return err
+			}
+			parent = s
+		}
+	}
+	envKey, secretKey := "env."+name, "secrets."+name
+	// The form's rule: a name that is already kept in the keychain stays there, however its value reads.
+	_, kept := saved[secretKey]
+	hidden := kept || ui.HoldsSecret(name, value)
+
+	if item, ok := own[secretKey]; ok {
+		if value == "" {
+			im.unchanged = append(im.unchanged, name)
+			return nil
+		}
+		item = im.expanded(saved, secretKey, item)
+		old, found, err := im.get(name, item)
+		switch {
+		case err != nil:
+			return err
+		case !found: // the config came from another machine, say: the keychain gets what it lacks
+			im.values = append(im.values, itemValue{name, item, value})
+			im.hidden = append(im.hidden, name)
+		case old == value:
+			im.unchanged = append(im.unchanged, name)
+		default:
+			im.differs(name, true)
+		}
+		return nil
+	}
+
+	if plain, ok := own[envKey]; ok {
+		same := value == plain || asText(value) == plain || value == im.expanded(saved, envKey, plain)
+		switch {
+		// Typed into the config by hand: the keychain is where it belongs. A ${...} there is no
+		// password, and a copy of what it stands for would not follow it.
+		case value == plain && hidden && len(config.Refs(plain)) == 0:
+			if err := im.hide(name, value, parent); err != nil {
+				return err
+			}
+			im.moved = append(im.moved, name)
+		case same || value == "":
+			im.unchanged = append(im.unchanged, name)
+		default:
+			im.differs(name, hidden)
+		}
+		return nil
+	}
+
+	// The context says nothing of this name itself; what it extends may.
+	if item, ok := saved[secretKey]; ok {
+		if value == "" {
+			im.unchanged = append(im.unchanged, name)
+			return nil
+		}
+		old, found, err := im.get(name, im.expanded(saved, secretKey, item))
+		if err != nil {
+			return err
+		}
+		if found && old == value {
+			im.unchanged = append(im.unchanged, name)
+			return nil
+		}
+	} else if plain, ok := saved[envKey]; ok {
+		if value == "" || value == plain || asText(value) == plain || value == im.expanded(saved, envKey, plain) {
+			im.unchanged = append(im.unchanged, name)
+			return nil
+		}
+	}
+	if hidden {
+		if err := im.hide(name, value, parent); err != nil {
+			return err
+		}
+		im.hidden = append(im.hidden, name)
+		return nil
+	}
+	im.a.cfg.Set(im.context, envKey, asText(value))
+	im.added = append(im.added, name)
+	return nil
+}
+
+// hide has the context name a keychain item for a value, and no longer write it itself.
+func (im *envImport) hide(name, value string, parent config.Settings) error {
+	store, err := im.open()
+	if err != nil {
+		return err
+	}
+	item, present, err := importItem(store, im.context+"/"+name, value, im.used)
+	if err != nil {
+		return err
+	}
+	im.used[item] = true
+	if !present {
+		im.values = append(im.values, itemValue{name, item, value})
+	}
+	cfg := im.a.cfg
+	cfg.Set(im.context, "secrets."+name, item)
+	if ctx := cfg.Contexts[im.context]; ctx != nil {
+		if _, ok := ctx.Settings["env."+name]; ok {
+			cfg.Unset(im.context, "env."+name)
+		}
+	}
+	if _, ok := parent["env."+name]; ok {
+		cfg.Clear(im.context, "env."+name)
+	}
+	return nil
+}
+
+func (im *envImport) differs(name string, hidden bool) {
+	im.different = append(im.different, name)
+	if ctx := im.a.cfg.Contexts[im.context]; hidden || ctx.Settings["secrets."+name] != "" {
+		im.repairs = append(im.repairs, fmt.Sprintf("coswitch secret set %s -c %s", name, shellWord(im.context)))
+		return
+	}
+	im.edit = true
+}
+
+// expanded is a saved value with ${...} filled in, or as written where that cannot be done.
+func (im *envImport) expanded(saved config.Settings, key, written string) string {
+	s, err := im.a.expandSettings(saved, im.context, im.a.state.BaseLookup(im.a.lookup))
+	if err != nil {
+		return written
+	}
+	return s[key]
+}
+
+func (im *envImport) open() (secret.Store, error) {
+	if im.store != nil {
+		return im.store, nil
+	}
+	open := im.a.openSecrets
+	if open == nil {
+		open = secret.Open
+	}
+	store, err := open()
+	if err != nil {
+		return nil, im.a.secretError(err)
+	}
+	im.store = store
+	return store, nil
+}
+
+func (im *envImport) get(name, item string) (value string, found bool, err error) {
+	store, err := im.open()
+	if err != nil {
+		return "", false, err
+	}
+	value, err = store.Get(item)
+	switch {
+	case errors.Is(err, secret.ErrNotFound):
+		return "", false, nil
+	case err != nil:
+		return "", false, fmt.Errorf("could not read %s from the %s; check that it is available and unlocked, then retry", name, store.Where())
+	}
+	return value, true, nil
+}
+
+// write stores the secrets and then the config, which must never name an item that is not there.
+func (im *envImport) write(before, data []byte) error {
+	a := im.a
+	var stored []string
+	already := func() {
+		if len(stored) != 0 {
+			fmt.Fprintln(a.stderr, a.fit(fmt.Sprintf("Stored in the %s before this: %s", im.store.Where(), strings.Join(stored, ", "))))
+		}
+	}
+	for _, v := range im.values {
+		if err := im.store.Set(v.item, v.value); err != nil {
+			already()
+			// What the store says can hold the value it was given.
+			return fmt.Errorf("could not store %s in the %s; check that it is available and unlocked, then retry\n%s was not saved", v.name, im.store.Where(), a.short(a.cfg.Path))
+		}
+		stored = append(stored, v.name)
+	}
+	if string(before) == string(data) {
+		return nil
+	}
+	if err := safefile.Write(a.cfg.Path, data, 0o600); err != nil {
+		already()
+		return fmt.Errorf("could not save %s: %w", a.short(a.cfg.Path), err)
+	}
+	return nil
+}
+
+// report says which name went where. It prints names only: no value of the file is known to be harmless.
+func (im *envImport) report(path string, create bool, asWritten, fillable, forms []string) {
+	a := im.a
+	config, file := a.short(a.cfg.Path), a.short(path)
+	say := func(s string) { fmt.Fprintln(a.stderr, a.fit(s)) }
+	list := func(title string, names []string) {
+		if len(names) == 0 {
+			return
+		}
+		say(title + ":")
+		joined := strings.Join(names, ", ")
+		if a.width > 2 {
+			joined = ansi.Wrap(joined, a.width-2, "")
+		}
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(joined, "\n", "\n  "))
+	}
+	changed := len(im.added)+len(im.hidden)+len(im.moved) > 0
+	switch {
+	case create:
+		say(fmt.Sprintf("Created context %s in %s.", im.context, config))
+	case !changed:
+		say(fmt.Sprintf("Nothing to add to context %s from %s.", im.context, file))
+	default:
+		say(fmt.Sprintf("Added to context %s from %s.", im.context, file))
+	}
+	list("Written in "+config, im.added)
+	if im.store != nil {
+		list("Hidden in the "+im.store.Where(), im.hidden)
+		list(fmt.Sprintf("Moved out of %s into the %s", config, im.store.Where()), im.moved)
+	}
+	list("Unchanged", im.unchanged)
+	if len(im.different) > 0 {
+		list(fmt.Sprintf("Unchanged, though %s differs", file), im.different)
+		say("To change what " + im.context + " has:")
+		repairs := im.repairs
+		if im.edit {
+			repairs = append(repairs, "coswitch edit "+shellWord(im.context))
+		}
+		// Not wrapped: a command is there to be copied.
+		for _, repair := range repairs {
+			fmt.Fprintln(a.stderr, "  "+repair)
+		}
+	}
+	if len(asWritten) > 0 {
+		list("Kept as written, with the $... not filled in", asWritten)
+		give := "To give one its whole value:"
+		if len(fillable) > 0 {
+			say(fmt.Sprintf("coswitch fills %s itself: write %s that way in `coswitch edit %s`, outside secrets.",
+				strings.Join(forms, ", "), strings.Join(fillable, ", "), shellWord(im.context)))
+			give = "Or give one its whole value:"
+		}
+		// The keychain's command is for what is kept there; what is written in the file is changed there.
+		var hidden []string
+		for _, name := range asWritten {
+			if slices.Contains(im.hidden, name) {
+				hidden = append(hidden, name)
+			}
+		}
+		command := "coswitch edit " + shellWord(im.context)
+		switch {
+		case len(hidden) == 1:
+			command = "coswitch secret set " + hidden[0] + " -c " + shellWord(im.context)
+		case len(hidden) > 1:
+			command = "coswitch secret set NAME -c " + shellWord(im.context)
+		}
+		if len(hidden) > 0 || len(fillable) == 0 {
+			say(give)
+			fmt.Fprintln(a.stderr, "  "+command)
+		}
+	}
+	switch {
+	case create:
+		say("Switch to it with `coswitch use " + shellWord(im.context) + "`.")
+	case changed && im.context == a.state.Context:
+		say("This terminal gets them on the next `coswitch use " + shellWord(im.context) + "`.")
+	}
+	say(file + " still holds every value in plain text; delete it once nothing else reads it.")
+}
+
+// nearNames are the contexts a new name may be a slip for: it begins one, so `use` would have taken it
+// for that one, or it is one key away, two in a long name. Short names a key or two apart are often
+// meant, like web-eu and web-us.
+func nearNames(name string, names []string) []string {
+	typed := strings.ToLower(name)
+	slips := 1
+	if len([]rune(typed)) >= 12 {
+		slips = 2
+	}
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool {
+		have := strings.ToLower(n)
+		return !strings.HasPrefix(have, typed) && plugins.EditDistance(typed, have) > slips && !swapped(typed, have)
+	})
+}
+
+// swapped says whether two names differ only by two neighbours typed the wrong way round.
+func swapped(a, b string) bool {
+	x, y := []rune(a), []rune(b)
+	if len(x) != len(y) {
+		return false
+	}
+	i := 0
+	for i < len(x) && x[i] == y[i] {
+		i++
+	}
+	return i+1 < len(x) && x[i] == y[i+1] && x[i+1] == y[i] && slices.Equal(x[i+2:], y[i+2:])
+}
+
+func (a *app) askToCreate(path, name string, near []string) error {
+	what := "There is already a context named " + strconv.Quote(near[0]) + "."
+	if len(near) > 1 {
+		what = "There are already contexts named " + strings.Join(near, ", ") + "."
+	}
+	fmt.Fprintln(a.stderr, a.fit(what))
+	if ask(fmt.Sprintf("Create %q anyway? [y/N] ", name), false) {
+		return nil
+	}
+	fmt.Fprintln(a.stderr, "Cancelled; nothing was made or changed.")
+	into, target := "one of them, give its full name", "NAME"
+	if len(near) == 1 {
+		into, target = near[0], shellWord(near[0])
+	}
+	fmt.Fprintln(a.stderr, a.fit(fmt.Sprintf("To import into %s:", into)))
+	fmt.Fprintf(a.stderr, "  coswitch secret import %s -c %s\n", a.shellPath(path), target)
+	return exitError(2)
+}
+
+// An item can already belong to another context. A matching unreferenced item can be reused
+// after a previous import stored it but could not save the config.
+func importItem(store secret.Store, preferred, value string, used map[string]bool) (string, bool, error) {
+	for n, item := 2, preferred; ; n, item = n+1, preferred+"/"+strconv.Itoa(n) {
+		if used[item] {
+			continue
+		}
+		old, err := store.Get(item)
+		switch {
+		case errors.Is(err, secret.ErrNotFound):
+			return item, false, nil
+		case err != nil:
+			return "", false, fmt.Errorf("could not check %s in the %s; check that it is available and unlocked, then retry", item, store.Where())
+		case old == value:
+			return item, true, nil
+		}
+	}
+}
+
+// dotenvValue is what follows the = of a line: without its quotes, and without a comment, which is a #
+// after a space outside them.
+func dotenvValue(written string) string {
+	v := strings.TrimSpace(written)
+	if v != "" && (v[0] == '"' || v[0] == '\'') {
+		// The quote that closes is the first with nothing but a comment after it.
+		for i := 1; i < len(v); i++ {
+			after := v[i+1:]
+			rest := strings.TrimLeft(after, " \t")
+			if v[i] == v[0] && (rest == "" || rest != after && rest[0] == '#') {
+				return v[1:i]
+			}
+		}
+		return v
+	}
+	for i := 1; i < len(written); i++ {
+		if written[i] == '#' && (written[i-1] == ' ' || written[i-1] == '\t') {
+			return strings.TrimSpace(written[:i])
+		}
+	}
+	return v
+}
+
+// readDotenv reads NAME=value lines, with optional export, quotes and comments.
+func readDotenv(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var lines []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		lines = append(lines, strings.TrimSpace(sc.Text()))
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for i, line := range lines {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		k, v, ok := assignment(line)
+		if !ok {
+			return nil, fmt.Errorf("%s:%d: not NAME=value", path, i+1)
+		}
+		if goesOn(v, lines[i+1:]) {
+			return nil, &severalLines{path, i + 1, k}
+		}
+		out[k] = dotenvValue(v)
+	}
+	return out, nil
+}
+
+// assignment is the name and the written value of a NAME=value line.
+func assignment(line string) (name, value string, ok bool) {
+	name, value, ok = strings.Cut(strings.TrimPrefix(line, "export "), "=")
+	name = strings.TrimSpace(name)
+	return name, value, ok && plugins.IsVariable(name)
+}
+
+// goesOn says whether a value is closed on a later line: a quote opened and not closed, or a PEM block
+// begun. With nothing to close it, it is a value that happens to start that way.
+func goesOn(written string, after []string) bool {
+	v := strings.TrimSpace(written)
+	switch {
+	case strings.HasPrefix(v, "-----BEGIN") && !strings.Contains(v, "-----END"):
+		return slices.ContainsFunc(after, func(line string) bool { return strings.HasPrefix(line, "-----END") })
+	case v == "" || v[0] != '"' && v[0] != '\'' || dotenvValue(written) != v:
+		return false
+	}
+	for _, line := range after {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		end := dotenvValue(line)
+		closes := strings.HasSuffix(end, v[:1])
+		// The last line of base64 reads like an assignment of its padding.
+		if _, value, ok := assignment(line); ok && value != v[:1] && !strings.HasPrefix(value, "=") {
+			if closes {
+				return false // a line of its own, so the quote above was never closed
+			}
+			continue
+		}
+		if closes {
+			return true
+		}
+	}
+	return false
+}
+
+type severalLines struct {
+	path string
+	line int
+	name string
+}
+
+func (e *severalLines) Error() string {
+	return fmt.Sprintf("%s:%d: %s goes over several lines", e.path, e.line, e.name)
+}

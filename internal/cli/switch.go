@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -150,14 +151,20 @@ func (a *app) findContext(name string) (string, error) {
 	case 1:
 		return found[0], nil
 	case 0:
+		// Whoever has the file in front of them needs no other step. A name that could not be a
+		// context is not repeated in a command: NAME=value is often a password.
+		fromFile := ""
+		if config.CheckName(name) == nil && strings.IndexFunc(name, unicode.IsControl) < 0 {
+			fromFile = "\nfrom a .env file: `coswitch secret import .env -c " + shellWord(name) + "`"
+		}
 		if len(a.cfg.Order) == 0 {
-			return "", fmt.Errorf("there are no contexts yet; %s", a.firstContextHint())
+			return "", fmt.Errorf("there are no contexts yet; %s%s", a.firstContextHint(), fromFile)
 		}
 		hint := "; `coswitch list` shows them"
 		if s := plugins.Closest(name, a.cfg.Order); s != "" {
 			hint = ". Did you mean " + s + "?"
 		}
-		return "", fmt.Errorf("no context %q in %s%s\nto create it, run `coswitch` and press +, or run `coswitch edit`", name, a.short(a.cfg.Path), hint)
+		return "", fmt.Errorf("no context %q in %s%s\nto create it, run `coswitch` and press +, or run `coswitch edit`%s", name, a.short(a.cfg.Path), hint, fromFile)
 	}
 	return "", fmt.Errorf("%q could be %s; say which", name, strings.Join(found, ", "))
 }

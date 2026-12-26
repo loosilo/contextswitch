@@ -1,0 +1,115 @@
+# The same names can carry a user's tool and a setting from a newer coswitch.
+chmod 700 home/.config/coswitch/plugins/node
+chmod 700 home/bin/coswitch-python
+chmod 700 home/bin/coswitch-variables
+terminal zsh names.sh
+stdout '^== own exit=0 shop docs shop cards shop$'
+stdout '^== built-in exit=0 v22.3.0 shop 8080$'
+stdout '^coswitch: .* built-in uses versions.node for node\. Your plugin is .*plugins/node$'
+stdout '^coswitch: .* built-in uses env for variables\. Your plugin is .*coswitch-variables$'
+stdout '^coswitch: .* old-map uses kubernetes for kubectl\. Your plugin is .*plugins/kubectl.yaml$'
+stdout '^== old-map exit=0 shop unset$'
+stdout '^== taken exit=0 cards 8080$'
+stdout '^== explicit exit=0 local fixture$'
+stdout '^== saved exit=0 local review$'
+stdout '^== back local review$'
+stdout -count=3 'missing-cluster uses kubernetes for kubectl\. Your plugin is .*plugins/kubectl.yaml$'
+stdout -count=3 '^If your plugin defines context, write `kubectl.context` for that setting\.$'
+stdout -count=3 'no kube context "retired"'
+stdout '^== blocked exit=1 untouched$'
+stdout '^== preview exit=1$'
+stdout '^== run exit=1$'
+stdout '^coswitch: there is a terraform lane already; `coswitch plugin` lists them$'
+stdout '^coswitch: there is a gcloud lane already; `coswitch plugin` lists them$'
+stdout '^== original tools exit=0 staging p1 unset$'
+! exists home/.config/coswitch/plugins/terraform.yaml
+! exists home/.config/coswitch/plugins/gcloud.yaml
+! stdout 'did you mean (node|python|variables|kubectl)\?'
+
+-- names.sh --
+export PATH="$HOME/bin:$PATH" KUBECONFIG="$HOME/own-kube.yaml"
+coswitch use own
+echo "== own exit=$? $OWN_NODE $OWN_PYTHON $OWN_GO $OWN_VARIABLES $OWN_KUBE"
+coswitch use built-in
+echo "== built-in exit=$? $(node) $(awk '/^current-context:/ {print $2}' "${KUBECONFIG%%:*}") $PORT"
+coswitch take plugin:variables own
+echo "== taken exit=$? $OWN_VARIABLES $PORT"
+coswitch use old-map
+echo "== old-map exit=$? $(awk '/^current-context:/ {print $2}' "${KUBECONFIG%%:*}") ${OWN_KUBE-unset}"
+coswitch use explicit
+echo "== explicit exit=$? $OWN_KUBE $OWN_NODE"
+coswitch lane plugin:node review
+coswitch save saved --yes
+coswitch off
+coswitch use saved
+echo "== saved exit=$? $OWN_KUBE $OWN_NODE"
+coswitch use own
+coswitch back
+echo "== back $OWN_KUBE $OWN_NODE"
+export OWN_KUBE=untouched
+coswitch use missing-cluster
+echo "== blocked exit=$? $OWN_KUBE"
+coswitch show missing-cluster
+echo "== preview exit=$?"
+coswitch run missing-cluster -- true
+echo "== run exit=$?"
+coswitch plugin new terraform --sets MINE
+coswitch plugin new gcloud --sets MINE
+coswitch use original-tools
+echo "== original tools exit=$? $TF_WORKSPACE $CLOUDSDK_CORE_PROJECT ${MINE-unset}"
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  own:
+    node: {workspace: shop}
+    python: {workspace: docs}
+    go: {workspace: shop}
+    variables: {workspace: cards}
+    kubectl: {workspace: shop}
+  built-in:
+    node: "22"
+    kubectl: shop
+    variables: {PORT: '8080'}
+  old-map:
+    kubectl: {context: shop}
+  explicit:
+    kubectl.context: local
+    node.workspace: fixture
+  original-tools:
+    terraform: staging
+    gcloud: {project: p1}
+  missing-cluster:
+    kubectl: {workspace: null, context: retired}
+
+-- home/.config/coswitch/plugins/node --
+#!/bin/sh
+case $1 in
+  describe) printf 'workspace\tNode workspace\n' ;;
+  apply) printf 'OWN_NODE=%s\n' "$COSWITCH_WORKSPACE" ;;
+esac
+-- home/bin/coswitch-python --
+#!/bin/sh
+case $1 in
+  describe) printf 'workspace\tPython workspace\n' ;;
+  apply) printf 'OWN_PYTHON=%s\n' "$COSWITCH_WORKSPACE" ;;
+esac
+-- home/bin/coswitch-variables --
+#!/bin/sh
+case $1 in
+  describe) printf 'workspace\tVariables workspace\n' ;;
+  apply) printf 'OWN_VARIABLES=%s\n' "$COSWITCH_WORKSPACE" ;;
+esac
+-- home/.config/coswitch/plugins/go.yaml --
+keys:
+  workspace: {sets: OWN_GO}
+-- home/.config/coswitch/plugins/kubectl.yaml --
+keys:
+  workspace: {sets: OWN_KUBE}
+  context: {sets: OWN_KUBE}
+-- home/own-kube.yaml --
+apiVersion: v1
+kind: Config
+current-context: lab
+clusters: [{name: shop, cluster: {server: https://shop.example}}]
+users: [{name: u, user: {token: t}}]
+contexts: [{name: shop, context: {cluster: shop, user: u}}, {name: lab, context: {cluster: shop, user: u}}]

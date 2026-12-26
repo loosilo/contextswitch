@@ -145,6 +145,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		plan = a.planQuiet // a plugin asks: the settings are known without running it again, its variables are not
 	}
 	p, err := plan(f)
+	a.sayNameNotes(f, err != nil)
 	if err != nil {
 		return fmt.Errorf("this terminal is %s, but %v", describe(f), err)
 	}
@@ -290,6 +291,7 @@ func (a *app) printOutranked(p *plan, names, changed []string) {
 // showContext prints what switching to f would do, from this terminal, without doing it.
 func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	p, err := a.planHere(f)
+	a.sayNameNotes(f, err != nil)
 	if err != nil {
 		return err
 	}

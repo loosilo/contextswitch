@@ -48,8 +48,9 @@ type Config struct {
 	Exists   bool
 	Contexts map[string]*Context
 	Order    []string
-	Regions  []string // discover.regions
-	Sessions []string // discover.sessions
+	Notes    []NameNote // where a spelling shared with a user's plugin kept its old meaning
+	Regions  []string   // discover.regions
+	Sessions []string   // discover.sessions
 	// discover.offered: each account discover has shown, and its roles then. nil roles are an
 	// account an earlier discover recorded without roles: its roles are unknown and imported.
 	Offered map[string][]string
@@ -64,9 +65,11 @@ var Short = func(name string) string { return "" }
 // The cli package sets it too.
 var Unknown = func(name string) string { return "" }
 
-// Plugin is the plugin a name in a context stands for, k8s being kubernetes, "" for none. The cli package
-// sets it too.
-var Plugin = func(name string) string { return name }
+// Section is the plugin a map or a whole-section null belongs to. Nil keys means null.
+var Section = func(name string, keys, cleared []string) string { return name }
+
+// UserSource is the file for a name supplied by the user. The cli package sets it too.
+var UserSource = func(name string) string { return "" }
 
 // Replaced is told of each plain value that takes a secret's place, which is then hidden as the secret
 // was. The cli package sets it too.
@@ -75,8 +78,38 @@ var Replaced = func(key, value string) {}
 // Context keys that are not plugins.
 var contextKeys = map[string]bool{"description": true, "extends": true, "folder": true, "confirm": true, "expires": true}
 
-// IsContextKey says whether a name is a context's own key, which no plugin can have.
-func IsContextKey(name string) bool { return contextKeys[name] }
+// ReservedContextKey reports the context keys that were already reserved in 0.1.0.
+func ReservedContextKey(name string) bool {
+	switch name {
+	case "description", "extends", "folder", "confirm", "expires":
+		return true
+	}
+	return false
+}
+
+// ContextKeys lists the settings of a context itself.
+func ContextKeys() []string { return slices.Sorted(maps.Keys(contextKeys)) }
+
+func contextKey(name string) bool {
+	return contextKeys[name] && (ReservedContextKey(name) || UserSource(name) == "")
+}
+
+func sectionPlugin(name string, v *yaml.Node) string {
+	if v.Kind != yaml.MappingNode {
+		return Section(name, nil, nil)
+	}
+	keys := make([]string, 0, len(v.Content)/2)
+	var cleared []string
+	for i := 0; i < len(v.Content); i += 2 {
+		k, val := v.Content[i], v.Content[i+1]
+		if val.Tag == "!!null" {
+			cleared = append(cleared, k.Value)
+		} else {
+			keys = append(keys, k.Value)
+		}
+	}
+	return Section(name, keys, cleared)
+}
 
 // DefaultPath is $COSWITCH_CONFIG, or the config.yaml selected during init.
 func DefaultPath(home string) string {
@@ -215,7 +248,7 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 	}
 	for i := 0; i < len(v.Content); i += 2 {
 		pk, pv := v.Content[i], v.Content[i+1]
-		if contextKeys[pk.Value] {
+		if contextKey(pk.Value) {
 			if pv.Kind != yaml.ScalarNode {
 				return nil, c.errorf(pv, "%s.%s must be a single value", ctx.Name, pk.Value)
 			}
@@ -260,16 +293,18 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 			}
 			return nil
 		}
-		plugin := Plugin(pk.Value)
+		plugin := sectionPlugin(pk.Value, pv)
 		if pv.Kind == yaml.ScalarNode {
 			if pv.Tag == "!!null" && plugin != "" {
 				ctx.Cleared = append(ctx.Cleared, plugin+".")
+				c.noteSection(ctx, pk, pv, plugin)
 				continue
 			}
 			if full := Short(pk.Value); full != "" {
 				if err := put(full, pk, pv); err != nil {
 					return nil, err
 				}
+				c.noteSection(ctx, pk, pv, full)
 				continue
 			}
 		}
@@ -282,6 +317,7 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 		if plugin == "" {
 			plugin = pk.Value
 		}
+		c.noteSection(ctx, pk, pv, plugin)
 		for j := 0; j < len(pv.Content); j += 2 {
 			kk, kv := pv.Content[j], pv.Content[j+1]
 			if err := put(plugin+"."+kk.Value, kk, kv); err != nil {
@@ -290,6 +326,31 @@ func (c *Config) parseContext(k, v *yaml.Node) (*Context, error) {
 		}
 	}
 	return ctx, nil
+}
+
+func (c *Config) noteSection(ctx *Context, k, v *yaml.Node, chosen string) {
+	plugin, _, _ := strings.Cut(chosen, ".")
+	if from := UserSource(k.Value); from != "" && plugin != k.Value {
+		note := NameNote{Context: ctx.Name, Text: fmt.Sprintf("%s:%d: %s uses %s for %s. Your plugin is %s",
+			c.Path, k.Line, ctx.Name, chosen, k.Value, from),
+			Hint: fmt.Sprintf("Write `%s.KEY` using one of your plugin's keys to select its setting.", k.Value)}
+		for i := 0; v.Kind == yaml.MappingNode && i < len(v.Content); i += 2 {
+			if v.Content[i+1].Tag == "!!null" {
+				continue
+			}
+			key := v.Content[i].Value
+			note.Hint = fmt.Sprintf("If your plugin defines %s, write `%s.%s` for that setting.", key, k.Value, key)
+			break
+		}
+		c.Notes = append(c.Notes, note)
+	}
+}
+
+// NameNote describes one spelling that retained its built-in meaning.
+type NameNote struct {
+	Context string
+	Text    string
+	Hint    string
 }
 
 // Resolve returns a context merged with what it extends, and its settings.
@@ -378,6 +439,8 @@ func (c *Config) Set(context, full, value string) {
 	ctx := mapping(mapping(c.root(), "contexts", true), context, true)
 	section, key := c.settingAt(ctx, full)
 	setScalar(section, key, value, true)
+	plugin, _, _ := strings.Cut(full, ".")
+	keepSectionOwner(ctx, section, plugin)
 }
 
 // inherited are the names of the settings of a plugin that a context has from the one it extends, as the
@@ -417,10 +480,10 @@ func (c *Config) settingAt(ctx *yaml.Node, full string) (section *yaml.Node, key
 	var own *yaml.Node
 	for i := 0; i < len(ctx.Content); i += 2 {
 		k, v := ctx.Content[i], ctx.Content[i+1]
-		if contextKeys[k.Value] {
+		if contextKey(k.Value) {
 			continue
 		}
-		its := Plugin(k.Value) == plugin
+		its := sectionPlugin(k.Value, v) == plugin
 		if its && v.Kind == yaml.MappingNode && (own == nil || has(v, name)) { // env and variables can both be there
 			own = v
 		}
@@ -458,9 +521,12 @@ func (c *Config) settingAt(ctx *yaml.Node, full string) (section *yaml.Node, key
 	case Short(plugin):
 		return ctx, plugin
 	case Short(name):
-		if Plugin(name) == "" && (plugin == "env" || plugin == "versions") {
+		if !has(ctx, name) && Section(name, nil, nil) == "" && (plugin == "env" || plugin == "versions") {
 			return ctx, name
 		}
+	}
+	if UserSource(plugin) != "" && (has(ctx, plugin) || Section(plugin, []string{name}, nil) != plugin) {
+		return ctx, full // a one-key map would belong to a different plugin, or replace its setting
 	}
 	return mapping(ctx, plugin, true), name
 }
@@ -472,11 +538,15 @@ func (c *Config) Unset(context, full string) {
 	for i := 0; i < len(ctx.Content); i += 2 {
 		k, v := ctx.Content[i], ctx.Content[i+1]
 		switch {
-		case contextKeys[k.Value]:
+		case contextKey(k.Value):
 			continue
-		case v.Kind == yaml.MappingNode && Plugin(k.Value) == plugin:
+		case v.Kind == yaml.MappingNode && sectionPlugin(k.Value, v) == plugin:
 			remove(v, name)
 			if len(v.Content) > 0 {
+				if sectionPlugin(k.Value, v) != plugin {
+					qualifySection(ctx, i, plugin)
+					return
+				}
 				continue
 			}
 		case v.Kind != yaml.ScalarNode || Short(k.Value) != full:
@@ -484,6 +554,32 @@ func (c *Config) Unset(context, full string) {
 		}
 		remove(ctx, k.Value)
 		return
+	}
+}
+
+// qualifySection keeps a mapping with the user's plugin when an edit leaves only keys
+// that would now be read as a built-in setting, e.g. kubectl: {context: shop}.
+func qualifySection(ctx *yaml.Node, i int, plugin string) {
+	k, v := ctx.Content[i], ctx.Content[i+1]
+	items := v.Content
+	items[0].HeadComment = strings.TrimSpace(k.HeadComment + "\n" + items[0].HeadComment)
+	last := items[len(items)-1]
+	last.FootComment = strings.TrimSpace(v.LineComment + "\n" + v.FootComment + "\n" + last.FootComment)
+	for j := 0; j < len(items); j += 2 {
+		items[j].Value = plugin + "." + items[j].Value
+	}
+	ctx.Content = slices.Replace(ctx.Content, i, i+2, items...)
+}
+
+func keepSectionOwner(ctx, section *yaml.Node, plugin string) {
+	if section == ctx || UserSource(plugin) == "" || sectionPlugin(plugin, section) == plugin {
+		return
+	}
+	for i := 0; i < len(ctx.Content); i += 2 {
+		if ctx.Content[i+1] == section {
+			qualifySection(ctx, i, plugin)
+			return
+		}
 	}
 }
 
@@ -692,10 +788,11 @@ func remove(n *yaml.Node, key string) {
 func (c *Config) Clear(context, full string) {
 	ctx := mapping(mapping(c.root(), "contexts", true), context, true)
 	section, key := ctx, full
-	if plugin, name, setting := strings.Cut(full, "."); setting {
+	plugin, name, setting := strings.Cut(full, ".")
+	if setting {
 		others := slices.ContainsFunc(c.inherited(ctx, plugin), func(n string) bool { return n != name })
 		section, key = c.settingAt(ctx, full)
-		if section == ctx && Plugin(key) == plugin && others { // null on the plugin's name would leave them out too
+		if section == ctx && Section(key, nil, nil) == plugin && others { // null on the plugin's name would leave them out too
 			remove(ctx, key)
 			section, key = mapping(ctx, plugin, true), name
 		}
@@ -708,6 +805,7 @@ func (c *Config) Clear(context, full string) {
 			section.Content[i+1] = cleared
 		}
 	}
+	keepSectionOwner(ctx, section, plugin)
 }
 
 func null() *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"} }

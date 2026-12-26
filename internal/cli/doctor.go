@@ -99,6 +99,9 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		})
 	}
 	if contexts, err := config.Load(config.DefaultPath(a.home)); err == nil {
+		for _, note := range contexts.Notes {
+			checks = append(checks, func() (bool, string, string) { return true, a.shortValue(note.Text), "" })
+		}
 		read := *a
 		read.cfg = contexts
 		said := map[string]bool{} // once, not again for each context that extends it

@@ -6,6 +6,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"maps"
+	"math/rand/v2"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -674,11 +676,25 @@ func TestEditHidesASecretTypedIntoTheListOfTools(t *testing.T) {
 }
 
 func TestEditDrawsAPlainFolderAsItIsTypedAndWhenItIsFilledAgain(t *testing.T) {
-	for _, path := range []string{
+	paths := []string{
 		"~/data/estuary", "~/data/estuary2026", "~/projects/internationalisation", "~/Noor's shop", "~/données",
 		"~/work/client (old)", "~/Dropbox/R&D", "$HOME/data", "/usr/local/estuary2026",
-	} {
+		"~/work/lindgren-bikes", "~/Library/Application Support/Code/User", "/Users/ada/projects/2026-12-survey-final",
+		"~/backups/MacBookPro2019Backup", "~/dev/k8s/v1alpha1", "~/dev/EndToEndTests", "~/dev/S3BackupsV2",
+		"~/Documents/Invoices-Q3-2026", "~/.config/JetBrains/IntelliJIdea2026.1", "~/clients/McAllisterAndSons/OAuth2Proxy",
+		"~/Library/Mobile Documents/com~apple~CloudDocs/Survey", "~/projects/npm-packages-2026-backup", "~/site/locales/sk-SK",
+		// A Mac's temporary folder is named at random, and known by its shape, as what mktemp makes there is.
+		"/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/estuary",
+		"/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/tmp.Xa81kQpR",
+		"/tmp/estuary.oFCmG6Wx/survey.csv", "/tmp/tmp.aZ3kP9qLm2",
+	}
+	if runtime.GOOS == "darwin" {
+		// /private is a Mac's folder: elsewhere a path from there is none, and is asked about.
+		paths = append(paths, "/private/tmp/estuary.oFCmG6Wx/survey.csv")
+	}
+	for _, path := range paths {
 		m := newEditor(EditDraft{Name: "estuary"}, nil)
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 30}) // wide enough that no path here is cut
 		editKeys(m, "enter", "SURVEY_DATA=")
 		for _, c := range path {
 			editKeys(m, string(c))
@@ -778,5 +794,53 @@ func TestAnAddressIsSavedPlainAndNotDrawnHalfTyped(t *testing.T) {
 	editKeys(m, "enter", "MAIL_FROM=shop@bakery.example", "enter")
 	if m.mode == "secret" || m.draft.Changes["env.MAIL_FROM"] != "shop@bakery.example" {
 		t.Fatalf("mode %q, changes %v", m.mode, m.draft.Changes)
+	}
+}
+
+// A key that looks like a folder is a key: by its shape, or by a piece that reads as random. It is asked
+// about, under a name that says nothing.
+func TestAKeyThatLooksLikeAFolderIsAskedAbout(t *testing.T) {
+	for _, value := range []string{
+		// A shape.
+		"~/sk-live-abcDEF123456", "~/.keys/sk-proj-abcdefgh", "/usr/AKIAIOSFODNN7EXAMPLE", "./eyJhbGciOiJIUzI1NiJ9",
+		"$HOME/ghp_fixture123456",
+		// A piece that reads as random: letters alone, hex, base32, mixed.
+		"/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+		"/tmp/xT9qLm2Vb7Rk4Wp1Zc8N", "/tmp/e7a4c2df9650621d1a0096c52fd5f142", "~/JBSWY3DPEHPK3PXP2QZW",
+		"$HOME/keys/qzXvTrBnMkLpWsDf", "/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/xT9qLm2Vb7Rk4Wp1Zc8N",
+		// What mktemp appends is short: a longer piece after a dot, or a key before one, is still a key.
+		"/tmp/tmp.xT9qLm2Vb7Rk4Wp1Zc8N", "/tmp/xT9qLm2Vb7Rk4Wp1Zc8N.Xa81kQpR",
+	} {
+		if !holdsSecret("SURVEY_DATA", value) {
+			t.Errorf("%s is drawn", value)
+		}
+	}
+}
+
+// Made-up keys: base64 as AWS's secret keys are, which may begin with a slash, and tokens put in a folder.
+func TestFewRandomKeysPassForFoldersOrWords(t *testing.T) {
+	const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	random := rand.New(rand.NewPCG(1, 2))
+	for _, c := range []struct {
+		before, of string
+		n          int
+		most       float64 // of 20000
+	}{
+		{"/", letters + "+/", 39, 0.001}, {"/", letters + "+/", 31, 0.003}, {"~/", letters, 40, 0.001},
+		{"/tmp/", letters, 24, 0.01}, {"/tmp/", "0123456789abcdef", 32, 0},
+	} {
+		drawn := 0
+		for range 20000 {
+			value := []byte(c.before)
+			for range c.n {
+				value = append(value, c.of[random.IntN(len(c.of))])
+			}
+			if !holdsSecret("X", string(value)) {
+				drawn++
+			}
+		}
+		if share := float64(drawn) / 20000; share > c.most {
+			t.Errorf("%s and %d random characters: %.2f%% drawn", c.before, c.n, 100*share)
+		}
 	}
 }

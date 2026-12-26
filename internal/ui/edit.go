@@ -429,7 +429,7 @@ func (m *editor) stage(name, value string, secret bool) {
 
 // holdsSecret says whether what is typed for a variable may be a secret: it is then not drawn, and asked
 // about. Only what is plainly none is let through: by its name, and a value that reads as an address of the
-// web or of mail, words, a path or a number.
+// web or of mail, words, a path or a number, with no key in any piece of it.
 func holdsSecret(name, value string) bool {
 	if value == "" {
 		return false
@@ -444,7 +444,7 @@ func holdsSecret(name, value string) bool {
 			return true // DBPASS and MASTERKEY as well: to ask about a MONKEY costs one key
 		}
 	}
-	if plugins.LooksSecret(name) {
+	if plugins.LooksSecret(name) || holdsKey(value) {
 		return true
 	}
 	if isFolder(value) {
@@ -453,11 +453,61 @@ func holdsSecret(name, value string) bool {
 	if knownKey.MatchString(value) || !plainValue.MatchString(value) && !emailAddress(value) || mixedWord(value) {
 		return true
 	}
-	return slices.ContainsFunc(run.FindAllString(value, -1), func(s string) bool {
-		digits := strings.IndexFunc(s, unicode.IsDigit) >= 0
-		letters := strings.IndexFunc(s, unicode.IsLetter) >= 0
-		return len(s) >= 20 || len(s) >= 8 && digits && letters
-	})
+	return slices.ContainsFunc(run.FindAllString(value, -1), long)
+}
+
+// long says whether a run of letters and digits is too long, or too mixed, to be a word.
+func long(s string) bool {
+	return len(s) >= 20 || len(s) >= 8 && hasDigit(s) && strings.IndexFunc(s, unicode.IsLetter) >= 0
+}
+
+func hasDigit(s string) bool { return strings.IndexFunc(s, unicode.IsDigit) >= 0 }
+
+// holdsKey says whether any piece of a value has a key's shape or reads as random, in a folder or not: a
+// key may hold a slash, and begin with one.
+func holdsKey(value string) bool {
+	value = macTemp.ReplaceAllString(mktemp.ReplaceAllString(value, "${1}${2}"), "")
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == '/' || r == ' ' }) {
+		// The prefix alone is also how folders are named, like npm-cache or sk-SK.
+		if knownKey.MatchString(part) && (liveKey.MatchString(part) || slices.ContainsFunc(run.FindAllString(part, -1), long)) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(run.FindAllString(value, -1), random)
+}
+
+// random says whether a run of letters and digits reads as made by a machine: broken into many short
+// pieces, as w·Jalr·X·Utn·FEMI is, or long hexadecimal or base32. A name is a few words and a number.
+func random(s string) bool {
+	if len(s) < 8 {
+		return false
+	}
+	n := pieces(version.ReplaceAllString(s, "v"))
+	switch {
+	case n >= 5 && 3*n > len(s):
+		return true
+	case len(s) >= 32 && (s == strings.ToLower(s) || s == strings.ToUpper(s)):
+		return true
+	case len(s) < 16 || !hasDigit(s) || strings.IndexFunc(s, unicode.IsLetter) < 0:
+		return false
+	}
+	// Capitals, small letters and digits together need fewer pieces to tell.
+	mixed := strings.ToLower(s) != s && strings.ToUpper(s) != s
+	return hexadecimal.MatchString(s) || strings.ToUpper(s) == s || mixed && n >= 6 && 4*n > len(s)
+}
+
+// pieces counts the words and numbers of a run: MacBookPro2019 is Mac, Book, Pro and 2019.
+func pieces(s string) int {
+	r := []rune(s)
+	n := 1
+	for i := 1; i < len(r); i++ {
+		a, b := r[i-1], r[i]
+		if unicode.IsDigit(a) != unicode.IsDigit(b) || unicode.IsLower(a) && unicode.IsUpper(b) ||
+			unicode.IsUpper(a) && unicode.IsUpper(b) && i+1 < len(r) && unicode.IsLower(r[i+1]) {
+			n++
+		}
+	}
+	return n
 }
 
 // isFolder says whether a value is a path as a person writes one: from the home folder or this one,
@@ -507,6 +557,13 @@ var (
 	knownKey    = regexp.MustCompile(`^((sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf|whsec|pypi)[-_]|AKIA|ASIA|eyJ)`)
 	plainValue  = regexp.MustCompile(`^((https?|wss?):/{0,2}|(https?|wss?)://[\w.-]*(:\d{0,5})?(/[\w./-]*)?|[\w ./~,+-]*|[\w.-]+:\d{0,5}(/[\w./-]*)?)$`)
 	run         = regexp.MustCompile(`[A-Za-z0-9]+`)
+	liveKey     = regexp.MustCompile(`^(sk|pk|rk)[-_](live|test|proj|ant|svcacct)[-_]`)
+	version     = regexp.MustCompile(`[vV][0-9]{1,2}$`) // one word at the end of a name, as in BackupsV2
+	hexadecimal = regexp.MustCompile(`^([0-9a-f]+|[0-9A-F]+)$`)
+	// A Mac's temporary folder, whole or as far as it is typed: its name is random and no key.
+	macTemp = regexp.MustCompile(`^(/private)?/var/folders/[0-9a-z_+]{2}/([0-9a-z_+]{30}/[TC0](/|$)|[0-9a-z_+]{0,30}(/[TC0]?)?$)`)
+	// What mktemp puts after the dot of a name there, as in tmp.Xa81kQpR: too short to be a key.
+	mktemp = regexp.MustCompile(`^((?:/private)?(?:/tmp|/var/folders/[0-9a-z_+]{2}/[0-9a-z_+]{30}/T)/[\w-]+\.)[0-9A-Za-z]{0,10}(/|$)`)
 )
 
 func (m *editor) typeKey(msg tea.KeyPressMsg) {

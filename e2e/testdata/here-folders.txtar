@@ -1,0 +1,23 @@
+# In the form, a folder is drawn as it is typed and saved in the file. A key that looks like one is
+# drawn as dots and asked about.
+terminal -tty zsh form.sh 'new context' '=+' 'What do you call it?' 'estuary' 'enter fill' '={enter}' 'Which variable?' '=SURVEY_DATA=~/data/estuary{enter}BIKES=~/work/lindgren-bikes{enter}EDITOR_DIR=~/Library/Application Support/Code/User{enter}FINAL=/Users/ada/projects/2026-12-survey-final{enter}WORK_TMP=/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/tmp.Xa81kQpR{enter}{down}{enter}'
+stdout '^== rc=0 context=estuary$'
+! stdout '••|Keep this value secret'
+grep '^    SURVEY_DATA: ~/data/estuary$' home/.config/coswitch/config.yaml
+grep '^    BIKES: ~/work/lindgren-bikes$' home/.config/coswitch/config.yaml
+grep '^    EDITOR_DIR: ~/Library/Application Support/Code/User$' home/.config/coswitch/config.yaml
+grep '^    FINAL: /Users/ada/projects/2026-12-survey-final$' home/.config/coswitch/config.yaml
+grep '^    WORK_TMP: /var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/tmp.Xa81kQpR$' home/.config/coswitch/config.yaml
+
+# Asked, then left out: nothing is kept, so this needs no keychain.
+cp home/.config/coswitch/config.yaml before.yaml
+terminal -tty zsh key.sh 'new' '=+' 'What do you call it?' 'other' 'enter fill' '={enter}' 'Which variable?' '=SIGNING=/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY{enter}' 'Keep this value secret?' '={esc}' 'enter next' '={esc}' 'enter fill' '={esc}' 'new' '=q'
+stdout 'SIGNING=••••'
+! stdout 'bPxRfiCY'
+cmp home/.config/coswitch/config.yaml before.yaml
+
+-- form.sh --
+coswitch; rc=$?
+echo; echo "== rc=$rc context=$COSWITCH_CONTEXT"
+-- key.sh --
+coswitch; true

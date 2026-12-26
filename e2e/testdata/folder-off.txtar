@@ -30,6 +30,10 @@ stdout '^== below '$WORK'/home/work/bikes/repairs$'
 terminal bash older.sh
 stdout '^== back shop '$WORK'/home/work/inbox$'
 stdout '^== off off '$WORK'/home/work/inbox$'
+# After a round trip, a switch from below where it began starts from there.
+terminal bash after-round.sh
+stdout '^== off shop '$WORK'/home$'
+stdout '^== off off '$WORK'/home/work/notes$'
 terminal bash broken.sh
 stdout '^== set '$WORK'/home/work/bakery$'
 stdout '^== off off '$WORK'/home/work/inbox gone$'
@@ -102,6 +106,18 @@ coswitch use bikes >/dev/null 2>&1
 cd repairs
 coswitch off
 echo "== below $PWD"
+
+-- after-round.sh --
+set -e
+cd ~
+coswitch use shop >/dev/null 2>&1
+coswitch use bakery >/dev/null 2>&1
+coswitch back >/dev/null 2>&1
+echo "== off $COSWITCH_CONTEXT $PWD"
+cd ~/work/notes
+coswitch use bikes >/dev/null 2>&1
+coswitch off >/dev/null 2>&1
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD"
 
 -- older.sh --
 set -e

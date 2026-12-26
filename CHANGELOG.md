@@ -35,6 +35,9 @@ Every release of coswitch, newest first. The format follows
 - `coswitch back` and `coswitch off` take you back to the folder you were in, not only the settings, so
   your next commit no longer lands in the other project. If you have since gone somewhere else, you
   stay there and they say so. An expiry never moves you, and says when you are left in another folder.
+- A `coswitch use` of the context you are already on is no longer a step for `coswitch back` when it
+  changes and moves nothing, so one `back` returns you to the context before it. An expiry returns you
+  there too, also after a `use` that only took you back to the context's folder.
 - In the context form, what you type after a variable starts the next one, in the list of tools too, instead
   of going nowhere.
 - Folders such as `~/data/estuary2026` or `~/Noor's shop` are no longer drawn as dots and asked about as

@@ -108,8 +108,15 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", a.reg.Said(k), v))
 		changed = append(changed, a.reg.Said(k)+"="+v)
 	}
-	footer := a.expiryNote(name, describe(a.state.Frame))
-	o := switchOpts{push: true, enter: true, header: lines, footer: footer, report: report}
+	// A use that changes nothing is no step for `coswitch back`. switchTo makes it one if it moves the
+	// terminal to the context's folder.
+	push := !a.state.Frame.SameSelection(f)
+	before := a.state.Frame
+	if h := pastSteps(a.state.Back, f); before.SameSelection(f) && len(h) > 0 {
+		before = h[len(h)-1]
+	}
+	footer := a.expiryNote(name, describe(before))
+	o := switchOpts{push: push, enter: true, header: lines, footer: footer, report: report}
 	if name != "" {
 		// The same list Here prints; with no context there are only the lines above.
 		o.title = "Switched to " + name
@@ -134,6 +141,15 @@ func (a *app) expiryNote(name, before string) []string {
 		return []string{a.fit(fmt.Sprintf("%s expires in %s; this terminal then goes back to %s.", name, human(ctx.Expires), before))}
 	}
 	return nil
+}
+
+// pastSteps is the history without its newest steps onto what f is on: where an expiry of f goes back
+// to. A use that only moved the terminal is such a step, for `coswitch back`.
+func pastSteps(history []terminal.Frame, f terminal.Frame) []terminal.Frame {
+	for len(history) > 0 && history[len(history)-1].SameSelection(f) {
+		history = history[:len(history)-1]
+	}
+	return history
 }
 
 // findContext accepts a context's name or a unique prefix of it.
@@ -647,6 +663,9 @@ to the folder you left. If you have gone elsewhere since, you stay there.`,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cur := a.state.Frame
+			if expired {
+				a.state.Back = pastSteps(a.state.Back, cur)
+			}
 			if !a.state.Pop() {
 				if expired {
 					return a.off([]string{cur.Context + " expired; nothing came before it, so coswitch is off in this terminal."}, true)

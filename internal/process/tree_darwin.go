@@ -21,6 +21,24 @@ func processes() map[int]int {
 	return out
 }
 
+// States of a process in sys/proc.h.
+const (
+	stopped = 4 // SSTOP
+	zombie  = 5 // SZOMB
+)
+
+// gone says whether a process has ended, also while the one that started it has not asked how.
+func gone(pid int) bool {
+	p, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err != nil || p.Proc.P_stat == zombie
+}
+
+// still says whether a process is held, or has ended.
+func still(pid int) bool {
+	p, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err != nil || p.Proc.P_stat == stopped || p.Proc.P_stat == zombie
+}
+
 // started is the file of the program a process runs, its arguments and its environment, as they were when it
 // started; nothing when nobody can say.
 func started(pid int) (file string, args, env []string) {
@@ -39,6 +57,12 @@ func started(pid int) (file string, args, env []string) {
 func arguments(pid int) string {
 	_, args, _ := started(pid)
 	return strings.Join(args, "\x00")
+}
+
+// environment is that of a process when it started, nothing when nobody can say.
+func environment(pid int) []string {
+	_, _, env := started(pid)
+	return env
 }
 
 // program is the file a process runs. The path it was started with may be relative to a folder nobody knows by

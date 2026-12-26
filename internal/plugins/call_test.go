@@ -77,7 +77,7 @@ func TestNobodyLooksOnceThePluginHasEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := make(chan bool, 1)
-	go func() { stopped <- endless(cmd.Process, nil) }()
+	go func() { stopped <- endless(cmd, nil) }()
 	select {
 	case yes := <-stopped:
 		if yes {
@@ -85,6 +85,31 @@ func TestNobodyLooksOnceThePluginHasEnded(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("it still looks at a plugin that has ended")
+	}
+}
+
+// What a stop finds late is the plugin's only when its environment says so.
+func TestOnlyWhatACallStartedIsWithinIt(t *testing.T) {
+	is := func(by int, asked string) string {
+		return callVar + "=" + call{By: by, Deep: 1, Plugin: "p", Asked: asked}.variable()
+	}
+	own, ended := is(7, "check"), []int{20, 21}
+	for name, c := range map[string]struct {
+		env  []string
+		want bool
+	}{
+		"of this call": {[]string{"A=b", own}, true},
+		"of a call a coswitch ended with it made": {[]string{is(21, "describe")}, true},
+		"of another call of this coswitch":        {[]string{is(7, "apply")}, false},
+		"of another coswitch":                     {[]string{is(8, "check")}, false},
+		"of none":                                 {[]string{"A=b"}, false},
+		"not told":                                {nil, false},
+		"of a call that is over":                  {[]string{callVar + "=" + call{Deep: 1}.variable()}, false},
+		"not coswitch's":                          {[]string{callVar + "=1"}, false},
+	} {
+		if got := within(c.env, own, ended); got != c.want {
+			t.Errorf("a program %s: %v, want %v", name, got, c.want)
+		}
 	}
 }
 

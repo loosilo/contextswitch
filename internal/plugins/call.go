@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -152,7 +153,7 @@ func answer(cmd *exec.Cmd, plugin string) ([]byte, error) {
 		return nil, err
 	}
 	done, ended := make(chan struct{}), make(chan bool)
-	go func() { ended <- endless(cmd.Process, done) }()
+	go func() { ended <- endless(cmd, done) }()
 	err := cmd.Wait()
 	close(done)
 	if <-ended {
@@ -174,13 +175,37 @@ func answer(cmd *exec.Cmd, plugin string) ([]byte, error) {
 // reason to start two.
 const tooDeep = 5
 
+// stopCall ends the command that startCall was told of, with all it started. What is found late is its own when it
+// has the variable of this very call, or of one that a coswitch ended with it made. Others have none, or another:
+// those, say, that the script which called coswitch starts meanwhile.
+func stopCall(cmd *exec.Cmd) {
+	var own string
+	for _, v := range cmd.Env {
+		if strings.HasPrefix(v, callVar+"=") {
+			own = v // the last one counts
+		}
+	}
+	process.Stop(cmd.Process.Pid, func(env []string, ended []int) bool { return within(env, own, ended) })
+}
+
+// within says whether env is that of a program in the call own, or in one that any of the processes in by made.
+func within(env []string, own string, by []int) bool {
+	for _, v := range env {
+		if value, ok := strings.CutPrefix(v, callVar+"="); ok {
+			var c call
+			return v == own || json.Unmarshal([]byte(value), &c) == nil && slices.Contains(by, c.By)
+		}
+	}
+	return false
+}
+
 // endless waits for done, and looks now and then whether plugin goes on without end: an older coswitch in it
 // runs the plugin again. If so it stops the plugin with all it has started. Only coswitch counts, whatever it was
 // told to do, since any other program may go as deep as it likes: make, or a script that walks folders. The plugin
 // may take its time, to sign in, say, and go on without end only then, so the looks never get far apart. Once it
 // has ended there is nothing to look at, even when what it left behind keeps its output open, and its number may be
 // another's.
-func endless(plugin *os.Process, done <-chan struct{}) bool {
+func endless(plugin *exec.Cmd, done <-chan struct{}) bool {
 	known := map[string]bool{} // whether a file is coswitch: reading a large one takes a while
 	isOne := func(file, args string) bool {
 		if yes, ok := known[file]; ok {
@@ -205,11 +230,11 @@ func endless(plugin *os.Process, done <-chan struct{}) bool {
 			return false
 		case <-time.After(wait):
 		}
-		if plugin.Signal(syscall.Signal(0)) != nil {
+		if plugin.Process.Signal(syscall.Signal(0)) != nil {
 			return false
 		}
-		if process.Nested(plugin.Pid, tooDeep, isOne) {
-			process.Stop(plugin.Pid)
+		if process.Nested(plugin.Process.Pid, tooDeep, isOne) {
+			stopCall(plugin)
 			return true
 		}
 	}

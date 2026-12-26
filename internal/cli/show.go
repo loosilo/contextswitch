@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -124,7 +125,11 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		fmt.Fprintln(a.stderr, "This terminal has no context. `coswitch use NAME` switches it; `coswitch list` shows the contexts.")
 		return nil
 	}
-	p, err := a.planHere(f)
+	plan := a.planHere
+	if plugins.CannotSwitch() != nil && !verbose {
+		plan = a.planQuiet // a plugin asks: the settings are known without running it again, its variables are not
+	}
+	p, err := plan(f)
 	if err != nil {
 		return fmt.Errorf("this terminal is %s, but %v", describe(f), err)
 	}
@@ -314,10 +319,13 @@ func (a *app) listKeys() error {
 	}
 	head := "Settings, and their values in this terminal (" + describe(a.state.Frame) + ")."
 	fmt.Fprintln(a.stderr, head+" Change one with `coswitch set key=value`.")
+	var unasked error
 	for _, pl := range a.reg.List {
 		fmt.Fprintf(a.stderr, "\n%s  %s\n", a.paint("1", pl.Name()), a.dim(pl.About()))
 		var rows [][2]string
-		for _, k := range pl.Keys() {
+		keys := pl.Keys()
+		unasked = cmp.Or(unasked, a.reg.Unasked(config.Settings{pl.Name(): ""}))
+		for _, k := range keys {
 			if k.Name == plugins.AnyName {
 				var have []string
 				if p != nil {
@@ -346,7 +354,7 @@ func (a *app) listKeys() error {
 		a.columns(rows)
 	}
 	fmt.Fprintln(a.stderr, "\n* changed in this terminal. In values, ${git.email} is another setting and ${HOME} a variable.")
-	return nil
+	return unasked
 }
 
 func (a *app) listCmd() *cobra.Command {
@@ -367,6 +375,9 @@ func (a *app) listCmd() *cobra.Command {
 				var out []map[string]any
 				for _, n := range a.cfg.Order {
 					ctx, s, _ := a.cfg.Resolve(n)
+					if err := a.reg.Unasked(s); err != nil {
+						return inContext(n, err)
+					}
 					shown := config.Settings{}
 					for k := range s {
 						shown[k] = a.shown(s, k)

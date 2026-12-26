@@ -1,0 +1,96 @@
+package plugins
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// applied is what the script `mine` in the plugins folder, with this body, sets. The body starts at most six
+// scripts, one inside the other, and each ends by itself.
+func applied(t *testing.T, body string) *Effect {
+	t.Helper()
+	dir, home := t.TempDir(), t.TempDir()
+	stop := "#!/bin/sh\nDEPTH=$((${DEPTH:-0}+1)); export DEPTH\n[ $DEPTH -gt 6 ] && exit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "mine"), []byte(stop+body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin:"+os.Getenv("PATH"))
+	out := &Effect{}
+	for _, p := range FindUser(dir) {
+		if p.Name() == "mine" {
+			if err := p.Apply(&Input{Settings: map[string]string{"mine.value": "x"}}, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return out
+}
+
+// `aws-vault exec NAME -- env` prints all the variables there are, coswitch's own among them.
+func TestAPluginMayPrintItsWholeEnvironment(t *testing.T) {
+	for _, kv := range os.Environ() { // the machine's own that no plugin may set: http_proxy, say
+		if name, _, _ := strings.Cut(kv, "="); !IsVariable(name) {
+			t.Setenv(name, "")
+			os.Unsetenv(name)
+		}
+	}
+	out := applied(t, "MINE=set exec env")
+	if v := variable(out, "MINE"); v != "set" {
+		t.Errorf("MINE = %q, want set", v)
+	}
+}
+
+// A script may go as deep as it likes, by itself or through another program: it ends.
+func TestAPluginThatGoesDeepIsNotStopped(t *testing.T) {
+	const end = `[ "$1" = apply ] || exit 0
+[ $DEPTH -eq 6 ] && sleep 1 && echo MINE=deep && exit
+`
+	for name, body := range map[string]string{
+		"itself":          end + `"$0" apply; exit`,
+		"through another": end + `sh -c '"$0" apply; exit' "$0"`,
+		"make": `[ "$1" = apply ] || exit 0
+printf 'all:\n\t@if [ $(MAKELEVEL) -eq 5 ]; then sleep 1; else $(MAKE); fi\n' > "$HOME/Makefile"
+cd "$HOME" && make >/dev/null && echo MINE=deep`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := exec.LookPath("make"); err != nil && name == "make" {
+				t.Skip("no make here")
+			}
+			if v := variable(applied(t, body), "MINE"); v != "deep" {
+				t.Errorf("MINE = %q, want deep", v)
+			}
+		})
+	}
+}
+
+// What a plugin left running may keep its output open for long. The plugin's number may be another's by then.
+func TestNobodyLooksOnceThePluginHasEnded(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan bool, 1)
+	go func() { stopped <- endless(cmd.Process, nil) }()
+	select {
+	case yes := <-stopped:
+		if yes {
+			t.Error("it stopped a plugin that had ended")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("it still looks at a plugin that has ended")
+	}
+}
+
+func variable(out *Effect, name string) string {
+	for _, v := range out.Vars {
+		if v.Name == name && v.Value != nil {
+			return *v.Value
+		}
+	}
+	return ""
+}

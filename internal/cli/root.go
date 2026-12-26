@@ -49,6 +49,7 @@ type app struct {
 }
 
 func newApp() (*app, error) {
+	plugins.EnterCall()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -164,6 +165,11 @@ func Main(args []string) int {
 		root := a.commands()
 		root.SetArgs(args)
 		err = root.Execute()
+		for _, why := range a.reg.Stopped() { // it slows every command, those that need nothing of it too
+			if err == nil || !strings.Contains(err.Error(), why.Error()) {
+				fmt.Fprintln(os.Stderr, "coswitch: "+a.shortValue(why.Error()))
+			}
+		}
 	}
 	var exit exitError
 	switch {
@@ -358,6 +364,9 @@ compinit:
 // its line yet, and adding that line a second time by hand would put it there twice. A script never
 // reads it: run is what works there.
 func (a *app) needShell() error {
+	if err := plugins.CannotSwitch(); err != nil {
+		return err
+	}
 	return fmt.Errorf("%w\nin a script, use `coswitch run CONTEXT -- COMMAND`: it needs no shell function", a.loadShell())
 }
 
@@ -385,8 +394,9 @@ func (a *app) loadShell() error {
 	return fmt.Errorf("%s%s has no coswitch line: run `coswitch init`, then open a new terminal", msg, a.short(rc))
 }
 
-// inShell says whether coswitch runs through its shell function.
-func inShell() bool { return os.Getenv("COSWITCH_SHELL") != "" }
+// inShell says whether coswitch runs through its shell function. What a plugin calls does not, though it
+// inherits the variable.
+func inShell() bool { return os.Getenv("COSWITCH_SHELL") != "" && plugins.CannotSwitch() == nil }
 
 // shellCode is where the shell function reads code from, or nil when coswitch was run without it.
 func shellCode() *os.File {

@@ -1,0 +1,40 @@
+# What a plugin's apply starts and leaves open is no part of the call once that is over: coswitch switches in
+# it as in any terminal, also while the coswitch that made the call still runs.
+env TERMINAL_TIMEOUT=20s
+terminal zsh over.sh
+cmp stdout over.out
+
+-- over.sh --
+chmod +x ~/.config/coswitch/plugins/leaves
+coswitch use b 2>/dev/null
+echo "in $LEFT"
+until [ -s ~/left ]; do sleep 0.1; done; cat ~/left; rm ~/left
+coswitch run b -- sh -c 'until [ -s ~/left ]; do sleep 0.1; done; cat ~/left'
+-- over.out --
+in b
+Switched to a
+  A          1
+A=1
+Switched to a
+  A          1
+  leaves     not set  was b
+A=1
+-- home/left.sh --
+# A shell that opens during the call and is used after it.
+sleep 1
+{ coswitch use a 2>&1 && echo "A=$A"; } > "$HOME/left.part"
+mv "$HOME/left.part" "$HOME/left"
+-- home/.config/coswitch/plugins/leaves --
+#!/bin/sh
+D=${DEPTH:-0}; D=$((D+1)); export DEPTH=$D
+[ $D -ge 6 ] && exit 1
+case $1 in
+describe) printf 'value\tx\n' ;;
+apply)
+	zsh -fc 'eval "$(coswitch init zsh)"; . "$HOME/left.sh"' < /dev/null > /dev/null 2>&1 &
+	echo "LEFT=$COSWITCH_VALUE" ;;
+esac
+-- home/.config/coswitch/config.yaml --
+contexts:
+  a: {A: "1"}
+  b: {leaves: b}

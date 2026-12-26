@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -106,6 +107,9 @@ func (r *Registry) Main(p Plugin) string {
 		if keys := theirs.Keys(); len(keys) > 0 {
 			return keys[0].Name
 		}
+		if theirs.unasked != nil {
+			return toolName // Unasked tells the context that uses it
+		}
 	}
 	return r.Part(p).Main
 }
@@ -181,6 +185,28 @@ func (r *Registry) Leaks(full, value string) bool {
 	plugin, name, _ := strings.Cut(full, ".")
 	e, theirs := r.byName[plugin].(*External)
 	return theirs && value != "" && e.leaks(name, value)
+}
+
+// Unasked is why the keys of a script that settings in s are for are not known, nil when none is missing.
+func (r *Registry) Unasked(s map[string]string) error {
+	for _, full := range slices.Sorted(maps.Keys(s)) {
+		plugin, _, _ := strings.Cut(full, ".")
+		if e, theirs := r.byName[plugin].(*External); theirs && e.unasked != nil {
+			return e.unasked
+		}
+	}
+	return nil
+}
+
+// Stopped is why plugins that were asked for their keys had to be stopped, whether a context uses them or not.
+func (r *Registry) Stopped() (why []error) {
+	for _, p := range r.List {
+		var s stopped
+		if e, theirs := p.(*External); theirs && errors.As(e.unasked, &s) {
+			why = append(why, s)
+		}
+	}
+	return why
 }
 
 // Learn runs the scripts whose settings are in s, so that Leaks can tell.
@@ -384,7 +410,11 @@ func hasKey(p Plugin, key string) bool {
 	if _, broken := p.(*Broken); broken {
 		return true // the context that uses it is told what is wrong
 	}
-	for _, k := range p.Keys() {
+	keys := p.Keys()
+	if theirs, ok := p.(*External); ok && theirs.unasked != nil {
+		return true // so is this one
+	}
+	for _, k := range keys {
 		if k.Name == key || (k.Name == AnyName && IsVariable(key)) {
 			return true
 		}

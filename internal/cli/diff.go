@@ -36,6 +36,9 @@ read; what differs is which keychain item each context names.`,
 				if err != nil {
 					return err
 				}
+				if err := a.reg.Unasked(raw); err != nil {
+					return inContext(name, err)
+				}
 				a.learn(raw)
 				names[i], settings[i], own[0][i] = name, raw, ctx.Folder
 				if ctx.Confirm {

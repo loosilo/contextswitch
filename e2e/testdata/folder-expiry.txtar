@@ -1,0 +1,52 @@
+# An expiry moves nobody, since nobody asked at that moment. It says where the terminal is when that is
+# not the folder of the context it goes back to, and off can still return from there.
+terminal zsh other.sh
+stdout '^bikes expired; back to bakery\.$'
+stdout '^  folder stays ~/work/bikes, not bakery''s ~/work/bakery$'
+stdout '^== expired bakery '$WORK'/home/work/bikes bakery$'
+! stdout '^  ~ cd '
+stdout '^== off '$WORK'/home/work/inbox$'
+# Nothing came before with a folder of its own.
+terminal bash first.sh
+stdout '^  folder stays ~/work/bikes$'
+stdout '^== expired off '$WORK'/home/work/bikes$'
+# Already in the folder of the context it goes back to.
+terminal zsh there.sh
+stdout '^== expired bakery '$WORK'/home/work/bakery$'
+! stdout 'folder stays'
+
+-- other.sh --
+set -e
+cd ~/work/inbox
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+COSWITCH_EXPIRES=1
+_coswitch_expire
+echo "== expired $COSWITCH_CONTEXT $PWD $SHOP"
+coswitch off >/dev/null 2>&1
+echo "== off $PWD"
+
+-- first.sh --
+set -e
+cd ~/work/inbox
+coswitch use bikes >/dev/null 2>&1
+COSWITCH_EXPIRES=1
+_coswitch_expire
+echo "== expired ${COSWITCH_CONTEXT:-off} $PWD"
+
+-- there.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+cd ~/work/bakery
+COSWITCH_EXPIRES=1
+_coswitch_expire
+echo "== expired $COSWITCH_CONTEXT $PWD"
+
+-- home/work/inbox/.keep --
+-- home/work/bakery/.keep --
+-- home/work/bikes/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery: {folder: ~/work/bakery, SHOP: bakery}
+  bikes: {folder: ~/work/bikes, SHOP: bikes, expires: 1h}

@@ -115,12 +115,22 @@ func (a *app) printChanges(p *plan, changes []terminal.Change, files []fileChang
 		if p.cd.was != "" {
 			line += " (was " + a.short(p.cd.was) + ")"
 		}
-		rows = append(rows, [2]string{line, "folder of " + p.cd.of})
+		var from string
+		if p.cd.of != "" {
+			from = "folder of " + p.cd.of
+		}
+		rows = append(rows, [2]string{line, from})
 	}
 	if len(rows) == 0 {
 		fmt.Fprintln(a.stderr, "  No variable or file changed.")
 	}
 	a.columns(rows)
+	if note := p.folderNote; note != "" {
+		if a.width > 2 {
+			note = strings.ReplaceAll(wrapWords(note, a.width-2), "\n", "\n  ")
+		}
+		fmt.Fprintln(a.stderr, "  "+note)
+	}
 	for _, why := range missing(p, changes) {
 		fmt.Fprintln(a.stderr, "  note: "+why)
 	}

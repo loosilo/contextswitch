@@ -34,6 +34,13 @@ type Frame struct {
 	At      int64             `json:"t,omitempty"`
 	Expires int64             `json:"x,omitempty"`
 	Guarded bool              `json:"g,omitempty"`
+	Moved   *Move             `json:"d,omitempty"` // the folder move made with this frame, for `coswitch back`
+}
+
+// Move is coswitch taking the terminal from one folder to another.
+type Move struct {
+	From string `json:"f"`
+	To   string `json:"t"`
 }
 
 func (f Frame) Empty() bool { return f.Context == "" && len(f.Set) == 0 && len(f.Lanes) == 0 }
@@ -60,6 +67,7 @@ type State struct {
 	Applied map[string]string  `json:"a,omitempty"` // what coswitch set, for drift; secrets hashed
 	Path    []string           `json:"p,omitempty"` // directories coswitch put first on PATH
 	Hidden  []bool             `json:"h,omitempty"` // which of Path must not be shown; nil: none
+	Folder  *Move              `json:"f,omitempty"` // from before the first move to the last one, for `coswitch off`
 }
 
 // Dir is a directory to put first on PATH.

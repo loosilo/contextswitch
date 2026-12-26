@@ -451,7 +451,7 @@ func TestSSHStopsWhereSSHStopsIncluding(t *testing.T) {
 // The note names the config ssh was given, whichever of the included files is one too deep.
 func TestSSHNamesTheConfigThatIncludesTooDeep(t *testing.T) {
 	h := newSSHHome(t)
-	loop := "/etc/.." + h.path("loop") // the same file, by a path that starts in /etc
+	loop := "/etc/../.." + h.path("loop") // the same file, by a path that starts in /etc
 	h.write(h.path("loop"), "Include "+loop+"\n")
 	h.write(h.path("config"), "Include "+loop+"\n")
 	if notes := h.copyConfig(); len(notes) != 1 || notes[0] != "ssh refuses ~/.ssh/config: too many recursive includes" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,8 +93,11 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 	for _, problem := range a.reg.Problems {
 		checks = append(checks, func() (bool, string, string) {
 			fix := "${EDITOR:-vi} " + terminal.Quote(problem.Path)
-			if problem.Rename {
+			switch {
+			case problem.Rename:
 				fix = ""
+			case errors.Is(problem.Err, fs.ErrPermission):
+				fix = "chmod +r " + terminal.Quote(problem.Path)
 			}
 			return false, "plugin " + a.shortValue(problem.Error()), fix
 		})

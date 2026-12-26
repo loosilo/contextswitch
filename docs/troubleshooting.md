@@ -101,6 +101,9 @@ not read: ~/.config/coswitch/plugins/fly.yaml: line 1: no plugin file has "set"
 `coswitch plugin` and `coswitch doctor` say this of a file in your plugins folder. Only the contexts that use
 that plugin stop working. Fix the line it names; [Your own tools](your-own-tools.md) lists what a file can say.
 
+`cannot be read, so it is not run` is about a program that may be run and not read. It could be a copy of
+coswitch, which would call itself over and over, so it is not asked what it is. `chmod +r` it.
+
 `a context has a meaning for node already; rename the file` is about its name: that word is taken. Rename the file, and the
 key in the contexts that used it.
 

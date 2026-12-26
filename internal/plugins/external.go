@@ -2,12 +2,15 @@ package plugins
 
 import (
 	"bytes"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -16,7 +19,7 @@ import (
 )
 
 // External is a plugin the user wrote: an executable in ~/.config/coswitch/plugins, or coswitch-<name>
-// on PATH. It is asked three things:
+// on PATH, that can be read and is not a copy of coswitch. It is asked three things:
 //
 //	<plugin> describe   prints one line per key: the key, a tab, what it does (optional)
 //	<plugin> apply      gets its settings as COSWITCH_<KEY> variables and prints NAME=value lines
@@ -161,11 +164,19 @@ func globQuote(dir string) string {
 
 // findExternal lists the executables in dir, then coswitch-<name> on PATH.
 func findExternal(dir string) []Plugin {
-	found := map[string]string{}
+	found := map[string]Plugin{}
+	add := func(name, p string) {
+		switch its, err := isCoswitch(p); {
+		case err != nil:
+			found[name] = &Broken{name, p, fmt.Errorf("cannot be read, so it is not run: %w", err)}
+		case !its:
+			found[name] = &External{name: name, path: p}
+		}
+	}
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, e := range entries {
 			if p := filepath.Join(dir, e.Name()); filepath.Ext(p) != ".yaml" && isExecutable(p) {
-				found[strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))] = p
+				add(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())), p)
 			}
 		}
 	}
@@ -177,7 +188,7 @@ func findExternal(dir string) []Plugin {
 				continue // another version of coswitch, say: only a file in dir is meant as a plugin
 			}
 			if _, ok := found[name]; !ok && isExecutable(p) {
-				found[name] = p
+				add(name, p)
 			}
 		}
 	}
@@ -188,7 +199,7 @@ func findExternal(dir string) []Plugin {
 	sort.Strings(names)
 	var out []Plugin
 	for _, n := range names {
-		out = append(out, &External{name: n, path: found[n]})
+		out = append(out, found[n])
 	}
 	return out
 }
@@ -211,5 +222,24 @@ func describe(path string) []Key {
 
 func isExecutable(p string) bool {
 	fi, err := os.Stat(p)
-	return err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0
+	// A pipe or a device can be marked executable too, and reading one can wait for ever.
+	return err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0
+}
+
+// isCoswitch says whether an executable is coswitch itself, kept under another name: coswitch-old, say.
+// Asked to describe itself as a plugin is, it would find itself and ask again, without end. The program
+// is read, not run, so one that cannot be read is an error: it may be such a copy.
+func isCoswitch(p string) (bool, error) {
+	const module = "github.com/loosilo/contextswitch"
+	info, err := buildinfo.ReadFile(p)
+	var unread *fs.PathError
+	if errors.As(err, &unread) {
+		return false, unread.Err
+	}
+	if err != nil {
+		return false, nil // read, and no Go program
+	}
+	// Built from main.go itself, it has no package path, and lists this module among what it is made of.
+	return info.Path == module+"/cmd/coswitch" || info.Path == "command-line-arguments" &&
+		slices.ContainsFunc(info.Deps, func(d *debug.Module) bool { return d.Path == module }), nil
 }

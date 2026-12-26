@@ -76,6 +76,8 @@ Every release of coswitch, newest first. The format follows
 - A variable like `SURVEY_DATA: ~/data/estuary` now reaches your program as a full path under your home
   directory, with `use`, `run` and `take`.
 - A comment after a value in a `.env` file is no longer imported as part of it.
+- A second copy of coswitch on your `PATH`, such as `coswitch-old`, is no longer run as a plugin, which
+  made every command slow. A program that may be run and not read is not run, and `coswitch doctor` says so.
 
 ## [0.2.1] - 2026-12-26
 

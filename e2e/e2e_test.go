@@ -136,11 +136,45 @@ func scriptParams() testscript.Params {
 			case "keychain":
 				_, err := exec.LookPath("secret-tool")
 				return runtime.GOOS == "darwin" || (isolatedSecretService() && err == nil), nil
+			case "v0.2.1":
+				return released()
 			}
 			return false, fmt.Errorf("unknown condition %q", cond)
 		},
 	}
 }
+
+// released builds the released 0.2.1 as $WORLD/coswitch-0.2.1, for what a person who kept it has, and as
+// $WORLD/coswitch-unknown, whose build information does not say that it is coswitch. It takes the tag, which a
+// shallow clone lacks; CI fetches it.
+var released = sync.OnceValues(func() (bool, error) {
+	src := filepath.Join(world, "v0.2.1")
+	if err := os.Mkdir(src, 0o700); err != nil {
+		return false, err
+	}
+	if out, code, err := bounded(exec.Command("sh", "-c", `git -C .. archive -o "$1.tar" v0.2.1 && tar -xf "$1.tar" -C "$1"`, "sh", src), time.Minute); err != nil || code != 0 {
+		if os.Getenv("CI") == "" {
+			return false, nil
+		}
+		return false, fmt.Errorf("the tag v0.2.1 is not here: %v\n%s", err, out)
+	}
+	build, err := filepath.Abs("gobuild.sh")
+	if err != nil {
+		return false, err
+	}
+	if err := os.CopyFS(filepath.Join(src, "cmd", "unknown"), os.DirFS(filepath.Join(src, "cmd", "coswitch"))); err != nil {
+		return false, err
+	}
+	for name, main := range map[string]string{"coswitch-0.2.1": "./cmd/coswitch", "coswitch-unknown": "./cmd/unknown"} {
+		// As a release is built.
+		cmd := exec.Command(build, filepath.Join(world, name), "-trimpath", "-ldflags", "-s -w", main)
+		cmd.Dir = src
+		if out, code, err := bounded(cmd, 5*time.Minute); err != nil || code != 0 {
+			return false, fmt.Errorf("build 0.2.1: %v\n%s", err, out)
+		}
+	}
+	return true, nil
+})
 
 func TestScriptsDoNotUseDesktopKeyring(t *testing.T) {
 	t.Setenv("COSWITCH_REQUIRE_SECRET_SERVICE", "")

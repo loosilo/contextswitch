@@ -83,6 +83,9 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 		p.context, p.saved = ctx, s
 	}
 	p.raw = f.SettingsWithOverrides(p.saved)
+	if err := a.reg.Unasked(p.raw); err != nil {
+		return nil, inContext(f.Context, err)
+	}
 	readOnly := len(quiet) > 0 && quiet[0]
 	in, err := a.resolveSettings(f, p.raw, base, readOnly)
 	if err != nil {

@@ -64,10 +64,20 @@ case $1 in
 esac
 ```
 
+The script can call `coswitch` for what only reads: `coswitch list` anywhere, and `coswitch show` and
+`coswitch list --json` in `apply` and `choices`. It can also run a command in another context with
+`coswitch run`, as long as that context uses no script of yours. It can't switch the terminal or run a script
+plugin again, itself included. coswitch then stops the switch and names your plugin.
+
 ## Names, and what goes wrong
 
 - Your plugin comes before one coswitch brings with the same name, such as `terraform`.
 - A word a context has a meaning for already, such as `node`, `k8s` or `folder`, can't be a plugin's name.
+- An older coswitch you keep as `coswitch-old`, or under any other name, is not taken for a plugin. A script that
+  calls it is stopped if the two start each other again and again: have it call the coswitch you use now.
+- coswitch can't stop such a script when it starts the older coswitch in the background and ends, when that
+  coswitch is a file you may run and not read, or a compressed one, or when coswitch may not see which processes
+  run, as in some macOS sandboxes and on systems other than macOS and Linux. It goes on until you end it.
 - `coswitch plugin` and `coswitch doctor` say which file isn't read and why. Only the contexts that use it stop.
 - If a newer coswitch takes your plugin's name, the message names your file. Rename it, and the key in the contexts that use it; those stop until you do.
 - If the variable is named like a secret, such as `OPENAI_API_KEY`, coswitch shows `••••••` for the value. It is

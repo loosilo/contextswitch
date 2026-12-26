@@ -29,11 +29,13 @@ coswitch reads:
 - `~/.pg_service.conf`, for the names of the services in it, when it lists Postgres services to pick from
 - the folders where pyenv, uv, mise, nvm, fnm, Go and Homebrew install versions
 - the `.env` file you give `coswitch secret import`
+- while a plugin of yours runs, which processes run, and what those it started were started with, to stop one that
+  starts itself again and again
 
 It runs the `aws` CLI, `kubectl`, your editor on `edit`, the command you give `run`, and every plugin in
-`~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`. To list the values you can pick from, on
-Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`, `pulumi` and `sed`, each for its own lane,
-and the command under `choices` in a plugin file of yours.
+`~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`, except a copy of coswitch. To
+list the values you can pick from, on Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`,
+`pulumi` and `sed`, each for its own lane, and the command under `choices` in a plugin file of yours.
 coswitch opens no network connection of its own; the tools and plugins it runs may.
 
 coswitch writes:

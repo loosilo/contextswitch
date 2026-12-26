@@ -1,0 +1,173 @@
+# A plugin's script may call coswitch, which must not run the plugin again without end. What only reads
+# works; what cannot is refused with the plugin's name. Every script here ends at the sixth level by itself,
+# and all of them at the 150th run.
+# No script runs more than once for a call, however many of them call coswitch: four describe, two apply.
+env TERMINAL_TIMEOUT=20s
+terminal zsh reads.sh
+cmp stdout reads.out
+terminal bash reads.sh
+cmp stdout reads.out
+
+# whichever command is refused, in whichever call, and though the script itself goes on
+terminal zsh refused.sh
+cmp stdout refused.out
+
+# a key called config reaches the script as COSWITCH_CONFIG, and coswitch in it still reads the contexts file
+terminal zsh hides.sh
+stdout '^== given=prod.toml contexts=bare broken plug hide pick$'
+
+# the commands of a YAML plugin are no different
+terminal zsh yaml.sh
+stdout '^coswitch: plugin pick called coswitch to change the terminal, which a plugin cannot do'
+stdout '^== pick PICK=x, deepest 2$'
+
+# nor is one that leaves its coswitch running and ends, which is then in no call
+terminal zsh leaves.sh
+stdout '^== leaves deepest [1-5]$'
+
+-- start.sh --
+chmod +x ~/.config/coswitch/plugins/* ~/bin/*
+PATH=$HOME/bin:$PATH
+count() { echo "== $1: $(sort ~/runs | uniq -c | awk '{ printf "%s%s %s deep %s", (NR > 1 ? ", " : ""), $1, $3, $2 }')"; : > ~/runs; }
+: > ~/runs
+-- reads.sh --
+. ./start.sh
+coswitch list; count list
+coswitch use plug
+echo "ROLE=$ROLE PATHROLE=$PATHROLE"; count use
+coswitch show 2>/dev/null; count show
+coswitch use plug >/dev/null 2>&1; echo "again $?"; count again
+coswitch __complete lane role '' 2>/dev/null; count choices
+-- reads.out --
+bare
+broken
+plug
+hide
+pick
+== list: 4 describe deep 1
+Switched to plug
+  pathrole   b
+  role       admin
+ROLE=admin PATHROLE=b
+== use: 2 apply deep 1, 4 describe deep 1
+== show: 2 apply deep 1, 4 describe deep 1
+again 0
+== again: 2 apply deep 1, 4 describe deep 1
+admin
+reader
+:4
+== choices: 1 choices deep 1, 4 describe deep 1
+-- refused.sh --
+. ./start.sh
+coswitch use bare 2>/dev/null
+for try in 'apply use bare' 'apply off' 'apply show plug' 'apply run plug -- true' 'describe use bare' 'describe show plug' 'describe list --json' 'describe set'; do
+	echo "$try" > ~/try
+	echo "-- $try"
+	coswitch use broken 2>&1 | cut -c 1-102
+	echo "ROLE=${ROLE-unset}"
+done
+echo 'describe show broken' > ~/try
+coswitch use hide >/dev/null 2>&1; echo "the others go on: $GIVEN"
+coswitch off >/dev/null 2>&1
+echo "deepest $(sort -n ~/runs | tail -1 | cut -d' ' -f1)"
+-- refused.out --
+-- apply use bare
+coswitch: broken: plugin tries called coswitch to change the terminal, which a plugin cannot do: its a
+ROLE=unset
+-- apply off
+coswitch: broken: plugin tries called coswitch to change the terminal, which a plugin cannot do: its a
+ROLE=unset
+-- apply show plug
+coswitch: broken: plugin tries called coswitch for something that runs plugin pathrole, which could go
+ROLE=unset
+-- apply run plug -- true
+coswitch: broken: plugin tries called coswitch for something that runs plugin pathrole, which could go
+ROLE=unset
+-- describe use bare
+coswitch: broken: plugin tries called coswitch to change the terminal, which a plugin cannot do: its a
+ROLE=unset
+-- describe show plug
+coswitch: broken: plugin tries called coswitch in its describe for something that needs the keys of pl
+ROLE=unset
+-- describe list --json
+coswitch: broken: plugin tries called coswitch in its describe for something that needs the keys of pl
+ROLE=unset
+-- describe set
+coswitch: broken: plugin tries called coswitch in its describe for something that needs the keys of pl
+ROLE=unset
+the others go on: prod.toml
+deepest 2
+-- hides.sh --
+. ./start.sh
+coswitch use hide >/dev/null 2>&1
+echo "== given=$GIVEN contexts=$SEEN"
+-- yaml.sh --
+. ./start.sh
+coswitch use pick >/dev/null 2>&1
+coswitch __complete lane pick '' >/dev/null 2>&1
+cat ~/picked
+echo "== pick PICK=$PICK, deepest $(sort -n ~/runs | tail -1 | cut -d' ' -f1)"
+-- leaves.sh --
+. ./start.sh
+cp behind ~/.config/coswitch/plugins/behind; chmod +x ~/.config/coswitch/plugins/behind
+coswitch list > /dev/null 2>&1
+n=0; until [ $n = $(grep -c . ~/runs) ]; do n=$(grep -c . ~/runs); sleep 2; done
+echo "== leaves deepest $(sort -n ~/runs | tail -1 | cut -d' ' -f1)"
+-- behind --
+#!/bin/sh
+. "$HOME/stop"
+(coswitch list > /dev/null 2>&1 &)
+printf 'value\tx\n'
+-- home/stop --
+D=${DEPTH:-0}; D=$((D+1)); export DEPTH=$D
+echo "$D $1" >> "$HOME/runs"
+[ $D -ge 6 ] && exit 1
+[ $(grep -c . "$HOME/runs") -ge 150 ] && kill -9 0
+-- home/.config/coswitch/plugins/role --
+#!/bin/sh
+. "$HOME/stop"
+have=$(coswitch list) || exit 1
+coswitch show >/dev/null 2>&1 || exit 1
+[ -n "$have" ] || exit 1
+case $1 in
+describe) printf 'value\tthe role\n' ;;
+choices) coswitch list --json | grep -q '"role.value"' && printf 'admin\nreader\n' ;;
+apply) coswitch list --json | grep -q '"role.value"' && echo "ROLE=$COSWITCH_VALUE" ;;
+esac
+-- home/bin/coswitch-pathrole --
+#!/bin/sh
+. "$HOME/stop"
+coswitch list >/dev/null || exit 1
+case $1 in
+describe) printf 'value\tthe role\n' ;;
+apply) echo "PATHROLE=$COSWITCH_VALUE" ;;
+esac
+-- home/.config/coswitch/plugins/tries --
+#!/bin/sh
+. "$HOME/stop"
+read -r in what < "$HOME/try"
+[ "$1" = "$in" ] && coswitch $what
+case $1 in
+describe) printf 'value\tthe role\n' ;;
+apply) echo "ROLE=$COSWITCH_VALUE" ;;
+esac
+-- home/.config/coswitch/plugins/hide --
+#!/bin/sh
+. "$HOME/stop"
+case $1 in
+describe) printf 'config\tthe file\n' ;;
+apply) echo "GIVEN=$COSWITCH_CONFIG"; echo "SEEN=$(coswitch list | tr '\n' ' ')" ;;
+esac
+-- home/.config/coswitch/plugins/pick.yaml --
+sets: PICK
+check: . "$HOME/stop"; coswitch show pick
+choices: . "$HOME/stop"; coswitch lane pick y 2> "$HOME/picked"; coswitch __complete lane pick '' 2>> "$HOME/picked"; coswitch show pick; echo x
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bare: {env: {A: b}}
+  broken: {tries: {value: x}}
+  plug:
+    pathrole: b
+    role: admin
+  hide: {hide: prod.toml}
+  pick: {pick: x}

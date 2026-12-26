@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -34,6 +35,14 @@ type envImport struct {
 	added, hidden, moved, unchanged, different []string
 	repairs                                    []string // how to take the file's value, for those in different
 	edit                                       bool     // one of them is a variable written in the config
+
+	// Lines made with other values; see secret_import_refs.go.
+	parent                        config.Settings      // what the context extends
+	quoted                        map[string]bool      // lines in single quotes, which are text
+	lines                         map[string]*madeLine // those import fills
+	done, filled, needy, leftover []string             // needy are written and use what is not set yet
+	absent                        map[string][]string  // passwords the keychain lacks, with the lines that use them
+	failed                        error                // the keychain could not be read while filling
 }
 
 type itemValue struct{ name, item, value string }
@@ -66,7 +75,7 @@ func (a *app) importEnv(path, name string) error {
 			return err
 		}
 	}
-	values, err := readDotenv(path)
+	values, quoted, err := readDotenvLines(path)
 	var long *severalLines
 	if errors.As(err, &long) {
 		// secret set asks for a context that is there, so the other lines go first.
@@ -85,7 +94,13 @@ func (a *app) importEnv(path, name string) error {
 		}
 	}
 
-	im := &envImport{a: a, context: name, file: values, used: secretItems(a.cfg.Contexts)}
+	im := &envImport{a: a, context: name, file: values, quoted: quoted, used: secretItems(a.cfg.Contexts)}
+	if ctx := a.cfg.Contexts[name]; ctx != nil && ctx.Extends != "" {
+		if _, im.parent, err = a.cfg.Resolve(ctx.Extends); err != nil {
+			return err
+		}
+	}
+	im.lines = im.fillsItself(saved)
 	written, err := a.cfg.Bytes()
 	if err != nil {
 		return err
@@ -96,6 +111,12 @@ func (a *app) importEnv(path, name string) error {
 			return 0
 		}
 		return 1
+	}
+	if im.failed != nil {
+		return im.failed
+	}
+	if im.absent, err = im.findAbsent(saved); err != nil {
+		return err
 	}
 	names := sortedKeys(values)
 	slices.SortStableFunc(names, func(x, y string) int { return rank(x) - rank(y) })
@@ -111,7 +132,11 @@ func (a *app) importEnv(path, name string) error {
 	if err := im.write(written, data); err != nil {
 		return err
 	}
-	asWritten := unfilled(values, slices.Concat(im.added, im.hidden))
+	stored := slices.DeleteFunc(slices.Concat(im.added, im.hidden), func(n string) bool {
+		return quoted[n] || slices.Contains(im.done, n)
+	})
+	asWritten := append(unfilled(values, stored), im.leftover...)
+	slices.Sort(asWritten)
 	lines, forms := im.fillable(values, asWritten, saved)
 	im.report(path, create, asWritten, lines, forms)
 	return nil
@@ -193,21 +218,14 @@ func unfilled(values map[string]string, stored []string) []string {
 // take decides what one name of the file comes to, given what the context resolves to now.
 func (im *envImport) take(name, value string, saved config.Settings) error {
 	var own config.Settings
-	var parent config.Settings
 	if ctx := im.a.cfg.Contexts[im.context]; ctx != nil {
 		own = ctx.Settings
-		if ctx.Extends != "" {
-			_, s, err := im.a.cfg.Resolve(ctx.Extends)
-			if err != nil {
-				return err
-			}
-			parent = s
-		}
 	}
+	parent, made := im.parent, im.lines[name]
 	envKey, secretKey := "env."+name, "secrets."+name
 	// The form's rule: a name that is already kept in the keychain stays there, however its value reads.
-	_, kept := saved[secretKey]
-	kept = kept || parent[secretKey] != "" // a value written over a parent's secret is one all the same
+	// A value written over a parent's secret is one all the same.
+	kept := im.kept(saved, name)
 	hidden := kept || ui.HoldsSecret(name, value)
 
 	if _, ok := own[secretKey]; ok {
@@ -224,9 +242,14 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 		case err != nil:
 			return err
 		case !found: // the config came from another machine, say: the keychain gets what it lacks
+			if full, ok := im.completed(saved, name); made != nil && ok {
+				value = full
+				im.done = append(im.done, name)
+				im.filled = append(im.filled, name)
+			}
 			im.values = append(im.values, itemValue{name, item, value})
 			im.hidden = append(im.hidden, name)
-		case old == value || old == im.whole(saved, value):
+		case im.holds(saved, name, old):
 			im.unchanged = append(im.unchanged, name)
 		default:
 			im.differs(name, true)
@@ -246,6 +269,12 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 			im.moved = append(im.moved, name)
 		case same || value == "":
 			im.unchanged = append(im.unchanged, name)
+			if made != nil && plain == made.form && len(made.needs) > 0 {
+				im.needy = append(im.needy, name)
+			}
+			if made != nil && plain == asText(value) {
+				im.leftover = append(im.leftover, name)
+			}
 		default:
 			// Changed in the config only when what the file now holds may be written there.
 			im.differs(name, kept || hidden && !im.onlyUses(name, value))
@@ -267,7 +296,7 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 		if err != nil {
 			return err
 		}
-		if found && (old == value || old == im.whole(saved, value)) {
+		if found && im.holds(saved, name, old) {
 			im.unchanged = append(im.unchanged, name)
 			return nil
 		}
@@ -275,6 +304,12 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 		if value == "" || im.same(saved, envKey, value, plain) {
 			im.unchanged = append(im.unchanged, name)
 			return nil
+		}
+	}
+	if made != nil {
+		if done, err := im.takeMade(saved, name, made); done || err != nil {
+			im.done = append(im.done, name)
+			return err
 		}
 	}
 	if hidden {
@@ -289,10 +324,26 @@ func (im *envImport) take(name, value string, saved config.Settings) error {
 	return nil
 }
 
+// holds says whether a keychain item already has what a line of the file says, as written or filled in.
+// Text left unfilled by an earlier import is noted, to be told of.
+func (im *envImport) holds(saved config.Settings, name, held string) bool {
+	if held == im.file[name] {
+		if im.lines[name] != nil {
+			im.leftover = append(im.leftover, name)
+		}
+		return true
+	}
+	full, ok := im.completed(saved, name)
+	return ok && held == full || held == im.whole(saved, im.file[name])
+}
+
 // same says whether a variable the config writes is what the file's line says: as written, in the form
 // coswitch fills itself, or filled in whole.
 func (im *envImport) same(saved config.Settings, key, value, written string) bool {
 	if value == written || asText(value) == written {
+		return true
+	}
+	if m := im.lines[strings.TrimPrefix(key, "env.")]; m != nil && m.form == written {
 		return true
 	}
 	// ${env.X} is the file's ${X} or $X, and ${HOME}, or a ~ that begins it, its $HOME.
@@ -502,6 +553,7 @@ func (im *envImport) report(path string, create bool, asWritten, fillable, forms
 	if im.store != nil {
 		list("Hidden in the "+im.store.Where(), im.hidden)
 		list(fmt.Sprintf("Moved out of %s into the %s", config, im.store.Where()), im.moved)
+		list("Stored with ${...} filled in, so a later change to what they use does not reach them", im.filled)
 	}
 	list("Unchanged", im.unchanged)
 	if len(im.different) > 0 {
@@ -516,6 +568,7 @@ func (im *envImport) report(path string, create bool, asWritten, fillable, forms
 			fmt.Fprintln(a.stderr, "  "+repair)
 		}
 	}
+	broken := false // something is left to do before a switch gives what the file says
 	if len(asWritten) > 0 {
 		list("Kept as written, with the $... not filled in", asWritten)
 		give := "To give one its whole value:"
@@ -526,30 +579,89 @@ func (im *envImport) report(path string, create bool, asWritten, fillable, forms
 		}
 		// The keychain's command is for what is kept there; what is written in the file is changed there.
 		var hidden []string
+		each := true // every one is a line of ${...}, so each has its command
 		for _, name := range asWritten {
-			if slices.Contains(im.hidden, name) {
+			if slices.Contains(im.hidden, name) || slices.Contains(im.leftover, name) {
 				hidden = append(hidden, name)
+				each = each && im.refersOnly(name)
 			}
 		}
-		command := "coswitch edit " + shellWord(im.context)
+		commands := []string{"coswitch edit " + shellWord(im.context)}
 		switch {
-		case len(hidden) == 1:
-			command = "coswitch secret set " + hidden[0] + " -c " + shellWord(im.context)
-		case len(hidden) > 1:
-			command = "coswitch secret set NAME -c " + shellWord(im.context)
+		case len(hidden) > 1 && !each:
+			commands = []string{"coswitch secret set NAME -c " + shellWord(im.context)}
+		case len(hidden) > 0:
+			commands = nil
+			for _, name := range hidden {
+				commands = append(commands, "coswitch secret set "+name+" -c "+shellWord(im.context))
+			}
 		}
 		if len(hidden) > 0 || len(fillable) == 0 {
 			say(give)
-			fmt.Fprintln(a.stderr, "  "+command)
+			for _, command := range commands {
+				fmt.Fprintln(a.stderr, "  "+command)
+			}
 		}
+		broken = len(hidden) > 0
+	}
+	if len(im.needy) > 0 {
+		broken = true
+		a.sayNeeded(im, file)
+	}
+	if len(im.absent) > 0 {
+		broken = true
+		a.sayAbsent(im)
+	}
+	then := func(s string) string {
+		if broken {
+			return "Then " + strings.ToLower(s[:1]) + s[1:]
+		}
+		return s
 	}
 	switch {
 	case create:
-		say("Switch to it with `coswitch use " + shellWord(im.context) + "`.")
+		say(then("Switch to it with `coswitch use " + shellWord(im.context) + "`."))
 	case changed && im.context == a.state.Context:
-		say("This terminal gets them on the next `coswitch use " + shellWord(im.context) + "`.")
+		say(then("This terminal gets them on the next `coswitch use " + shellWord(im.context) + "`."))
 	}
 	say(file + " still holds every value in plain text; delete it once nothing else reads it.")
+}
+
+// sayNeeded names what a written line uses and nothing sets, and the command that sets each.
+func (a *app) sayNeeded(im *envImport, file string) {
+	var needs []string
+	lines := slices.Sorted(slices.Values(im.needy))
+	for _, name := range lines {
+		needs = append(needs, im.lines[name].needs...)
+	}
+	slices.Sort(needs)
+	needs = slices.Compact(needs)
+	verb := " uses "
+	if len(lines) > 1 {
+		verb = " use "
+	}
+	fmt.Fprintln(a.stderr, a.fit(fmt.Sprintf("%s%s${%s}, which neither %s nor %s sets. Set it first:",
+		strings.Join(lines, ", "), verb, strings.Join(needs, "}, ${"), file, im.context)))
+	// Not wrapped: a command is there to be copied.
+	for _, need := range needs {
+		fmt.Fprintf(a.stderr, "  coswitch secret set %s -c %s\n", need, shellWord(im.context))
+	}
+}
+
+// sayAbsent names each password the keychain lacks, and the command that stores it where it is kept.
+func (a *app) sayAbsent(im *envImport) {
+	for _, name := range sortedKeys(im.absent) {
+		lines := im.absent[name]
+		verb := " uses "
+		if len(lines) > 1 {
+			verb = " use "
+		}
+		owner := cmp.Or(a.owner(terminal.Frame{Context: im.context}, "secrets."+name), im.context)
+		fmt.Fprintln(a.stderr, a.fit(fmt.Sprintf("%s%s${%s}, which %s keeps in the keychain, but it is not there. Set it first:",
+			strings.Join(lines, ", "), verb, name, owner)))
+		// Not wrapped: a command is there to be copied.
+		fmt.Fprintf(a.stderr, "  coswitch secret set %s -c %s\n", name, shellWord(owner))
+	}
 }
 
 // nearNames are the contexts a new name may be a slip for: it begins one, so `use` would have taken it
@@ -643,9 +755,15 @@ func dotenvValue(written string) string {
 
 // readDotenv reads NAME=value lines, with optional export, quotes and comments.
 func readDotenv(path string) (map[string]string, error) {
+	values, _, err := readDotenvLines(path)
+	return values, err
+}
+
+// readDotenvLines also says which values are in single quotes, where a $ is only itself.
+func readDotenvLines(path string) (values map[string]string, quoted map[string]bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	var lines []string
@@ -654,23 +772,25 @@ func readDotenv(path string) (map[string]string, error) {
 		lines = append(lines, strings.TrimSpace(sc.Text()))
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := map[string]string{}
+	out, quoted := map[string]string{}, map[string]bool{}
 	for i, line := range lines {
 		if line == "" || line[0] == '#' {
 			continue
 		}
 		k, v, ok := assignment(line)
 		if !ok {
-			return nil, fmt.Errorf("%s:%d: not NAME=value", path, i+1)
+			return nil, nil, fmt.Errorf("%s:%d: not NAME=value", path, i+1)
 		}
 		if goesOn(v, lines[i+1:]) {
-			return nil, &severalLines{path, i + 1, k}
+			return nil, nil, &severalLines{path, i + 1, k}
 		}
 		out[k] = dotenvValue(v)
+		w := strings.TrimSpace(v)
+		quoted[k] = strings.HasPrefix(w, "'") && out[k] != w
 	}
-	return out, nil
+	return out, quoted, nil
 }
 
 // assignment is the name and the written value of a NAME=value line.

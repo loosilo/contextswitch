@@ -79,6 +79,8 @@ plugin again, itself included. coswitch then stops the switch and names your plu
 - Sections and context settings already reserved in 0.1.0, such as `venv` and `folder`, remain reserved.
 - An older coswitch you keep as `coswitch-old`, or under any other name, is not taken for a plugin. A script that
   calls it is stopped if the two start each other again and again: have it call the coswitch you use now.
+  Five `coswitch run` inside one another are stopped too, even if they would have ended by themselves.
+- If your machine is still slow after a stop, restart it: a program that was just starting can be left running.
 - coswitch can't stop such a script when it starts the older coswitch in the background and ends, when that
   coswitch is a file you may run and not read, or a compressed one, or when coswitch may not see which processes
   run, as in some macOS sandboxes and on systems other than macOS and Linux. It goes on until you end it.

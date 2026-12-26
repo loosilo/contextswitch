@@ -154,6 +154,30 @@ func TestImportSaysWhatALineStillNeeds(t *testing.T) {
 	}
 }
 
+// The last line says what the file still holds: of one with only references, not that it holds the values.
+func TestImportEndsWithWhatIsTrueOfTheFile(t *testing.T) {
+	const reference = "DATABASE_URL=postgres://app:${DB_PASSWORD}@db.example/app\n"
+	for name, tt := range map[string]struct{ dotenv, last string }{
+		"only a reference":    {reference, "~/.env holds no password; delete it once"},
+		"and an empty one":    {reference + "DB_PASSWORD=\n", "~/.env holds no password; delete it once"},
+		"a value beside it":   {reference + "DB_PASSWORD=zz-pw\n", "What is written out in ~/.env is still plain text; delete it once"},
+		"text in the line":    {"BOTH=zz-own-${DB_PASSWORD}\n", "What is written out in ~/.env is still plain text; delete it once"},
+		"single quotes":       {"PHRASE='zz-a${DB_PASSWORD}'\n", "~/.env still holds every value in plain text; delete it once"},
+		"no reference at all": {"DB_PASSWORD=zz-pw\n", "~/.env still holds every value in plain text; delete it once"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, out, file := importFixture(t, "", tt.dotenv, memorySecrets{})
+			if err := a.importEnv(file, "client"); err != nil {
+				t.Fatal(err)
+			}
+			said := strings.TrimSpace(out.String())
+			if !strings.HasPrefix(said[strings.LastIndexByte(said, '\n')+1:], tt.last) {
+				t.Errorf("want the last line %q in:\n%s", tt.last, out)
+			}
+		})
+	}
+}
+
 // What coswitch cannot fill in by itself is never left to look finished.
 func TestImportTellsOfALineItCannotFill(t *testing.T) {
 	for name, dotenv := range map[string]string{

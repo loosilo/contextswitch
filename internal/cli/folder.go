@@ -91,15 +91,16 @@ func (a *app) folderBack(move *terminal.Move, ctx *config.Context, expired bool)
 }
 
 // moved keeps where this terminal was before coswitch first moved it, for `off`, as the state does
-// with each variable. It is kept when the terminal gets back there, since `back` can move it again.
-// A move from somewhere the person went by hand starts again: a switch from there, an undo from
-// where it leads.
+// with each variable. It is kept when the terminal gets back there, since `back` can move it again,
+// but the next switch starts afresh: from there, or from a folder below it that the person walked to.
+// So does a move from anywhere else they went by hand: a switch from there, an undo from where it
+// leads.
 func (a *app) moved(was, to string, undo bool) {
 	from := was
 	if undo {
 		from = to
 	}
-	if old := a.state.Folder; old != nil && within(was, old.To) {
+	if old := a.state.Folder; old != nil && within(was, old.To) && (undo || !sameDir(old.From, old.To)) {
 		from = old.From
 	}
 	a.state.Folder = &terminal.Move{From: from, To: to}

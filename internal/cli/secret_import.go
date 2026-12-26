@@ -624,7 +624,25 @@ func (im *envImport) report(path string, create bool, asWritten, fillable, forms
 	case changed && im.context == a.state.Context:
 		say(then("This terminal gets them on the next `coswitch use " + shellWord(im.context) + "`."))
 	}
-	say(file + " still holds every value in plain text; delete it once nothing else reads it.")
+	say(im.holdsStill(file) + "; delete it once nothing else reads it.")
+}
+
+// holdsStill says what the file that was imported still holds: a line that only refers to a password does
+// not have it.
+func (im *envImport) holdsStill(file string) string {
+	refers, written := false, false
+	for name, value := range im.file {
+		only := im.refersOnly(name) && ui.NoSecretBeside(value)
+		refers = refers || !im.quoted[name] && braceRef.MatchString(value)
+		written = written || value != "" && !only
+	}
+	switch {
+	case !written:
+		return file + " holds no password"
+	case refers:
+		return "What is written out in " + file + " is still plain text"
+	}
+	return file + " still holds every value in plain text"
 }
 
 // sayNeeded names what a written line uses and nothing sets, and the command that sets each.

@@ -90,7 +90,8 @@ stays as it is, even a password you have since changed. Import names each one wh
 with the command that changes it. In a context that `extends` another, a value that differs from the
 inherited one becomes the context's own.
 
-The .env file is not changed and still holds every value in plain text. Delete it once nothing else reads it.
+The .env file is not changed: what is written out in it is still plain text. Delete it once nothing else
+reads it.
 
 ## What is hidden
 

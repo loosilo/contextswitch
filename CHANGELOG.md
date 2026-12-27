@@ -12,14 +12,22 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+A password written inside an address no longer shows on your screen. The
+[release notes](https://github.com/loosilo/contextswitch/releases/tag/v0.3.1) say what to do if one was seen.
+
+### Security
+
+- The password in an address such as `DATABASE_URL` shows as `••••••` wherever coswitch prints it, and so do a
+  token before the `@`, signatures and tokens in the query, and the password in `BUNDLE_<HOST>`. The rest of
+  the address is still shown, and programs get the value unchanged. Up to 0.3.0 all of it was printed.
+
 ### Changed
 
-- The password in an address shows as `••••••` wherever coswitch prints the value, and so do a token before
-  the `@`, signatures and tokens in the query, and the password in `BUNDLE_<HOST>`. The rest of the address
-  is still shown, and programs get the value unchanged.
-- A variable named like a secret that holds an address with a sign-in, such as `PIP_TOKEN_URL`, is no
-  longer hidden whole: the address is shown with the sign-in hidden, user and all, unless something after
-  the host could be a key.
+- `coswitch show --json`, `list --json` and `history --json` have the same dots. A script that needs the value
+  gets it with `coswitch run NAME -- ./script.sh`.
+- The docs are rewritten, with a page for each thing to do, and say that the `github` setting needs `gh` 2.75 or newer.
 
 ## [0.3.0] - 2026-12-27
 
@@ -212,6 +220,7 @@ The first release, for macOS (Intel, Apple silicon) and Linux (x86-64, ARM64), i
 - A context can also set a namespace, language versions, a virtualenv, a git identity, a Docker
   context, variables, keychain secrets and a folder, and ask why before you switch to it.
 
+[0.3.1]: https://github.com/loosilo/contextswitch/releases/tag/v0.3.1
 [0.3.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.3.0
 [0.2.1]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.1
 [0.2.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.0

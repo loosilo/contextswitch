@@ -1,16 +1,21 @@
 <p align="center">
   <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="assets/banner-phone-dark.svg">
+    <source media="(max-width: 600px)" srcset="assets/banner-phone-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-    <img src="assets/banner-light.svg" width="100%" alt="contextswitch: one name switches the whole terminal. A list of variables, a password, a git identity, versions and tools all move from shop to client-a together.">
+    <img src="assets/banner-light.svg" width="100%" alt="contextswitch: change projects without carrying the last one's settings along. The folder, the API address, the database password, the data, the git identity and the Node and Python versions all move from bakery to river together.">
   </picture>
 </p>
 
+You go from one project to the next, or from staging to live, and your terminal still has the last one's API address,
+database password and git email. So a script runs against the wrong database, or a commit goes out with the wrong
+email.
+
+Give each one a name. `coswitch use bakery` then gives that window everything the bakery needs, and nothing the last
+one set. Your other windows stay as they are. For Mac and Linux.
+
 <p align="center">
-  <a href="https://github.com/loosilo/contextswitch/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/loosilo/contextswitch?style=flat-square&label=release&color=0086a8"></a>
-  <a href="https://github.com/loosilo/contextswitch/actions/workflows/ci.yml?query=branch%3Amain"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/loosilo/contextswitch/ci.yml?branch=main&style=flat-square&label=tests"></a>
-  <img alt="macOS and Linux" src="https://img.shields.io/badge/macOS_%7C_Linux-59636e?style=flat-square">
-  <img alt="zsh and bash" src="https://img.shields.io/badge/zsh_%7C_bash-59636e?style=flat-square">
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-59636e?style=flat-square"></a>
+  <img src="assets/demo.gif" width="500" alt="In a terminal on a project called bakery, coswitch use river changes the API address, git email, folder and versions, says what each one was, and takes the bakery's database password away. coswitch back returns to bakery. One command gives the .env file of a choir's website a name and puts its password in the keychain. coswitch use bakery-live asks for a reason first.">
 </p>
 
 <p align="center">
@@ -21,20 +26,29 @@
   <a href="CHANGELOG.md"><b>What's new</b></a>
 </p>
 
-<br>
-
-You move to another client, another project, another environment. The API URL is wrong, then the password,
-then a commit goes out under the wrong email.
-
-Give all of it one name. Switch by name.
-
-```sh
-coswitch use client-a
-```
-
 <p align="center">
-  <img src="assets/demo.gif" width="720" alt="A terminal switches to client-a: its variables, password, git identity, Terraform workspace and gcloud configuration change together. A Heroku lane is added with one command, then the variables alone are taken from another context.">
+  <a href="https://github.com/loosilo/contextswitch/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/loosilo/contextswitch?style=flat-square&label=release&color=0086a8"></a>
+  <a href="https://github.com/loosilo/contextswitch/actions/workflows/ci.yml?query=branch%3Amain"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/loosilo/contextswitch/ci.yml?branch=main&style=flat-square&label=tests"></a>
+  <img alt="macOS and Linux" src="https://img.shields.io/badge/macOS_%7C_Linux-59636e?style=flat-square">
+  <img alt="zsh and bash" src="https://img.shields.io/badge/zsh_%7C_bash-59636e?style=flat-square">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-59636e?style=flat-square"></a>
 </p>
+
+## What it saves you from
+
+- **The wrong email on a commit.** Your git identity moves with the rest of the project.
+- **A script on the wrong database.** A switch takes away what the last project set, and prints the old addresses
+  and versions beside the new. `coswitch back` returns to them.
+- **Being on live without noticing.** The project's name stands in front of your prompt. Mark live with
+  `confirm: true`, and you type a reason before it switches.
+- **A command in the wrong cluster or cloud account.** Each window can have its own, and switching one leaves the
+  others alone.
+- **Passwords lying in files.** Your `.env` passwords are copied into the macOS Keychain, or GNOME Keyring or KWallet
+  on Linux. An app that takes its settings from the terminal then no longer needs the file. (A server with no keyring
+  can use everything but passwords.)
+
+It switches when you name a project, not when you `cd`, and the name stays in front of your prompt. Rather have it
+follow the folder? [direnv](docs/compared.md) does that. Your own git, Docker and kubectl files are never edited.
 
 ## Install
 
@@ -42,64 +56,85 @@ coswitch use client-a
 curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"
 ```
 
-It asks before it adds a line to your shell. Then type `coswitch`, press `+` and make your first context.
+[The script](install.sh) checks the download against the release's checksums, and asks before it adds a line to your
+shell. Then go to a project that has a `.env` file, and give it a name:
 
-## A context is anything you want it to be
+```sh
+coswitch secret import .env -c bakery
+coswitch use bakery
+```
+
+That takes in the whole file, settings and passwords, and leaves the file as it is. One for staging and one for live?
+Import each under a name of its own. Add the project's folder, as shown below, and the name takes you there too.
+
+**Does your app read `.env` itself?** dotenv, as it comes in Node and Python, leaves alone what the terminal already
+has, so your app follows the switch. With `override` on, the file wins, and so it does in a shell script that says
+`source .env`: those go on using the file, whatever you switched to. Keep the file until you have seen your app start
+without it.
+
+No `.env`? Type `coswitch`, press `+` and fill in the form.
+
+## Put anything in it
+
+A project with a name is called a context. Add to it with `coswitch edit`: the folder its name takes you to, your git
+address, a version.
 
 ```yaml
 contexts:
-  client-a:
-    API_URL: https://staging.client-a.test
-    secrets: {DB_PASSWORD: client-a/DB_PASSWORD}   # kept in your keychain by: coswitch secret set DB_PASSWORD -c client-a
-    git: ada@client-a.example
+  bakery:
+    folder: ~/bakery
+    API_URL: https://stage.bakery.example
+    # Kept in your keychain:
+    secrets: {DB_PASSWORD: bakery/DB_PASSWORD}
+    git: hello@ada.example
     node: "22"
-    terraform: staging
 
-  client-a-live:
-    extends: client-a
-    API_URL: https://api.client-a.test
-    terraform: live
-    confirm: true                                  # asks why before it switches
+  bakery-live:
+    extends: bakery
+    API_URL: https://api.bakery.example
+    secrets: {DB_PASSWORD: bakery-live/DB_PASSWORD}
+    # Asks for a reason first:
+    confirm: true
+
+  river:
+    folder: ~/river
+    API_URL: https://river-gauges.example
+    git: ada@university.example
+    DATA: ~/river/counts
+    python: "3.13"
 ```
 
-Each line is a **lane**. A lane switches with the rest, or alone, and a context touches only the lanes it
-names.
-
-| | Lanes |
+| | A line can be |
 | --- | --- |
-| **Yours** | any variable, any secret, a folder to open in |
-| **Code** | git identity and SSH key, Node, Python, Go, virtualenvs, Docker, Claude Code |
-| **Platforms** | AWS, Kubernetes, gcloud, Azure, Terraform and OpenTofu, Pulumi, Postgres, GitHub CLI |
-| **Everything else** | [one command](docs/your-own-tools.md) |
+| **Yours** | any variable, any password or key, the folder to go to |
+| **Code** | git identity and SSH key, virtualenvs, the Node, Python and Go versions you have installed, Docker, Claude Code |
+| **Cloud and data** | AWS, Kubernetes, gcloud, Azure, Terraform and OpenTofu, Pulumi, Postgres, GitHub CLI |
+| **Everything else** | [your own tool](docs/your-own-tools.md), with one command |
 
-## Your tool isn't there? Now it is
+**Dozens of cloud accounts?** With AWS SSO, `coswitch discover` makes a context for every [account and
+role](docs/aws.md) you have, with its EKS [clusters](docs/kubernetes.md), and those with
+`prod` or `production` as a word in the name ask first. For any other, add `confirm: true`.
+
+**A tool that isn't in the list?** Say which variable it reads. For [restic](https://restic.net), that is where your
+backups go:
 
 ```sh
-coswitch plugin new heroku --sets HEROKU_APP
+coswitch plugin new backup \
+  --sets RESTIC_REPOSITORY
 ```
 
-Now a context can say `heroku: client-a-staging`, and it is shown, checked, taken and put back like every
-other lane. No code, no waiting for a release.
-
-## Why it feels different
-
-- **One terminal at a time.** Production in one window, a side project in the next. Neither knows about the other.
-- **It tells you what moved.** Every switch prints what changed and what it was. `coswitch back` undoes it.
-- **Mix, then keep.** Staging's variables on your own branch's setup: `coswitch take variables staging`. Like it? `coswitch save my-mix`.
-- **Secrets stay secret.** They live in the macOS Keychain or Linux Secret Service, never in the file.
-- **Production asks first.** Mark a context `confirm: true` and it wants a reason, and remembers it.
-- **Nothing happens behind your back.** Changing folder never switches anything, and your own git, Docker and kubectl files are never edited.
+Now a context can say `backup: sftp:nas:/bakery`, and it is switched, shown and put back like every other line.
 
 ## Go further
 
 | Read | To |
 | --- | --- |
 | [Get started](docs/start.md) | Go from nothing to your first switch |
+| [Secrets](docs/secrets.md) | Bring your `.env` files, and use a password inside an address |
 | [Contexts](docs/contexts.md) | Know everything a context can say, and build one on another |
-| [Lanes](docs/lanes.md) | Move one thing and leave the rest |
-| [Your own tools](docs/your-own-tools.md) | Add a tool with two lines of YAML, or a script |
-| [Secrets](docs/secrets.md) | Move a `.env` file into the keychain |
-| [AWS](docs/aws.md) and [Kubernetes](docs/kubernetes.md) | Get a context for every account from one command, and a cluster for each terminal |
+| [One part alone](docs/lanes.md) | Switch just the git email, or just the variables, and leave the rest |
+| [Your own tools](docs/your-own-tools.md) | Add a tool that no built-in covers |
+| [AWS](docs/aws.md) and [Kubernetes](docs/kubernetes.md) | Get a context for every account from one command, and a cluster for each window |
 | [Next to other tools](docs/compared.md) | See when direnv, kubectx or ctx suits you better |
 
 ## Join in

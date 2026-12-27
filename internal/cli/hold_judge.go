@@ -22,8 +22,8 @@ import (
 type heldLine struct {
 	key     string
 	message hold.Message
-	// unchecked is the folder of a commit that nothing could look at in time, instead of a question.
-	unchecked string
+	// unchecked stands instead of a question: nothing could look at a commit of the line in time.
+	unchecked bool
 }
 
 // holdGitTime is all git gets for one line: cold, it takes far less, and nobody waits longer without
@@ -70,7 +70,7 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 	}
 
 	// Address and other settings each get their own answer. A whole zsh line shows the address first.
-	var unchecked string
+	var unchecked bool
 	for _, commit := range []bool{true, false} {
 		for _, command := range commands {
 			// A commit is looked at however late it is, so that it can be said that nothing did.
@@ -98,9 +98,7 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 			}
 			message := hold.Message{On: on, OnProduction: onProduction}
 			if commit {
-				if a.holdCommit(asking, &message, command, names, dir) {
-					unchecked = folder
-				}
+				unchecked = a.holdCommit(asking, &message, command, names, dir) || unchecked
 			} else {
 				a.holdSettings(&message, command, names, dir, line)
 			}
@@ -109,8 +107,8 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 			}
 		}
 	}
-	if unchecked != "" {
-		return &heldLine{unchecked: unchecked}
+	if unchecked {
+		return &heldLine{unchecked: true}
 	}
 	return nil
 }

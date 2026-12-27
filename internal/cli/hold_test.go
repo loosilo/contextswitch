@@ -395,7 +395,7 @@ func TestHoldSpeaksOfAnUncheckedCommitOnlyWhereItMightHaveAsked(t *testing.T) {
 			}
 			t.Setenv("PATH", bin)
 			answer := w.a.judgeHold(context.Background(), where, "old", c.line, true, nil, nil)
-			said := answer != nil && answer.unchecked != ""
+			said := answer != nil && answer.unchecked
 			if said != c.said {
 				t.Errorf("said unchecked: %t, want %t", said, c.said)
 			}

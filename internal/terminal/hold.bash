@@ -43,6 +43,11 @@ _coswitch_hold_bash_ask() {
   shopt -q extdebug && _coswitch_hold_enabled || return 0
   [[ -z ${_coswitch_hold_bash_switched-} ]] || return 0
   ! _coswitch_hold_bash_hook "$1" || return 0
+  # A line that has been told a commit was not checked does not wait for git again, over another commit in
+  # the same folder.
+  if [[ ${_coswitch_hold_bash_unchecked-} == "$PWD" ]]; then
+    case " $1 " in *[\ /]'git commit '*) return 0 ;; esac
+  fi
   [[ -z ${NO_COLOR-} && ${TERM-} != dumb ]] && mode=color
   # After a probe that did not answer in time, a commit later on the same line is still said.
   [[ -n ${_coswitch_hold_bash_dead-} ]] || _coswitch_hold_late=''
@@ -59,7 +64,8 @@ _coswitch_hold_bash_ask() {
       return 1
     fi
   elif _coswitch_hold_unchecked "$1"; then
-    printf '%s\n' "$_coswitch_hold_notice" >/dev/tty
+    [[ -n ${_coswitch_hold_bash_unchecked-} ]] || printf '%s\n' "$_coswitch_hold_notice" >/dev/tty
+    _coswitch_hold_bash_unchecked=$PWD
   fi
   return 0
 }
@@ -85,7 +91,7 @@ _coswitch_hold_bash_reset() {
     [[ -n $_coswitch_hold_bash_extdebug ]] || shopt -u extdebug
     _coswitch_hold_bash_armed=
   fi
-  _coswitch_hold_bash_no= _coswitch_hold_bash_switched= _coswitch_hold_bash_dead=
+  _coswitch_hold_bash_no= _coswitch_hold_bash_switched= _coswitch_hold_bash_dead= _coswitch_hold_bash_unchecked=
   if [[ -n ${_coswitch_hold_bash_lenient-} ]]; then
     _coswitch_hold_bash_lenient=
     set -e

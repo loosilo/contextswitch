@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1204,9 +1205,9 @@ func TestHoldWaitsForSlowGit(t *testing.T) {
 	})
 }
 
-// A git that does not answer lets the commit run, and hold says so, once, and only where it had
-// something to ask. This one is a script whose child outlives it, as a wrapper around git can: the
-// line must not wait for that child.
+// A git that does not answer lets the commit run, and hold says so: once for each typed line, however
+// many commits are on it, and only where it had something to ask. This one is a script whose child
+// outlives it, as a wrapper around git can: the line must not wait for that child.
 func TestHoldSaysWhenGitDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	eachShell(t, func(t *testing.T, shell string) {
@@ -1216,7 +1217,7 @@ func TestHoldSaysWhenGitDoesNotAnswer(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git init: %v\n%s", err, out)
 		}
-		h.standInGit(t, `case " $* " in *" var "*) /bin/sleep 20; exit 1 ;; esac`)
+		h.standInGit(t, `case " $* " in *" var "*) echo >>"$HOME/asked"; /bin/sleep 20; exit 1 ;; esac`)
 		commit := func(name string) string {
 			return "git commit -qm " + name + " --allow-empty && printf '\\n== " + name + " ==\\n'\r"
 		}
@@ -1228,24 +1229,37 @@ func TestHoldSaysWhenGitDoesNotAnswer(t *testing.T) {
 			at{after: "\n== one ==", send: "", when: &ran},
 			at{after: holdPrompt, send: commit("two")},
 			at{after: "\n== two ==", send: ""},
+			// Two commits on one line: one line says it, and git is not waited for a second time.
+			at{after: holdPrompt, send: ": >~/asked && git commit -qm five --allow-empty && git commit -qm six --allow-empty && printf '\\n== asked %d ==\\n' \"$(wc -l <~/asked)\"\r"},
+			at{after: "\n== asked", send: ""},
 			// The contexts of this folder name no address: switching would not change the commit.
 			at{after: holdPrompt, send: "cd ../parcels; " + commit("three")},
 			at{after: "\n== three ==", send: ""},
 			at{after: holdPrompt, send: commit("four")},
 			at{after: "\n== four ==", send: "exit\r"},
 		))
-		if strings.Count(out, holdUnchecked) != 1 || strings.Contains(out, "Not run yet.") {
-			t.Fatalf("want the line once and no question:\n%s", out)
+		if strings.Count(out, holdUnchecked) != 3 || strings.Contains(out, "Not run yet.") {
+			t.Fatalf("want the line for each of the three typed lines, and no question:\n%s", out)
 		}
-		if i, j := strings.Index(out, holdUnchecked), strings.Index(out, "\n== one =="); i > j {
-			t.Fatalf("the line came after the commit:\n%s", out)
+		// Each line's notice stands before what its commit printed.
+		rest := out
+		for _, name := range []string{"one", "two"} {
+			before, after, found := strings.Cut(rest, "\n== "+name+" ==")
+			if !found || strings.Count(before, holdUnchecked) != 1 {
+				t.Fatalf("want the line before commit %s:\n%s", name, out)
+			}
+			rest = after
+		}
+		// One commit asks git twice: for the terminal and for the folder's one context.
+		if m := regexp.MustCompile(`\n== asked (\d+) ==`).FindStringSubmatch(out); m == nil || m[1] > "2" || len(m[1]) != 1 {
+			t.Errorf("git was asked again about the second commit of a line: %q", m)
 		}
 		// Git gets 1.4 s. The rest is for a busy machine, and far short of the child's 20 s.
 		if waited := ran.Sub(sent); waited > 8*time.Second {
 			t.Errorf("the commit ran %s after Enter", waited.Round(time.Millisecond))
 		}
-		if n := h.commits(t, "lindgren-bikes"); n != "3" {
-			t.Errorf("want both commits to run, got %s commits", n)
+		if n := h.commits(t, "lindgren-bikes"); n != "5" {
+			t.Errorf("want all four commits to run, got %s commits", n)
 		}
 	})
 }
@@ -1265,7 +1279,7 @@ func TestHoldSaysWhenNothingAnswers(t *testing.T) {
 				}
 				out := h.timed(t, started(
 					at{after: holdPrompt, send: replace + "\r"},
-					at{after: holdPrompt, send: "git commit -qm x --allow-empty && printf '\\n== ran ==\\n'\r"},
+					at{after: holdPrompt, send: "git commit -qm x --allow-empty && git commit -qm y --allow-empty && printf '\\n== ran ==\\n'\r"},
 					at{after: "\n== ran ==", send: "exit\r"},
 				))
 				want := 0

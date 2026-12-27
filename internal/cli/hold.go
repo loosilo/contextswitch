@@ -256,8 +256,8 @@ func (a *app) holdAsk(ctx context.Context, in io.Reader, args []string) (string,
 	if answer == nil || !a.holdReady() || a.holdRevision() != revision {
 		return "", nil
 	}
-	if answer.unchecked != "" {
-		return holdWire + " unchecked\n" + answer.unchecked, nil
+	if answer.unchecked {
+		return holdWire + " unchecked", nil
 	}
 	if ctx.Err() != nil {
 		return "", nil

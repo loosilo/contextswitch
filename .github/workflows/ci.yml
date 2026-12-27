@@ -5,7 +5,8 @@ name: ci
 on:
   push:
     branches: [next]
-  # edited: a pull request moved to another base runs again, so it never keeps checks skipped for the old one.
+  # edited: a pull request moved to another base runs again, replacing checks skipped for the old one. linux
+  # and macos report only once the jobs they need end, so wait for linux to report again after changing the base.
   pull_request:
     types: [opened, synchronize, reopened, edited]
   workflow_call:
@@ -166,9 +167,15 @@ jobs:
           ANALYSIS: ${{ needs.linux-analysis.result }}
           TESTS: ${{ needs.linux-tests.result }}
         run: |
-          printf 'changes: %s\nlinux-installer: %s\nlinux-analysis: %s\nlinux-tests: %s\n' \
-            "$CHANGES" "$INSTALLER" "$ANALYSIS" "$TESTS"
-          [[ "$CHANGES" == success && "$INSTALLER" == success && "$ANALYSIS" == success && "$TESTS" == success ]]
+          failed=
+          for job in "changes: $CHANGES" "linux-installer: $INSTALLER" "linux-analysis: $ANALYSIS" "linux-tests: $TESTS"; do
+            echo "$job"
+            [[ "$job" == *': success' ]] || failed+="${failed:+, }$job"
+          done
+          if [[ -n "$failed" ]]; then
+            echo "::error::$failed"
+            exit 1
+          fi
   linux-secrets:
     needs: changes
     if: needs.changes.outputs.code == 'true'

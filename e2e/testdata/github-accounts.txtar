@@ -4,6 +4,8 @@
 chmod 755 old/gh
 chmod 755 older/gh
 chmod 755 new/gh
+chmod 755 wrapper/gh
+chmod 755 slow/gh
 
 # Nothing is said of a context without the line, on a newer gh, or without gh.
 terminal -tty zsh silent.sh
@@ -23,6 +25,24 @@ stdout '^✗ github: gh 2\.45\.0 can mix up accounts; get 2\.75 or newer from cl
 stdout -count=2 '^✗ github: gh'
 stdout '!   contexts work, home: github: gh 2\.45\.0 can mix up accounts'
 stdout '^== doctor exit 1$'
+
+# A script reads it too, of this terminal and of a context.
+terminal bash json.sh
+stdout -count=2 '"cautions": \{'
+stdout -count=2 '"github.config": "github: gh 2\.45\.0 can mix up accounts'
+
+# A gh of the person's own that runs coswitch: the coswitch it calls does not ask it again, or they would
+# start each other without end. doctor asks once, however many contexts have the line.
+terminal bash wrapped.sh
+stdout 'can mix up accounts'
+stdout '^== use started gh 1 times$'
+stdout '^== doctor started gh 1 times$'
+# Typed, it starts twice: itself, and once more for the version its own coswitch asks.
+stdout '^== typed, gh started 2 times$'
+
+# One that hangs holds a switch up for a second, not for as long as what it started runs.
+terminal bash slow.sh
+stdout '^== quick$'
 
 # Here shows the lane without its check, and why. On a newer gh the same folder has its check.
 mkdir home/.config/gh-work home/.config/gh
@@ -76,6 +96,29 @@ coswitch show home
 coswitch doctor
 echo "== doctor exit $?"
 
+-- json.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work >/dev/null 2>&1
+coswitch show --json
+coswitch show home --json
+
+-- wrapped.sh --
+export PATH="$WORK/wrapper:$PATH"
+coswitch use work
+echo "== use started gh $(wc -l <"$WORK/starts" | tr -d ' ') times"
+: >"$WORK/starts"
+coswitch doctor >/dev/null 2>&1
+echo "== doctor started gh $(wc -l <"$WORK/starts" | tr -d ' ') times"
+: >"$WORK/starts"
+gh --version >/dev/null 2>&1
+echo "== typed, gh started $(wc -l <"$WORK/starts" | tr -d ' ') times"
+
+-- slow.sh --
+export PATH="$WORK/slow:$PATH"
+SECONDS=0
+coswitch use work
+if [ "$SECONDS" -lt 10 ]; then echo '== quick'; else echo "== took ${SECONDS}s"; fi
+
 -- here.sh --
 export PATH="$WORK/${GH:-old}:$PATH"
 coswitch use work >/dev/null 2>&1
@@ -100,6 +143,15 @@ echo 'gh version 2.39.2 (2023-11-27)'
 -- new/gh --
 #!/bin/sh
 echo 'gh version 2.75.0 (2025-07-09)'
+-- wrapper/gh --
+#!/bin/sh
+echo started >>"$WORK/starts"
+[ "$(wc -l <"$WORK/starts")" -gt 20 ] && exit 1 # so that a chain that does not end is cut off
+exec coswitch run work -- "$WORK/old/gh" "$@"
+-- slow/gh --
+#!/bin/sh
+sleep 30
+echo 'gh version 2.45.0 (2024-03-04)'
 -- hosts.yml --
 github.com:
     users:

@@ -87,8 +87,9 @@ coswitch never writes:
 - the value of a keychain secret to a file: the config names the keychain item
 
 History and output show `••••••` for values from the keychain, for settings named like a secret (`API_TOKEN`,
-`DB_PASSWORD`) or that set a variable named like one, and for any setting that refers to one of these with `${...}`. A setting that is only a
-reference shows that reference, unless it leads to a value from the keychain; any other is masked whole. An error from your own plugin or another program can repeat a value: coswitch masks it there too, and
+`DB_PASSWORD`) or that set a variable named like one, and for any setting that refers to one of these with `${...}`. Of those, a setting that is only a
+reference, such as `${env.API_TOKEN}`, shows the reference when it can be filled in without the keychain; any
+other is masked whole. An error from your own plugin or another program can repeat a value: coswitch masks it there too, and
 the password of an address where it stands as a word of its own, but not one of one to three characters. A secret typed in a flag
 is not masked: the error that refuses the flag can repeat it, and a `--reason` is kept as typed in
 `COSWITCH_STATE` and `~/.local/state/coswitch/history.jsonl`, which `coswitch history` prints. In any other

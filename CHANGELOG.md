@@ -14,17 +14,19 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ## [0.3.1] - 2026-12-27
 
-A password written inside an address no longer shows on your screen. The
+A password that coswitch recognises inside an address now shows as dots. It can miss one. The
 [release notes](https://github.com/loosilo/contextswitch/releases/tag/v0.3.1) say what to do if one was seen.
 
 ### Security
 
-- The password in an address such as `DATABASE_URL` shows as `••••••` wherever coswitch prints it, and so do
+- A password that coswitch recognises in an address such as `DATABASE_URL` shows as `••••••`, and so do
   signatures and tokens in the query, the password in `BUNDLE_<HOST>`, and a token before the `@`, unless it
   could be a plain user name. The rest of the address is still shown, and programs get the value unchanged. Up
   to 0.3.0 all of it was printed. A variable named like a secret, such as `AUTH_TOKEN_URL`, is dots only, as before.
 - While you type an address at a prompt, its password is hidden too. Digits at its start show for as long as they
   could be a port.
+- It goes by how the address is written. A `/`, `?` or `#` in a password, not written as `%2F`, `%3F` or `%23`,
+  can leave part or all of it shown. [The limits](docs/secrets.md#which-part-of-an-address-is-hidden).
 
 ### Changed
 

@@ -24,6 +24,9 @@ release](https://github.com/loosilo/contextswitch/releases/latest), another copy
 [What's new](../CHANGELOG.md) in each version. To have the name in your prompt, which older versions didn't
 offer, see [In your prompt](everyday.md#in-your-prompt).
 
+[Tab](commands.md#tab) completes names in any terminal you open after the update. If you added a
+`coswitch completion` line for that, it still works, and you can delete it.
+
 ## Go back to an earlier version
 
 If this terminal is switched, type `coswitch off` first, so that the version you have can put you back in the
@@ -123,6 +126,7 @@ it once in each. An older version may leave some: delete any line that still end
 - **It says `hand-written line kept`.** That's a coswitch line you typed yourself, so it's left to you: delete
   it.
 - **You added a `coswitch completion` line.** Delete it too, or new terminals will complain.
+- **You added `COSWITCH_TAB=off`.** Delete that line too.
 
 ### 3. AWS profiles
 

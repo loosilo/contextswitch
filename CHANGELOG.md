@@ -12,7 +12,23 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ## [Unreleased]
 
+### Added
+
+- Tab completes in zsh and bash with nothing to set up: commands, your context names wherever one goes, and
+  what `lane` and `set` take. It comes with the line `coswitch init` added, so after updating you only open a
+  new terminal. It also works in a zsh that never runs `compinit`, and in the bash of a Mac. A completion you
+  set up yourself stays, and `COSWITCH_TAB=off` turns this one off.
+
+### Changed
+
+- Tab starts no program. It no longer runs your plugins, or `docker`, `terraform`, `gcloud`, `pulumi` or
+  `kubectl`, to list values; it offers what your contexts and your files hold. `coswitch set KEY` still
+  lists them all.
+
 ### Fixed
+
+- With `set -u` in bash or `setopt nounset` in zsh, every new prompt printed `COSWITCH_EXPIRES: unbound
+  variable`.
 
 - `coswitch set terraform=live` asks why before it goes to production, as `coswitch lane terraform live`
   always has, and so do `use` and `run` for a value typed beside the context's name. A script that types such

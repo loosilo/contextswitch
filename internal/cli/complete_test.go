@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,5 +28,55 @@ func TestCompletionKeepsKeysContainingNAME(t *testing.T) {
 	}
 	if strings.Contains(got, ".NAME=") {
 		t.Errorf("the NAME placeholder is offered:\n%s", got)
+	}
+}
+
+// Tab draws its list on the screen: a value that is, or may hold, a password is never in it.
+func TestTabOffersNoPasswords(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("COSWITCH_CONFIG", "")
+	dir := filepath.Join(home, ".config", "coswitch")
+	write := func(path, body string, mode os.FileMode) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "plugins", "db.yaml"), "keys:\n  url: {sets: DB_URL}\n  token: {sets: DB_TOKEN}\n", 0o600)
+	write(filepath.Join(dir, "plugins", "scripted"), "#!/bin/sh\nprintf 'value\\n'\n", 0o700)
+	write(filepath.Join(dir, "config.yaml"), `contexts:
+  a:
+    env: {PLAIN: shown-nowhere}
+    db: {url: "postgres://app:hunter2@db.example/a", token: hunter2}
+    scripted: {value: may-be-a-password}
+    docker: colima
+  b:
+    db: {url: "${secrets.DB}", token: other}
+    docker: colima
+  c:
+    db: {url: "https://db.example/c"}
+`, 0o600)
+	a, err := newApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.load(); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string][]string{
+		"db.url":         {"https://db.example/c"},
+		"db.token":       nil,
+		"env.PLAIN":      nil,
+		"scripted.value": nil,
+		"docker.context": {"colima"},
+	} {
+		if got := a.knownValues(key); !slices.Equal(got, want) {
+			t.Errorf("%s offers %q, want %q", key, got, want)
+		}
 	}
 }

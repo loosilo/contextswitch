@@ -192,6 +192,9 @@ func (a *app) short(p string) string {
 
 // Main runs coswitch and returns its exit status.
 func Main(args []string) int {
+	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+		plugins.OnlyRead() // a Tab starts nothing (complete.go)
+	}
 	a, err := newApp()
 	for _, arg := range args {
 		if name, value, ok := strings.Cut(arg, "="); ok {
@@ -309,6 +312,17 @@ Once its command starts, run returns that command's exit code.`,
 // helpCmd is cobra's help command with its own words.
 func (a *app) helpCmd(root *cobra.Command) *cobra.Command {
 	return &cobra.Command{
+		ValidArgsFunction: func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+			var out []string
+			if target, rest, err := root.Find(args); err == nil && len(rest) == 0 {
+				for _, c := range target.Commands() {
+					if c.IsAvailableCommand() {
+						out = append(out, c.Name()+"\t"+c.Short)
+					}
+				}
+			}
+			return out, cobra.ShellCompDirectiveNoFileComp
+		},
 		Use:     "help [command]",
 		Short:   "Show help for a command",
 		Long:    "Show the help of a command, the same as `coswitch COMMAND --help`.",
@@ -389,8 +403,11 @@ func (a *app) completionCmd(root *cobra.Command) *cobra.Command {
 	return &cobra.Command{
 		Use:   "completion zsh|bash",
 		Short: "Print shell completions",
-		Long: `Print the completions of zsh or bash. For zsh, add this line to ~/.zshrc after
-compinit:
+		Long: `Tab already completes coswitch in a terminal that has the line of coswitch init:
+there is nothing to add. This prints the completion scripts of zsh and bash, for
+a set-up of your own, which then takes the place of coswitch's.
+
+For zsh, after compinit:
 
   source <(coswitch completion zsh)`,
 		Example:   "  coswitch completion zsh",

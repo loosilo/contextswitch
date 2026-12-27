@@ -678,8 +678,9 @@ question.
 A lane switched or taken here (coswitch lane, coswitch take) is saved as the
 settings it brought. If it came from a context with confirm: true, the saved
 context gets confirm: true too.`,
-		Example: "  coswitch save acme-dev-payments    # a new context from this terminal",
-		Args:    cobra.MaximumNArgs(1),
+		Example:           "  coswitch save acme-dev-payments    # a new context from this terminal",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: a.completeContext,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.save(args, dryRun, yes)
 		},

@@ -32,6 +32,7 @@ use and set, or one command with run.
 		Example: "  coswitch secret ls",
 	}
 	cmd.PersistentFlags().StringVarP(&context, "context", "c", "", "the context to change (default: this terminal's)")
+	_ = cmd.RegisterFlagCompletionFunc("context", a.completeContextFlag) // it fails only for a flag that is not there
 
 	set := &cobra.Command{
 		Use:   "set NAME",

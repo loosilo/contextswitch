@@ -1,0 +1,87 @@
+# Tab reads files and starts nothing: no plugin of the person's, no tool they use, not the keychain. What it
+# cannot read it leaves alone, without a word on the line being typed. Every program here writes to ~/ran
+# when it is started. Each shell removes that file once it is up: opening it is not a Tab.
+env TERMINAL_TIMEOUT=60s
+chmod 755 bin/record
+chmod 755 bin/mine
+chmod 755 h/.config/coswitch/plugins/mine
+terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mi{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' '=coswitch lane picky {tab}{enter}' 'T> ' '=coswitch lane docker {tab}{enter}' 'T> ' '=coswitch set namespace={tab}{enter}' 'T> ' '=coswitch set {tab}{enter}' 'T> ' '=coswitch use museum {tab}{enter}' 'T> ' '=coswitch take {tab}{enter}' 'T> ' '=coswitch take mine {tab}{enter}' 'T> ' '=coswitch lane {tab}{enter}' 'T> ' '=coswitch secret rm API_KEY -c mu{tab}{enter}' 'T> ' exit
+! exists h/ran
+stdout '^LINE:use:museum$'
+stdout '^LINE:lane:mine'
+stdout '^LINE:secret:rm:API_KEY:-c:museum$'
+! stdout 'coswitch: |hunter2'
+terminal -tty bash start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' '=coswitch lane docker {tab}{enter}' 'T> ' '=coswitch set namespace={tab}{enter}' 'T> ' '=coswitch set {tab}{tab}{enter}' 'T> ' '=coswitch take mine {tab}{enter}' 'T> ' exit
+! exists h/ran
+stdout '^LINE:use:museum$'
+! stdout 'coswitch: |hunter2'
+
+# A mistake in one context leaves every name. A file that cannot be read at all gives none, and says nothing.
+cp mistake.yaml h/.config/coswitch/config.yaml
+terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch take variables mu{tab}{enter}' 'T> ' exit
+stdout '^LINE:use:museum$'
+stdout '^LINE:take:variables:museum$'
+! stdout 'coswitch: |config.yaml|mistake'
+cp broken.yaml h/.config/coswitch/config.yaml
+terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' exit
+stdout '^LINE:use:mu$'
+! stdout 'coswitch: |yaml: |line [0-9]'
+terminal -tty bash start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' exit
+stdout '^LINE:use:mu$'
+! stdout 'coswitch: |yaml: |line [0-9]'
+! exists h/ran
+
+# With the program gone and the line still there, a Tab in a terminal that was open says nothing either.
+cp contexts.yaml h/.config/coswitch/config.yaml
+terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=PATH=/usr/bin:/bin{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' exit
+stdout '^LINE:use:mu$'
+! stdout 'not found'
+terminal -tty bash start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=PATH=/usr/bin:/bin{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' exit
+stdout '^LINE:use:mu$'
+! stdout 'not found'
+
+-- start.sh --
+export HOME="$WORK/h" ZDOTDIR="$WORK/h" PATH="$WORK/bin:$PATH"
+for name in security secret-tool docker kubectl aws gcloud terraform git node python3; do cp "$WORK/bin/record" "$WORK/bin/$name"; done
+shell=zsh; [ -n "$BASH_VERSION" ] && shell=bash
+printf 'eval "$(coswitch init %s)"\nPS1="T> "\ncoswitch() { printf LINE; printf ":%%s" "$@"; echo; }\n' "$shell" > "$HOME/.${shell}rc"
+exec "$shell" -i
+-- bin/record --
+#!/bin/sh
+echo "$0 $*" >> "$HOME/ran"
+-- bin/mine --
+#!/bin/sh
+echo "$0 $*" >> "$HOME/ran"
+-- h/.config/coswitch/plugins/mine --
+#!/bin/sh
+echo "$0 $*" >> "$HOME/ran"
+-- h/.config/coswitch/plugins/picky.yaml --
+sets: PICKY
+choices: echo "choices $*" >> "$HOME/ran"; echo one
+check: echo "check" >> "$HOME/ran"
+-- h/.config/coswitch/config.yaml --
+contexts:
+  museum:
+    docker: colima
+    kubernetes: {namespace: exhibits}
+    mine: gallery
+    picky: two
+    secrets: {API_KEY: museum/API_KEY}
+  bakery:
+    env: {DB_PASSWORD: hunter2}
+    mine: {value: ovens}
+-- contexts.yaml --
+contexts:
+  museum:
+    env: {API_URL: https://api.museum.example}
+-- mistake.yaml --
+contexts:
+  museum:
+    env: {API_URL: https://api.museum.example}
+  bakery:
+    kubernets: {namespace: typo}
+    expires: soon
+-- broken.yaml --
+contexts:
+  museum:
+    env: {API_URL: https://api.museum.example

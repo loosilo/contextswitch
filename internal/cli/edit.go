@@ -31,7 +31,7 @@ without saving the config. In a terminal, ask before replacing the config; --yes
 skips that question.`,
 		Example:           "  coswitch edit",
 		Args:              cobra.MaximumNArgs(1),
-		ValidArgsFunction: a.completeContexts,
+		ValidArgsFunction: a.completeContext,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := config.DefaultPath(a.home)
 			old, err := config.Load(path)

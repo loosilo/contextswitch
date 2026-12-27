@@ -1,0 +1,127 @@
+# What a person set up for coswitch themselves stays theirs, wherever in the startup file it stands. The
+# line docs/commands.md used to ask for keeps working, and one setting turns coswitch's Tab off.
+env TERMINAL_TIMEOUT=60s
+terminal -tty zsh zsh.sh
+stdout '^== compdef-above LINE:use:theirs-own$'
+stdout '^== compdef-below LINE:use:theirs-own$'
+stdout '^== compctl-above LINE:use:theirs-own$'
+stdout '^== compctl-below LINE:use:theirs-own$'
+stdout '^== fpath LINE:use:theirs-own$'
+stdout '^== old-line LINE:use:museum$'
+stdout '^== old-line-bakery LINE:use:bakery$'
+stdout '^== off-plain LINE:use:mu$'
+stdout '^== off-compinit LINE:use:mu$'
+stdout '^== strict LINE:use:museum$'
+! stdout 'command not found|parse error|not set|coswitch: '
+terminal -tty bash bash.sh
+stdout '^== complete-above LINE:use:theirs-own$'
+stdout '^== complete-below LINE:use:theirs-own$'
+stdout '^== lazy LINE:use:mu$'
+stdout '^== off LINE:use:mu$'
+stdout '^== strict LINE:use:museum$'
+! stdout 'command not found|syntax error|unbound|coswitch: '
+
+-- zsh.sh --
+# tab NAME TYPED RC: a home whose .zshrc is RC, a Tab pressed at the end of TYPED, and the line that runs.
+tab() {
+	export HOME="$WORK/h-$1" ZDOTDIR="$WORK/h-$1"
+	mkdir -p "$HOME/.config/coswitch" "$HOME/fpath"
+	cp "$WORK/contexts.yaml" "$HOME/.config/coswitch/config.yaml"
+	printf '#compdef coswitch\ncompadd theirs-own\n' > "$HOME/fpath/_coswitch"
+	printf '%s\n' "$3" > "$HOME/.zshrc"
+	# the script of completion asks through the function, so the stub hands that on
+	printf "PS1='T> '\ncoswitch() { [ \"\$1\" = __complete ] && { command coswitch \"\$@\"; return; }; printf '== $1 LINE'; printf ':%%s' \"\$@\"; echo; }\n" >> "$HOME/.zshrc"
+	printf '%s\t\nexit\n' "$2" > "$HOME/typed"
+	python3 -I "$WORK/type.py" zsh -i < "$HOME/typed"
+}
+line='eval "$(coswitch init zsh)" # added by coswitch'
+ci='autoload -Uz compinit && compinit -u'
+mine='_mine() { compadd theirs-own }'
+tab compdef-above 'coswitch use ' "$ci
+$mine
+compdef _mine coswitch
+$line"
+tab compdef-below 'coswitch use ' "$ci
+$line
+$mine
+compdef _mine coswitch"
+tab compctl-above 'coswitch use ' "compctl -k '(theirs-own)' coswitch
+$line"
+tab compctl-below 'coswitch use ' "$line
+compctl -k '(theirs-own)' coswitch"
+tab fpath 'coswitch use ' 'fpath=($HOME/fpath $fpath)'"
+$ci
+$line"
+old="$ci
+$line
+source <(coswitch completion zsh)"
+tab old-line 'coswitch use mu' "$old"
+tab old-line-bakery 'coswitch use bak' "$old"
+tab off-plain 'coswitch use mu' "COSWITCH_TAB=off
+$line"
+tab off-compinit 'coswitch use mu' "$ci
+$line
+COSWITCH_TAB=off"
+tab strict 'coswitch use mu' "setopt nounset ksh_arrays sh_word_split
+$line"
+-- bash.sh --
+tab() {
+	export HOME="$WORK/h-$1"
+	mkdir -p "$HOME/.config/coswitch" "$HOME/.local/share/bash-completion/completions"
+	cp "$WORK/contexts.yaml" "$HOME/.config/coswitch/config.yaml"
+	printf '%s\n' "$3" > "$HOME/.bashrc"
+	printf "PS1='T> '\ncoswitch() { printf '== $1 LINE'; printf ':%%s' \"\$@\"; echo; }\n" >> "$HOME/.bashrc"
+	printf '%s\t\nexit\n' "$2" > "$HOME/typed"
+	python3 -I "$WORK/type.py" bash -i < "$HOME/typed"
+}
+line='eval "$(coswitch init bash)" # added by coswitch'
+tab complete-above 'coswitch use ' "complete -W theirs-own coswitch
+$line"
+tab complete-below 'coswitch use ' "$line
+complete -W theirs-own coswitch"
+# bash-completion reads this folder only when no completion is set, so coswitch must set none.
+mkdir -p "$WORK/h-lazy/.local/share/bash-completion/completions"
+echo 'complete -W theirs-own coswitch' > "$WORK/h-lazy/.local/share/bash-completion/completions/coswitch"
+tab lazy 'coswitch use mu' "$line"
+tab off 'coswitch use mu' "COSWITCH_TAB=off
+$line"
+tab strict 'coswitch use mu' "set -u
+shopt -s nullglob
+$line"
+-- type.py --
+# Run a shell in a terminal of its own and type each line of stdin once its prompt, "T> ", is shown.
+import os, pty, re, select, sys, time
+
+lines = sys.stdin.read().splitlines()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+shown, seen, limit = b"", 0, time.time() + 20
+while time.time() < limit:
+    if not select.select([fd], [], [], 0.1)[0]:
+        continue
+    try:
+        got = os.read(fd, 4096)
+    except OSError:
+        break
+    if not got:
+        break
+    shown += got
+    at = shown.find(b"T> ", seen)
+    if at >= 0 and lines:
+        seen = at + 3
+        os.write(fd, lines.pop(0).encode() + b"\r")
+if lines:
+    os.kill(pid, 9)
+    print("never got its prompt:", lines)
+os.waitpid(pid, 0)
+text = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]|\r", b"", shown)
+sys.stdout.write(text.decode(errors="replace") + "\n")
+-- contexts.yaml --
+contexts:
+  museum:
+    env:
+      API_URL: https://api.museum.example
+  bakery:
+    env:
+      API_URL: https://api.bakery.example

@@ -10,9 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -42,9 +44,14 @@ type app struct {
 	lookup  func(string) (string, bool)
 	color   bool
 	width   int // columns of the terminal people read; 0 when it is not one
+
+	// Tests stand in for these; unset, they are asked of the machine.
+	interactive func() bool // somebody is at a terminal to answer
+	goos        string
 }
 
 func newApp() (*app, error) {
+	plugins.EnterCall()
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -72,13 +79,18 @@ func newApp() (*app, error) {
 
 // nameParts tells the config which names of a context are whose.
 func (a *app) nameParts() {
-	config.Short, config.Plugin, config.Unknown = a.reg.Short, a.reg.Plugin, a.unknownPart
+	config.Short, config.Section, config.Unknown = a.reg.Short, a.reg.Section, a.unknownPart
+	config.UserSource = a.reg.UserSource
+	config.Replaced = a.reg.Replaced
 }
 
 // unknownPart says what to do about a name in a context that no plugin has, "" for one that is there.
 func (a *app) unknownPart(name string) string {
 	if a.reg.Get(name) != nil {
 		return ""
+	}
+	if key := a.reg.Key("versions." + name); key.Example != "" {
+		return fmt.Sprintf("%s takes a version, like `%s: %s`", name, name, key.Example)
 	}
 	said := name + " is not a lane coswitch knows"
 	if near := plugins.Closest(name, a.laneNames()); near != "" {
@@ -111,6 +123,26 @@ func (a *app) load() error {
 	}
 	a.cfg = cfg
 	return nil
+}
+
+func (a *app) sayNameNotes(f terminal.Frame, failed bool) {
+	if a.cfg == nil || len(a.cfg.Notes) == 0 {
+		return
+	}
+	from := map[string]bool{}
+	for _, name := range slices.AppendSeq([]string{f.Context}, maps.Values(f.Lanes)) {
+		for ctx := a.cfg.Contexts[name]; ctx != nil && !from[ctx.Name]; ctx = a.cfg.Contexts[ctx.Extends] {
+			from[ctx.Name] = true
+		}
+	}
+	for _, note := range a.cfg.Notes {
+		if from[note.Context] {
+			fmt.Fprintln(a.stderr, "coswitch: "+a.shortValue(note.Text))
+			if failed {
+				fmt.Fprintln(a.stderr, note.Hint)
+			}
+		}
+	}
 }
 
 func (a *app) check(cfg *config.Config) error {
@@ -159,6 +191,11 @@ func Main(args []string) int {
 		root := a.commands()
 		root.SetArgs(args)
 		err = root.Execute()
+		for _, why := range a.reg.Stopped() { // it slows every command, those that need nothing of it too
+			if err == nil || !strings.Contains(err.Error(), why.Error()) {
+				fmt.Fprintln(os.Stderr, "coswitch: "+a.shortValue(why.Error()))
+			}
+		}
 	}
 	var exit exitError
 	switch {
@@ -353,6 +390,9 @@ compinit:
 // its line yet, and adding that line a second time by hand would put it there twice. A script never
 // reads it: run is what works there.
 func (a *app) needShell() error {
+	if err := plugins.CannotSwitch(); err != nil {
+		return err
+	}
 	return fmt.Errorf("%w\nin a script, use `coswitch run CONTEXT -- COMMAND`: it needs no shell function", a.loadShell())
 }
 
@@ -380,8 +420,9 @@ func (a *app) loadShell() error {
 	return fmt.Errorf("%s%s has no coswitch line: run `coswitch init`, then open a new terminal", msg, a.short(rc))
 }
 
-// inShell says whether coswitch runs through its shell function.
-func inShell() bool { return os.Getenv("COSWITCH_SHELL") != "" }
+// inShell says whether coswitch runs through its shell function. What a plugin calls does not, though it
+// inherits the variable.
+func inShell() bool { return os.Getenv("COSWITCH_SHELL") != "" && plugins.CannotSwitch() == nil }
 
 // shellCode is where the shell function reads code from, or nil when coswitch was run without it.
 func shellCode() *os.File {

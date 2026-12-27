@@ -1,0 +1,46 @@
+# The same key works after other switches and in a new terminal.
+terminal -tty zsh three.sh 'find' '=3' 'again:' '=1' 'again:' '=2' 'again:' '=2'
+stdout '(?ms)^== rc=0 context=estuary label=estuary$.*^== rc=0 context=bikes label=bikes$.*^== rc=0 context=bakery label=bakery$.*^== rc=0 context=bakery label=bakery$'
+terminal -tty bash one.sh 'find' '=1'
+stdout '^== rc=0 context=bikes label=bikes$'
+
+# Even an insertion before the original three leaves their assignments in place.
+cp inserted.yaml home/.config/coswitch/config.yaml
+terminal -tty zsh three.sh 'find' '=1' 'again:' '=2' 'again:' '=3' 'again:' '=4'
+stdout '(?ms)^== rc=0 context=bikes label=bikes$.*^== rc=0 context=bakery label=bakery$.*^== rc=0 context=estuary label=estuary$.*^== rc=0 context=allotment label=allotment$'
+
+# A context renamed by hand, here bikes to ridge, keeps the number, and the first press says whose it was.
+cp renamed.yaml home/.config/coswitch/config.yaml
+terminal -tty bash one.sh 'find' '=1' 'Press 1 again for ridge.' '=1'
+stdout '1 was bikes\.'
+stdout '^== rc=0 context=ridge label=ridge$'
+terminal -tty zsh one.sh 'find' '=1'
+! stdout 'was bikes'
+stdout '^== rc=0 context=ridge label=ridge$'
+
+-- three.sh --
+for n in 1 2 3 4; do
+  coswitch; rc=$?
+  echo; echo "== rc=$rc context=$COSWITCH_CONTEXT label=$LABEL"
+  [ "$n" = 4 ] || echo 'again:'
+done
+-- one.sh --
+coswitch; rc=$?
+echo; echo "== rc=$rc context=$COSWITCH_CONTEXT label=$LABEL"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bikes: {env: {LABEL: bikes}}
+  bakery: {env: {LABEL: bakery}}
+  estuary: {env: {LABEL: estuary}}
+-- inserted.yaml --
+contexts:
+  allotment: {env: {LABEL: allotment}}
+  bikes: {env: {LABEL: bikes}}
+  bakery: {env: {LABEL: bakery}}
+  estuary: {env: {LABEL: estuary}}
+-- renamed.yaml --
+contexts:
+  allotment: {env: {LABEL: allotment}}
+  ridge: {env: {LABEL: ridge}}
+  bakery: {env: {LABEL: bakery}}
+  estuary: {env: {LABEL: estuary}}

@@ -4,7 +4,93 @@ Every release of coswitch, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-27
+
+A `.env` file becomes a context with one command, going back takes you back to the folder too, and nothing
+that is missing is hidden any more. The [release notes](https://github.com/loosilo/contextswitch/releases/tag/v0.3.0)
+say what behaves differently if you used 0.2.1.
+
+### Added
+
+- `coswitch secret import .env -c client-a` makes the context if there is none of that name, and asks first
+  when the name is nearly one you have. Addresses and names are written as variables you can read; a value
+  that may be a secret goes to the keychain.
+- A secret can be used inside another value: `postgres://app:${DB_PASSWORD}@db.example/app` gets the password
+  from the keychain, and the whole address is masked. The form and `.env` import keep such a line too, and
+  give the command that stores the password if it is not there yet.
+- The installer and `coswitch init --prompt` show the context's name in your prompt. A prompt of your own is
+  left alone, and `coswitch doctor` says what would add the name to it.
+- A variable like `SURVEY_DATA: ~/data/estuary` reaches your program as a full path under your home directory.
+- When a context changes after you switched, because another terminal saved into it, you edited it or a password
+  was stored again, `coswitch` and `coswitch show` say what this terminal has, what the context says now, and the
+  command that brings it. Nothing switches by itself.
+- A plugin script can call coswitch: `coswitch list` anywhere, and `show`, `list --json` and `run` in its `apply`
+  and `choices`. What cannot work there, such as switching the terminal, stops the switch with a message that
+  names your plugin.
+- `coswitch init --contexts FOLDER` chooses where your contexts are kept.
+- When there is no context of the name you typed, coswitch says how to make one, from a `.env` file too.
+
+### Changed
+
+- **A `${...}` that leads to nothing stops the switch** and names the setting; `coswitch run`, `show` and `doctor`
+  say it too. Before, it was filled in as nothing. Write `$${` for a literal `${`.
+- **`~` at the start of a variable is your home directory.** For a folder on another machine, write the path
+  without it.
+- **`coswitch back` asks why** before it brings back a context with `confirm: true`, a lane taken from one or a
+  production value; `--reason` answers in a script. An expiry that would have to ask turns coswitch off in that
+  terminal instead.
+- **Import only adds.** Run again after the file changed, it names a value the context has and the command that
+  changes it, and no longer overwrites it.
+- **A context's own value wins over its parent's secret** of the same name, and a secret over its parent's plain
+  value, with no `null` to write.
+- `${secrets.NAME}` gives the secret. Before, it gave the name of its keychain item.
+- Installing is one line, and `coswitch` is there in that window and every new one. The installer asks two
+  questions, Enter being yes, and shows the lines before it adds them. Without a terminal it asks nothing and
+  changes no startup file.
+- `COSWITCH_VERSION=0.2.1` on the install line [brings back an earlier release](docs/troubleshooting.md#go-back-to-an-earlier-version).
+  The lines coswitch adds to your startup file work with 0.2.0 and 0.2.1 too.
+- `coswitch init` writes the `PATH` line itself, and on a Mac the line that makes bash read `~/.bashrc`.
+  `init --uninstall` removes every line it added. `init` no longer asks where to keep your contexts; a folder
+  you chose before stays.
+- A number on Here means the same context every time and in every terminal. With more than five contexts, the
+  first ones you switch to get the numbers and keep them; Tab, then a letter, reaches others. A number whose
+  context you removed says whose it was before it switches.
+- `coswitch back` and `coswitch off` print the list `coswitch use` prints: a line for each thing by the name you
+  gave it, what it is now and what it was. `coswitch show` lists the variables behind a line.
+- An expiry goes back past everything done on the expiring context, `set` and `take` included, in one step.
+- An email address on its own, like `MAIL_FROM=shop@bakery.example`, is no longer treated as a secret unless its
+  name sounds like one. One word with capitals, small letters and digits, like `Sunny-Day-2024`, is, and so is a
+  value that holds a key, even one that looks like a folder.
+
+### Fixed
+
+- coswitch no longer starts itself without end. This happened with a second copy of it on your `PATH`, such as
+  `coswitch-old`, and with a plugin script that called coswitch. A copy is no longer taken for a plugin.
+- A plugin that starts itself again and again is stopped, with what it started, and named. This happened when a
+  plugin script called an older coswitch. A sandbox that hides which processes run prevents the stop.
+- Your own plugins named `node`, `python`, `go`, `variables` or `kubectl` work again with the contexts you wrote
+  for them. A setting coswitch had under that name keeps its meaning, and coswitch says when a plugin shares it.
+- `coswitch back` and `coswitch off` take you back to the folder you were in, so your next commit no longer lands
+  in the other project. If you have since gone somewhere else, you stay there and they say so.
+- `coswitch` and `coswitch show` no longer put a ✓ beside a value your terminal does not have.
+- A value you `set` over a keychain secret reaches your program. Before, `set` said so and the secret stayed.
+  `save` does not write such a value to the file; it gives the command that keeps it in the keychain.
+- A `coswitch use` of the context you are already on is no longer a step for `coswitch back` when it changes
+  nothing.
+- In the form, what you type after a variable starts the next one instead of going nowhere; folders are no
+  longer drawn as dots; `20`, `MIN_COUNT=20` and `export MIN_COUNT=20` all save `20`; and each changed setting
+  says what it was.
+- `secret set`, `ls`, `rm` and `prune` fill in an item name like `${context}/db`, as a switch does. `rm` keeps such
+  an item while another context reads it.
+- A broken reference in a lane you `take` is blamed on the context it comes from.
+- Import leaves out a comment after a value, says how to keep a value that goes over several lines, and says that
+  a file holds passwords only when it does.
+
+### Security
+
+- In the form, a password under an ordinary name was drawn as you typed it. It now shows as dots.
+- In the form, one stray `n` kept a password as plain text in your contexts file. Plain text now takes `n` and then
+  `p`. If you added secrets in the form, look through your contexts with `coswitch edit`.
 
 ## [0.2.1] - 2026-12-26
 
@@ -109,6 +195,7 @@ The first release, for macOS (Intel, Apple silicon) and Linux (x86-64, ARM64), i
 - A context can also set a namespace, language versions, a virtualenv, a git identity, a Docker
   context, variables, keychain secrets and a folder, and ask why before you switch to it.
 
+[0.3.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.3.0
 [0.2.1]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.1
 [0.2.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.0
 [0.1.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.1.0

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -19,24 +20,33 @@ import (
 	"github.com/loosilo/contextswitch/internal/ui"
 )
 
-// editScreen returns the saved name so Here can reload it and switch.
-func (a *app) editScreen(name string) (string, error) {
+// editScreen returns the saved name so Here can reload it and switch. It waits when something has to be
+// done first, which the form's report says.
+func (a *app) editScreen(name string) (made string, waits bool, err error) {
 	draft := ui.EditDraft{Name: name, Values: map[string]string{}}
 	if name != "" {
 		ctx, settings, err := a.cfg.Resolve(name)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 		draft.Values = maps.Clone(settings)
 		draft.Values["folder"] = ctx.Folder
 	}
-	return ui.Edit(&editData{a: a, original: name}, draft)
+	// The saved report belongs in the shell after the form leaves the alternate screen.
+	var saved bytes.Buffer
+	form := *a
+	form.stderr = &saved
+	data := &editData{a: &form, original: name}
+	made, err = ui.Edit(data, draft)
+	_, writeErr := saved.WriteTo(a.stderr)
+	return made, data.waits, errors.Join(err, writeErr)
 }
 
 type editData struct {
 	a        *app
 	original string
 	settings []ui.EditSetting
+	waits    bool // what was saved does not reach a program whole yet
 }
 
 func (d *editData) Names() []string { return d.a.cfg.Order }
@@ -218,6 +228,15 @@ func (d *editData) Save(draft ui.EditDraft) error {
 	if draft.Name == "" {
 		return fmt.Errorf("give the context a name")
 	}
+	var before config.Settings
+	if d.original != "" {
+		ctx, settings, err := cfg.Resolve(draft.Name)
+		if err != nil {
+			return err
+		}
+		before = settings
+		before["folder"] = ctx.Folder
+	}
 	for _, key := range sortedKeys(draft.Changes) {
 		if err := d.Validate(key, draft.Changes[key], draft.Values); err != nil {
 			return err
@@ -235,7 +254,9 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		}
 		inherited, inheritedFolder = settings, parent.Folder
 		for key, value := range draft.Changes {
-			if name, ok := strings.CutPrefix(key, "env."); ok && value != "" && inherited["secrets."+name] != "" {
+			// A value the context already writes over the parent's secret is its own to change.
+			_, own := ctx.Settings[key]
+			if name, ok := strings.CutPrefix(key, "env."); ok && value != "" && inherited["secrets."+name] != "" && !own {
 				return fmt.Errorf("%s is inherited as a secret; choose secret to replace its value", name)
 			}
 		}
@@ -262,8 +283,14 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		clearKey("env." + name)
 		clearKey("secrets." + name)
 	}
+	made := &formLines{a: a, context: draft.Name, typed: draft.Secrets}
+	lines := map[string]string{} // the variables kept as lines made with others
 	draft.Changes = maps.Clone(draft.Changes)
 	for _, key := range sortedKeys(draft.Changes) {
+		if name, ok := strings.CutPrefix(key, "env."); ok && ui.Refers(name, draft.Changes[key]) {
+			draft.Changes[key] = made.own(draft.Values, draft.Changes[key])
+			lines[name] = draft.Changes[key]
+		}
 		value := draft.Changes[key]
 		if value == "" && !strings.HasPrefix(key, "env.") { // a variable can be set to nothing
 
@@ -279,7 +306,21 @@ func (d *editData) Save(draft ui.EditDraft) error {
 			cfg.SetContextKey(draft.Name, "confirm", "true")
 		}
 		if name, ok := strings.CutPrefix(key, "env."); ok {
-			clearKey("secrets." + name)
+			// The context's own secret goes. A parent's stays written: the value here takes its place.
+			cfg.Unset(draft.Name, "secrets."+name)
+		}
+	}
+	var filled, unfilled []string
+	draft.Secrets = maps.Clone(draft.Secrets)
+	made.typed = draft.Secrets
+	for _, name := range sortedKeys(draft.Secrets) {
+		if value := draft.Secrets[name]; ui.Refers(name, value) {
+			if full, err := made.expand(draft.Values, name, made.own(draft.Values, value)); err == nil {
+				draft.Secrets[name] = full
+				filled = append(filled, name)
+			} else {
+				unfilled = append(unfilled, name)
+			}
 		}
 	}
 	for name := range draft.Secrets {
@@ -330,6 +371,15 @@ func (d *editData) Save(draft ui.EditDraft) error {
 	if err != nil {
 		return fmt.Errorf("prepare context %s: %w%s", draft.Name, err, cleanup())
 	}
+	var changes []ui.HereLane
+	ctx, after, err := next.Resolve(draft.Name)
+	if err != nil {
+		return fmt.Errorf("prepare context %s: %w%s", draft.Name, err, cleanup())
+	}
+	if before != nil {
+		after["folder"] = ctx.Folder
+		changes = a.savedSettingChanges(before, after)
+	}
 	if err := cfg.Save(); err != nil {
 		return fmt.Errorf("save context %s: %w%s", draft.Name, err, cleanup())
 	}
@@ -343,11 +393,60 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		saved = ansi.Wrap(saved, a.width, "")
 	}
 	fmt.Fprintln(a.stderr, saved)
+	a.printReportLanes(changes, a.reportWidth(), false)
 	for _, key := range sortedKeys(draft.Changes) { // the form asks about a variable; a tool's it tells
 		if name := a.plainSecret(key, draft.Changes); name != "" && !strings.HasPrefix(key, "env.") {
 			fmt.Fprintln(a.stderr, a.fit(plainNote(a.reg.Said(key), name)))
 		}
 	}
+	for _, name := range filled {
+		fmt.Fprintln(a.stderr, a.fit("Stored "+name+" with ${...} filled in, so a later change to what it uses does not reach it."))
+	}
+	a.cfg = next // who owns a password is read from what was just saved
+	made.typed = nil
+	d.waits = made.sayFormNeeds(after, lines, unfilled)
 	a.pruneChangedSecrets(old, next.Contexts)
 	return nil
+}
+
+// savedSettingChanges compares the context on disk, which may differ from the live terminal.
+func (a *app) savedSettingChanges(before, after config.Settings) []ui.HereLane {
+	keys := map[string]bool{}
+	for key := range union(before, after) {
+		if name, ok := strings.CutPrefix(key, "secrets."); ok {
+			key = "env." + name
+		}
+		keys[key] = true
+	}
+	var changes []ui.HereLane
+	for _, key := range sortedKeys(keys) {
+		oldValue, had := before[key]
+		newValue, has := after[key]
+		name, variable := strings.CutPrefix(key, "env.")
+		var oldItem, newItem string
+		if variable {
+			oldItem, newItem = before["secrets."+name], after["secrets."+name]
+		}
+		if oldValue == newValue && had == has && oldItem == newItem {
+			continue
+		}
+		show := func(settings config.Settings, item string) string {
+			value, set := settings[key]
+			switch {
+			case item != "", value != "" && (oldItem != "" || newItem != ""):
+				return mask
+			case variable && ui.HoldsSecret(name, value):
+				return mask
+			case variable && set && value == "":
+				return `""`
+			}
+			return a.word(key, a.shortValue(a.shown(settings, key)), settings)
+		}
+		changes = append(changes, ui.HereLane{
+			Label: a.reg.Label(key),
+			Value: show(after, newItem),
+			Was:   show(before, oldItem),
+		})
+	}
+	return changes
 }

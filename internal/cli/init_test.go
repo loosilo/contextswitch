@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"os"
@@ -17,7 +16,7 @@ func initCommand(t *testing.T, home, input string, args ...string) (string, erro
 	t.Helper()
 	putCurrentBinaryOnPath(t)
 	var out bytes.Buffer
-	a := &app{home: home, stdout: &out, stderr: &out, reg: plugins.NewRegistry(nil)}
+	a := &app{home: home, stdout: &out, stderr: &out, reg: plugins.NewRegistry(nil), goos: "linux"}
 	cmd := a.commands()
 	cmd.SetIn(strings.NewReader(input))
 	cmd.SetArgs(append([]string{"init"}, args...))
@@ -277,38 +276,37 @@ func TestInitRespectsReadOnlyRC(t *testing.T) {
 	}
 }
 
-func TestInitRefusesBinaryMissingOrDifferentOnPath(t *testing.T) {
-	for _, different := range []bool{false, true} {
-		t.Run(fmt.Sprint(different), func(t *testing.T) {
-			home := t.TempDir()
-			bin := t.TempDir()
-			t.Setenv("PATH", bin)
-			t.Setenv("SHELL", "/bin/bash")
-			t.Setenv("COSWITCH_SHELL", "")
-			t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
-			if different {
-				if err := os.WriteFile(filepath.Join(bin, "coswitch"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
-			rc := filepath.Join(home, ".bashrc")
-			if err := os.WriteFile(rc, []byte("# original"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out bytes.Buffer
-			a := &app{reg: plugins.NewRegistry(nil), home: home, stdout: &out, stderr: &out}
-			cmd := a.initCmd()
-			cmd.SetArgs([]string{})
-			cmd.SetIn(strings.NewReader("y\n"))
-			err := cmd.Execute()
-			if err == nil || !strings.Contains(err.Error(), "export PATH=") {
-				t.Fatalf("wanted PATH repair, got %v, %s", err, out.String())
-			}
-			if data, _ := os.ReadFile(rc); string(data) != "# original" {
-				t.Fatalf("rc changed: %q", data)
-			}
-		})
+func TestInitRefusesAnotherBinaryOnPath(t *testing.T) {
+	home := t.TempDir()
+	otherCoswitchOnPath(t)
+	t.Setenv("SHELL", "/bin/bash")
+	t.Setenv("COSWITCH_SHELL", "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	rc := filepath.Join(home, ".bashrc")
+	if err := os.WriteFile(rc, []byte("# original"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	var out bytes.Buffer
+	a := &app{reg: plugins.NewRegistry(nil), home: home, stdout: &out, stderr: &out}
+	cmd := a.initCmd()
+	cmd.SetArgs([]string{})
+	cmd.SetIn(strings.NewReader("y\n"))
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "export PATH=") {
+		t.Fatalf("wanted PATH repair, got %v, %s", err, out.String())
+	}
+	if data, _ := os.ReadFile(rc); string(data) != "# original" {
+		t.Fatalf("rc changed: %q", data)
+	}
+}
+
+func otherCoswitchOnPath(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "coswitch"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
 }
 
 func putCurrentBinaryOnPath(t *testing.T) {
@@ -395,7 +393,7 @@ func TestUnsupportedShellHasOneMessage(t *testing.T) {
 func TestInitPathRefusalNamesToolOnce(t *testing.T) {
 	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("COSWITCH_SHELL", "")
-	t.Setenv("PATH", t.TempDir())
+	otherCoswitchOnPath(t)
 	a := &app{reg: plugins.NewRegistry(nil), home: t.TempDir()}
 	cmd := a.initCmd()
 	cmd.SetArgs([]string{})
@@ -589,7 +587,7 @@ func TestContextsHomeChoiceAndExistingFiles(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", "")
 			var out bytes.Buffer
 			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
-			if err := a.initContextsHome(bufio.NewReader(strings.NewReader(choice + "\n"))); err != nil {
+			if err := a.chooseContexts(choice); err != nil {
 				t.Fatal(err)
 			}
 			path := config.DefaultPath(home)
@@ -608,7 +606,7 @@ func TestContextsHomeChoiceAndExistingFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			out.Reset()
-			if err := a.initContextsHome(bufio.NewReader(strings.NewReader(""))); err != nil {
+			if err := a.ensureContextsFile(); err != nil {
 				t.Fatal(err)
 			}
 			after, err := os.ReadFile(path)
@@ -636,7 +634,7 @@ func TestContextsHomeChoiceAndExistingFiles(t *testing.T) {
 			}
 			var out bytes.Buffer
 			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
-			if err := a.initContextsHome(bufio.NewReader(strings.NewReader("ignored\n"))); err != nil {
+			if err := a.ensureContextsFile(); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(path)
@@ -648,7 +646,7 @@ func TestContextsHomeChoiceAndExistingFiles(t *testing.T) {
 }
 
 func TestContextsHomeFailuresKeepExistingData(t *testing.T) {
-	for _, scenario := range []string{"eof", "file-parent-is-file", "invalid-config", "existing-config", "link-blocked"} {
+	for _, scenario := range []string{"other-contexts", "file-parent-is-file", "invalid-config", "existing-config", "link-blocked"} {
 		t.Run(scenario, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("COSWITCH_CONFIG", "")
@@ -659,12 +657,18 @@ func TestContextsHomeFailuresKeepExistingData(t *testing.T) {
 			}
 			path := filepath.Join(target, "config.yaml")
 			original := []byte("# kept\ncontexts:\n  orin-lab: {}\n")
-			input := target + "\n"
+			input := target
 			switch scenario {
-			case "eof":
-				input = ""
+			case "other-contexts":
+				own := filepath.Join(config.Dir(home), "config.yaml")
+				if err := os.MkdirAll(filepath.Dir(own), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(own, []byte("contexts:\n  mine: {}\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			case "file-parent-is-file":
-				input = path + "/nested\n"
+				input = path + "/nested"
 			case "invalid-config":
 				original = []byte("contexts: [invalid]\n")
 			case "link-blocked":
@@ -677,7 +681,7 @@ func TestContextsHomeFailuresKeepExistingData(t *testing.T) {
 			}
 			var out bytes.Buffer
 			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
-			err := a.initContextsHome(bufio.NewReader(strings.NewReader(input)))
+			err := a.chooseContexts(input)
 			if (err == nil) != (scenario == "existing-config") {
 				t.Fatalf("unexpected result %v", err)
 			}
@@ -685,8 +689,15 @@ func TestContextsHomeFailuresKeepExistingData(t *testing.T) {
 			if readErr != nil || !bytes.Equal(original, got) {
 				t.Fatalf("existing data changed: %q %v", got, readErr)
 			}
-			if scenario != "existing-config" {
-				if _, err := os.Lstat(filepath.Join(config.Dir(home), "config.yaml")); err == nil {
+			own := filepath.Join(config.Dir(home), "config.yaml")
+			switch scenario {
+			case "existing-config":
+			case "other-contexts":
+				if data, err := os.ReadFile(own); err != nil || string(data) != "contexts:\n  mine: {}\n" {
+					t.Fatalf("own contexts changed: %q %v", data, err)
+				}
+			default:
+				if _, err := os.Lstat(own); err == nil {
 					t.Fatal("failed choice was remembered")
 				}
 			}
@@ -708,7 +719,7 @@ func TestContextsHomeExpandsHomeSpellings(t *testing.T) {
 			}
 			var out bytes.Buffer
 			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
-			if err := a.initContextsHome(bufio.NewReader(strings.NewReader(input + "\n"))); err != nil {
+			if err := a.chooseContexts(input); err != nil {
 				t.Fatal(err)
 			}
 			if got := config.DefaultPath(home); got != want {
@@ -730,7 +741,7 @@ func TestContextsHomeRejectsRelativeFoldersWithoutWriting(t *testing.T) {
 			t.Chdir(cwd)
 			var out bytes.Buffer
 			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
-			err := a.initContextsHome(bufio.NewReader(strings.NewReader(input + "\n")))
+			err := a.chooseContexts(input)
 			if err == nil || !strings.Contains(err.Error(), "absolute path") {
 				t.Fatalf("got %v", err)
 			}
@@ -762,7 +773,7 @@ func TestContextsHomeUsesFolderOfFileAnswer(t *testing.T) {
 			}
 			var out bytes.Buffer
 			a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
-			if err := a.initContextsHome(bufio.NewReader(strings.NewReader(input + "\n"))); err != nil {
+			if err := a.chooseContexts(input); err != nil {
 				t.Fatal(err)
 			}
 			want := filepath.Join(dir, "config.yaml")
@@ -789,7 +800,7 @@ func TestContextsHomeRelativeHintUsesAnswer(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	var out bytes.Buffer
 	a := &app{reg: plugins.NewRegistry(nil), home: home, stderr: &out}
-	err := a.initContextsHome(bufio.NewReader(strings.NewReader("dotfiles/cs\n")))
+	err := a.chooseContexts("dotfiles/cs")
 	if err == nil || !strings.Contains(err.Error(), "~/dotfiles/cs") {
 		t.Fatalf("hint does not use answer: %v", err)
 	}

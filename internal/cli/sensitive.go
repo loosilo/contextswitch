@@ -26,9 +26,20 @@ const mask = plugins.Mask
 
 // sensitive says whether setting key of s is sensitive: its own name looks like a secret's
 // (env.API_TOKEN, vault.token), as one of the variables it sets does, or its value refers, directly or through other settings, to a
-// setting or variable whose name does, or to a keychain secret. The values under secrets: are only
-// the names of items.
+// setting or variable whose name does, or to a keychain secret. So is a plain value that took a
+// secret's place. The values under secrets: are only the names of items.
 func sensitive(s config.Settings, key string, reg *plugins.Registry) bool {
+	hidden := func(name string) bool { return reg.LooksSecret(name) || reg.TookSecretsPlace(name, s[name]) }
+	return hidden(key) || refersTo(s, key, reg, func(name string) bool {
+		return strings.HasPrefix(name, "secrets.") || hidden(name) || reg.Leaks(name, s[name])
+	})
+}
+
+func keychainDerived(s config.Settings, key string, reg *plugins.Registry) bool {
+	return refersTo(s, key, reg, func(name string) bool { return strings.HasPrefix(name, "secrets.") })
+}
+
+func refersTo(s config.Settings, key string, reg *plugins.Registry, match func(string) bool) bool {
 	seen := map[string]bool{}
 	var leads func(string) bool
 	leads = func(key string) bool {
@@ -37,20 +48,23 @@ func sensitive(s config.Settings, key string, reg *plugins.Registry) bool {
 		}
 		seen[key] = true
 		for _, name := range config.Names(s[key]) {
+			if stored := config.SecretReference(s, name); stored != "" && match(stored) {
+				return true
+			}
 			if plugins.IsVariable(name) {
-				if plugins.LooksSecret(name) {
+				if match("env." + name) {
 					return true
 				}
 				continue
 			}
 			full, err := reg.Resolve(name)
-			if err == nil && (strings.HasPrefix(full, "secrets.") || reg.LooksSecret(full) || reg.Leaks(full, s[full]) || leads(full)) {
+			if err == nil && (match(full) || leads(full)) {
 				return true
 			}
 		}
 		return false
 	}
-	return reg.LooksSecret(key) || leads(key)
+	return leads(key)
 }
 
 // sensitiveVar says whether a variable is sensitive. secret is whether it is already known to be:
@@ -88,6 +102,9 @@ func (a *app) shown(s config.Settings, key string) string {
 	raw := s[key]
 	if raw == "" || !a.sensitive(s, key) {
 		return raw
+	}
+	if keychainDerived(s, key, a.reg) {
+		return mask
 	}
 	own := raw
 	for _, ref := range config.Refs(raw) {
@@ -232,15 +249,39 @@ func hideValues(text string, values []string) string {
 }
 
 // expandError keeps a secret out of the error of its ${...}: a password with ${ in it would
-// otherwise have that part quoted back as the name of a setting.
-func (a *app) expandError(f terminal.Frame, err error) error {
-	key, rest, _ := strings.Cut(err.Error(), " ")
-	if !strings.HasPrefix(rest, "uses ${") || !a.sensitive(a.rawSettings(f), key) {
+// otherwise have that part quoted back as the name of a setting or a variable.
+func (a *app) expandError(f terminal.Frame, raw config.Settings, err error) error {
+	var ref *config.ReferenceError
+	if !errors.As(err, &ref) || !a.sensitive(raw, ref.Key) {
 		return err
 	}
+	said := "names no setting"
+	if !ref.Unknown {
+		if !a.mayBeText(raw, ref) {
+			return err
+		}
+		said = "is not set (not repeated: it may be part of the secret)"
+	}
 	repair := "type it with $${ for a literal ${"
-	if owner := a.owner(f, key); owner != "" {
+	if owner := a.owner(f, ref.Key); owner != "" {
 		repair = "write a literal ${ as $${ with `coswitch edit " + shellWord(owner) + "`"
 	}
-	return fmt.Errorf("%s has a ${...} that names no setting\n%s", key, repair)
+	return fmt.Errorf("%s has a ${...} that %s\n%s", ref.Key, said, repair)
+}
+
+// mayBeText says whether a ${NAME} could be part of a secret typed into the config: the setting's own
+// name is a secret's, it has text beside its references, and NAME is neither a dotted setting nor a
+// keychain secret of this context.
+func (a *app) mayBeText(raw config.Settings, ref *config.ReferenceError) bool {
+	if !a.reg.LooksSecret(ref.Key) && !a.reg.Leaks(ref.Key, raw[ref.Key]) {
+		return false
+	}
+	text := raw[ref.Key]
+	for _, r := range config.Refs(text) {
+		text = strings.Replace(text, r, "", 1)
+	}
+	return text != "" && !slices.ContainsFunc(config.Names(ref.Ref), func(name string) bool {
+		_, declared := raw[config.SecretReference(raw, name)]
+		return declared || strings.Contains(name, ".")
+	})
 }

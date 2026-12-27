@@ -77,6 +77,6 @@ func (d oneLane) Terminal() HereTerminal {
 	return HereTerminal{Name: "payments", Lanes: []HereLane{d.l}}
 }
 
-func (d oneLane) Contexts() (recent, all []HereContext) {
-	return nil, []HereContext{{Name: "payments"}}
+func (d oneLane) Contexts() (recent, all []HereContext, numbersUnavailable bool) {
+	return nil, []HereContext{{Name: "payments"}}, false
 }

@@ -24,15 +24,18 @@ coswitch reads:
 - the keychain items your config names, through `security` (macOS) or `secret-tool` (Linux); `secret prune`
   also lists the names of every item coswitch stored
 - your shell's startup files (`~/.zshrc` or `~/.bashrc`, and bash's login file), on `init` and `doctor`, and when
-  a command finds the shell function missing
+  a command finds the shell function missing; `doctor` also reads `starship.toml` and `~/.p10k.zsh`, to see
+  whether your prompt shows the context's name
 - `~/.pg_service.conf`, for the names of the services in it, when it lists Postgres services to pick from
 - the folders where pyenv, uv, mise, nvm, fnm, Go and Homebrew install versions
 - the `.env` file you give `coswitch secret import`
+- while a plugin of yours runs, which processes run, and what those it started were started with, to stop one that
+  starts itself again and again
 
 It runs the `aws` CLI, `kubectl`, your editor on `edit`, the command you give `run`, and every plugin in
-`~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`. To list the values you can pick from, on
-Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`, `pulumi` and `sed`, each for its own lane,
-and the command under `choices` in a plugin file of yours.
+`~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`, except a copy of coswitch. To
+list the values you can pick from, on Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`,
+`pulumi` and `sed`, each for its own lane, and the command under `choices` in a plugin file of yours.
 coswitch opens no network connection of its own; the tools and plugins it runs may.
 
 coswitch writes:
@@ -42,9 +45,12 @@ coswitch writes:
   `.edit-<number>.yaml` beside it, which stays there if the editor fails, the edit does not parse or you
   do not save it.
 - `~/.config/coswitch/plugins/<name>`, on `plugin new`: a file for you to edit, and never over one that is there
-- on `init`, one line at the end of `~/.zshrc` or `~/.bashrc` once you agree (the file keeps its
-  permissions), a note in `~/.local/state/coswitch/` so that `init --uninstall` can put the file back, and,
-  the first time, the config file in the folder you name, with a link to it from `~/.config/coswitch/`
+- on `init`, which the installer runs, and only once you agree to the lines it shows: the coswitch line and,
+  where `PATH` lacks it, a `PATH` line in `~/.zshrc` or `~/.bashrc`, and on a Mac with bash a line in your
+  login file that loads `~/.bashrc` (each file keeps its permissions). Also a note in
+  `~/.local/state/coswitch/` so that `init --uninstall` can put the file back, an empty config file where
+  there is none, and with `--contexts` the config file in the folder you name, with a link to it from
+  `~/.config/coswitch/`
 - one block of `~/.aws/config`, between `# BEGIN coswitch` and `# END coswitch`, and only on `discover`.
   `discover` writes its plan once you accept it, or without asking with `--yes`, `--json` or without a
   terminal, and never with `--dry-run`. Before writing, it copies each file it changes (this one, the
@@ -55,7 +61,7 @@ coswitch writes:
 - the directory `~/.aws/cli/cache`, created empty on `discover` if missing, for the AWS CLI's
   credential cache
 - in `~/.local/state/coswitch/`: one kubeconfig per terminal, the history of switches, the backups,
-  and empty markers for tips shown once
+  empty markers for tips shown once, and, on Here, which context each number key means
 - keychain items, added by `secret set`, `secret import` and Here's form, and deleted by `secret rm`,
   `secret prune`, and when a change you saved or accepted leaves no context naming one. On macOS values
   reach `security` on stdin, and on Linux `secret-tool` too, so they never show in the process list.

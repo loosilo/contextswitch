@@ -1,0 +1,55 @@
+# A folder to return to that is gone, or cannot be entered, does not stop the rest from being put back:
+# the terminal stays where it is, and says so.
+terminal bash gone.sh
+stdout '^  folder stays ~/work/bikes, ~/work/bakery no longer exists$'
+stdout '^== back bakery '$WORK'/home/work/bikes bakery$'
+stdout '^  folder stays ~/work/bikes, ~/work/inbox no longer exists$'
+stdout '^== off off '$WORK'/home/work/bikes gone$'
+# Nor does the folder the terminal is in being removed from under it.
+# macOS still names a removed folder, so only Linux cannot read it.
+[linux] terminal bash here.sh
+[linux] stdout '^  folder unchanged: the current one cannot be read$'
+[linux] stdout '^== off off gone$'
+[unix] terminal zsh shut.sh
+stdout '^  folder stays ~/work/bikes, ~/work/inbox cannot be entered$'
+stdout '^== off off '$WORK'/home/work/bikes gone$'
+
+-- gone.sh --
+set -e
+mkdir ~/work/bakery
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+rmdir ~/work/bakery
+coswitch back
+echo "== back $COSWITCH_CONTEXT $PWD $SHOP"
+coswitch off >/dev/null 2>&1
+mkdir ~/work/inbox
+cd ~/work/inbox
+coswitch use bikes >/dev/null 2>&1
+rmdir ~/work/inbox
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD ${SHOP:-gone}"
+
+-- here.sh --
+set -e
+coswitch use bikes >/dev/null 2>&1
+rm -r ~/work/bikes
+coswitch off
+echo "== off ${COSWITCH_CONTEXT:-off} ${SHOP:-gone}"
+
+-- shut.sh --
+set -e
+mkdir -p ~/work/bikes
+mkdir ~/work/inbox
+cd ~/work/inbox
+coswitch use bikes >/dev/null 2>&1
+chmod 000 ~/work/inbox
+coswitch off
+chmod 700 ~/work/inbox
+echo "== off ${COSWITCH_CONTEXT:-off} $PWD ${SHOP:-gone}"
+
+-- home/work/bikes/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery: {folder: ~/work/bakery, SHOP: bakery}
+  bikes: {folder: ~/work/bikes, SHOP: bikes}

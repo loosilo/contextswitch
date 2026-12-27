@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -65,6 +66,7 @@ type settingRow struct {
 	Changed bool   `json:"changed_here,omitempty"`
 	Saved   string `json:"saved,omitempty"`
 	From    string `json:"from,omitempty"` // the other context a lane's setting was taken from
+	Now     string `json:"now,omitempty"`  // what the context says now, when the terminal has something else
 }
 
 func (a *app) rows(p *plan) []settingRow {
@@ -77,10 +79,24 @@ func (a *app) rows(p *plan) []settingRow {
 		if _, ok := p.frame.Set[k]; ok {
 			r.Changed, r.Saved, r.From = true, a.shown(p.saved, k), p.frame.Lanes[terminal.LaneOfSetting(k)]
 		}
+		if l, ok := p.hand[k]; ok {
+			r.Value, r.Written, r.Note = joinShown(l.DisplayValue(), l.Role), "", l.Note
+		}
+		if n, ok := p.changed[k]; ok { // what the terminal has is not what the context says now
+			r.Value, r.Written, r.Note, r.Now = joinShown(n.had, n.role), "", n.note, n.now
+		}
 		out = append(out, r)
 	}
 	for _, key := range a.written(p) {
 		add(key)
+	}
+	for _, key := range p.dropped() {
+		n := p.changed[key]
+		out = append(out, settingRow{Key: key, Value: joinShown(n.had, n.role), Note: n.note})
+	}
+	if n, ok := p.changed[folderKey]; ok {
+		wd, _ := os.Getwd()
+		out = append(out, settingRow{Key: folderKey, Value: a.short(wd), Note: n.note, Now: n.now})
 	}
 	return out
 }
@@ -89,7 +105,7 @@ func (a *app) printRows(p *plan) {
 	rows := a.rows(p)
 	var cols [][2]string
 	for _, r := range rows {
-		left := fmt.Sprintf("%-22s %s", a.reg.Said(r.Key), a.word(r.Key, r.Value, p.settings))
+		left := fmt.Sprintf("%-22s %s", a.reg.Said(r.Key), a.word(r.Key, a.shortValue(r.Value), p.settings))
 		var notes []string
 		if r.Written != "" {
 			notes = append(notes, "= "+r.Written)
@@ -124,16 +140,24 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		fmt.Fprintln(a.stderr, "This terminal has no context. `coswitch use NAME` switches it; `coswitch list` shows the contexts.")
 		return nil
 	}
-	p, err := a.planHere(f)
+	plan := a.planHere
+	if plugins.CannotSwitch() != nil && !verbose {
+		plan = a.planQuiet // a plugin asks: the settings are known without running it again, its variables are not
+	}
+	p, err := plan(f)
+	a.sayNameNotes(f, err != nil)
 	if err != nil {
 		return fmt.Errorf("this terminal is %s, but %v", describe(f), err)
 	}
+	p.changed = a.contextChanges(p)
+	p.hand = a.handChanged(p)
+	update := a.update(p, p.changed)
 	drift := a.state.Drift(a.lookup)
 	outranked := a.outranked(p)
 	overrides := a.overridden(p)
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
-		if !c.removed {
+		if !c.removed && !a.changedByContext(p, c.Path) {
 			fileDrift = append(fileDrift, fmt.Sprintf("%s was changed outside coswitch. `coswitch use %s` makes it: %s", a.short(c.Path), terminal.Quote(f.Context), c.About))
 		}
 	}
@@ -151,6 +175,9 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		if len(p.effect.Missing) > 0 {
 			out["missing"] = p.effect.Missing
 		}
+		if update != "" {
+			out["to_update"] = update
+		}
 		return a.json(out)
 	}
 	head := "This terminal: " + describe(f)
@@ -165,10 +192,13 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	if l := a.laneSources(p); l != "" {
 		fmt.Fprintln(a.stderr, "  lanes: "+l)
 	}
+	if update != "" {
+		a.sayUpdate(update)
+	}
 	if verbose {
 		fmt.Fprintln(a.stderr, "\nVariables coswitch sets here:")
 		var rows [][2]string
-		for _, v := range p.vars() {
+		for _, v := range a.varsHere(p) {
 			line := v.Name + "=" + mask
 			switch {
 			case v.Value == nil:
@@ -178,7 +208,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 			}
 			rows = append(rows, [2]string{line, a.source(p, v.From)})
 		}
-		if len(p.effect.Path) > 0 {
+		if len(p.effect.Path) > 0 && len(p.changed) == 0 && !slices.Contains(drift, "PATH") {
 			base, _ := a.state.BaseLookup(a.lookup)("PATH")
 			var first []string
 			for _, d := range p.dirs() {
@@ -186,6 +216,14 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 			}
 			path := terminal.PrependPath(base, first)
 			rows = append(rows, [2]string{"PATH=" + a.shortValue(path), a.pathSource(p)})
+		} else if path, ok := a.lookup("PATH"); ok && len(a.state.Path) > 0 {
+			var hidden []string
+			for i, d := range a.state.Path {
+				if i < len(a.state.Hidden) && a.state.Hidden[i] {
+					hidden = append(hidden, d)
+				}
+			}
+			rows = append(rows, [2]string{"PATH=" + a.shortValue(*shownPath(&path, hidden)), ""})
 		}
 		a.columns(rows)
 	}
@@ -253,6 +291,7 @@ func (a *app) printOutranked(p *plan, names, changed []string) {
 // showContext prints what switching to f would do, from this terminal, without doing it.
 func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	p, err := a.planHere(f)
+	a.sayNameNotes(f, err != nil)
 	if err != nil {
 		return err
 	}
@@ -310,14 +349,20 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 func (a *app) listKeys() error {
 	var p *plan
 	if !a.state.Frame.Empty() {
-		p, _ = a.planHere(a.state.Frame)
+		if p, _ = a.planHere(a.state.Frame); p != nil {
+			p.changed = a.contextChanges(p)
+			p.hand = a.handChanged(p)
+		}
 	}
 	head := "Settings, and their values in this terminal (" + describe(a.state.Frame) + ")."
 	fmt.Fprintln(a.stderr, head+" Change one with `coswitch set key=value`.")
+	var unasked error
 	for _, pl := range a.reg.List {
 		fmt.Fprintf(a.stderr, "\n%s  %s\n", a.paint("1", pl.Name()), a.dim(pl.About()))
 		var rows [][2]string
-		for _, k := range pl.Keys() {
+		keys := pl.Keys()
+		unasked = cmp.Or(unasked, a.reg.Unasked(config.Settings{pl.Name(): ""}))
+		for _, k := range keys {
 			if k.Name == plugins.AnyName {
 				var have []string
 				if p != nil {
@@ -332,9 +377,17 @@ func (a *app) listKeys() error {
 			full := pl.Name() + "." + k.Name
 			val := "-"
 			if p != nil && p.settings[full] != "" {
-				val = p.shown(full)
+				val = a.shortValue(p.shown(full))
 				if _, changed := p.frame.Set[full]; changed {
 					val += "*"
+				}
+			}
+			if p != nil {
+				if l, ok := p.hand[full]; ok {
+					val = joinShown(l.DisplayValue(), l.Role)
+				}
+				if n, ok := p.changed[full]; ok {
+					val = cmp.Or(joinShown(n.had, n.role), "-")
 				}
 			}
 			changes := "changes " + k.Changes
@@ -346,7 +399,7 @@ func (a *app) listKeys() error {
 		a.columns(rows)
 	}
 	fmt.Fprintln(a.stderr, "\n* changed in this terminal. In values, ${git.email} is another setting and ${HOME} a variable.")
-	return nil
+	return unasked
 }
 
 func (a *app) listCmd() *cobra.Command {
@@ -367,6 +420,9 @@ func (a *app) listCmd() *cobra.Command {
 				var out []map[string]any
 				for _, n := range a.cfg.Order {
 					ctx, s, _ := a.cfg.Resolve(n)
+					if err := a.reg.Unasked(s); err != nil {
+						return inContext(n, err)
+					}
 					shown := config.Settings{}
 					for k := range s {
 						shown[k] = a.shown(s, k)

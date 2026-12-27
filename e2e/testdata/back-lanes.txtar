@@ -1,0 +1,44 @@
+# A lane of AWS or kubectl is one line in what back and off print, not the variables behind it.
+cp kube.yaml home/.kube/config
+terminal zsh lanes.sh
+cmp stdout lanes.out
+
+-- lanes.sh --
+set -e
+printf '[profile client-a]\nregion = eu-west-1\n[profile client-b]\nregion = us-east-1\n' >> ~/.aws/config
+coswitch use client-a >/dev/null 2>&1
+coswitch use client-b >/dev/null 2>&1
+coswitch back
+coswitch off
+-- lanes.out --
+Back to client-a (was client-b).
+  AWS        client-a  was client-b
+  kubectl    a-cluster  was b-cluster
+  namespace  orders  was default
+coswitch is off in this terminal; every variable is as it was before.
+  AWS        not set  was client-a
+  kubectl    none  was a-cluster
+  namespace  default  was orders
+  - ~/.local/state/coswitch/kube/$$.yaml   removed, nothing needs it now
+-- kube.yaml --
+apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster: {server: 'https://127.0.0.1:6443'}
+contexts:
+- name: a-cluster
+  context: {cluster: c, user: u}
+- name: b-cluster
+  context: {cluster: c, user: u}
+users:
+- name: u
+  user: {}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  client-a:
+    aws: client-a
+    kubernetes: {context: a-cluster, namespace: orders}
+  client-b:
+    aws: client-b
+    kubernetes: {context: b-cluster}

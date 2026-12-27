@@ -1,0 +1,162 @@
+[!keychain] skip 'needs an isolated keychain or Secret Service'
+env TERMINAL_COLUMNS=80
+terminal -tty zsh import.sh 'Create "yogaa" anyway? [y/N]' n
+stdout 'Created context yoga in ~/.config/coswitch/config.yaml\.'
+stdout 'Written in ~/.config/coswitch/config.yaml:\s+API_URL, DB_NAME, MAIL_FROM'
+stdout 'MAIL_FROM +shop@yoga-room.example'
+stdout 'Hidden in the .*(keychain|Secret Service).*:\s+.*DB_PASSWORD'
+stdout 'Nothing to add to context yoga from staging.env\.'
+stdout 'coswitch secret import near.env -c yoga'
+stdout 'Switched to yoga'
+stdout 'API_URL +https://staging.yoga-room.example'
+stdout 'DB_PASSWORD +••••••'
+stdout 'Cancelled'
+stdout '^first import, repeat, and declined near match passed$'
+! stdout 'violet.fixture|ghp_fixture|hidden.fixture|hidden-address.fixture|Sunny-Day|literal-secret-value|rotated.fixture'
+! grep 'violet.fixture|ghp_fixture|hidden.fixture|hidden-address.fixture|Sunny-Day|literal-secret-value' home/.config/coswitch/config.yaml
+grep 'MAIL_FROM: shop@yoga-room.example' home/.config/coswitch/config.yaml
+
+terminal zsh earlier.sh
+stdout 'Unchanged, though orchard.env differs:\s+API_URL'
+stdout 'coswitch secret set API_URL -c orchard'
+! stdout 'previous.orchard|rotated.fixture'
+stdout '^earlier import kept$'
+
+# A key over several lines is not read: the two commands printed keep it, run as they are written.
+terminal zsh key.sh
+stdout 'key.env:2: PRIVATE_KEY goes over several lines\s+import does not read such a value'
+stdout 'Kept as written, with the \$\.\.\. not filled in:\s+RUNS, SURVEY_FILE'
+stdout 'coswitch fills \$\{env\.SURVEY_DATA\} itself: write RUNS, SURVEY_FILE\s+that way'
+stdout '^the key reaches the program whole$'
+stdout '^kept as written, then filled as it says$'
+! stdout 'MIIfixture'
+
+# A child of another context gets its own values, and the parent keeps its own.
+terminal bash child.sh
+stdout '^the child has its own$'
+
+-- import.sh --
+set -e
+config=$HOME/.config/coswitch/config.yaml
+test ! -e "$config"
+coswitch secret import staging.env -c yoga
+coswitch use yoga
+sh check.sh
+cp "$config" before.yaml
+coswitch secret import staging.env -c yoga
+cmp "$config" before.yaml
+coswitch use yoga
+sh check.sh
+rc=0
+coswitch secret import near.env -c yogaa || rc=$?
+test "$rc" = 2
+cmp "$config" before.yaml
+coswitch secret ls -c yoga > items
+! grep -q '^.*NEAR_TOKEN' items
+echo 'first import, repeat, and declined near match passed'
+
+-- check.sh --
+#!/bin/sh
+set -e
+test "$API_URL" = 'https://staging.yoga-room.example'
+test "$DB_NAME" = yoga_room_staging
+test "$MAIL_FROM" = 'shop@yoga-room.example'
+test "$DB_PASSWORD" = 'violet-fixture!'
+test "$MESSAGE" = 'hidden-fixture!'
+test "$API_TOKEN" = ghp_fixture123
+test "$DB_URL" = 'https://worker:hidden-address-fixture@db.yoga-room.example'
+test "$DOT_TOKEN" = '~/literal-secret-value'
+test "$ADMIN" = Sunny-Day-2024
+
+-- staging.env --
+API_URL=https://staging.yoga-room.example
+DB_NAME=yoga_room_staging
+MAIL_FROM=shop@yoga-room.example
+DB_PASSWORD=violet-fixture!
+MESSAGE=hidden-fixture!
+API_TOKEN=ghp_fixture123
+DB_URL=https://worker:hidden-address-fixture@db.yoga-room.example
+ADMIN=Sunny-Day-2024
+DOT_TOKEN=~/literal-secret-value
+
+-- near.env --
+NEAR_TOKEN=near-match-fixture!
+
+-- earlier.sh --
+set -e
+config=$HOME/.config/coswitch/config.yaml
+mkdir -p "$(dirname "$config")"
+cat > "$config" <<'YAML'
+contexts:
+  orchard:
+    secrets:
+      API_URL: orchard/remembered-url # from an earlier import
+YAML
+printf '%s\n' https://previous.orchard.example | coswitch secret set API_URL -c orchard
+cp "$config" before.yaml
+coswitch secret import orchard.env -c orchard
+cmp "$config" before.yaml
+coswitch run orchard -- sh -c 'test "$API_URL" = https://previous.orchard.example'
+echo 'earlier import kept'
+
+-- orchard.env --
+API_URL=https://staging.orchard.example
+
+-- key.sh --
+set -e
+rc=0
+coswitch secret import key.env -c studio 2> said || rc=$?
+cat said
+test "$rc" = 1
+grep -v -e MIIfixture -e PRIVATE key.env > copy.env
+coswitch secret import copy.env -c studio
+awk '/BEGIN/,/END/' key.env | sed 's/^PRIVATE_KEY="//; s/"$//' > value.txt
+eval "$(grep -o 'coswitch secret set PRIVATE_KEY.*' said)"
+coswitch run studio -- sh -c 'test "$PRIVATE_KEY" = "$(cat value.txt)"'
+echo 'the key reaches the program whole'
+# A folder is written in the file, braces and all, and the program gets it as the .env has it.
+coswitch run studio -- sh -c 'test "$RUNS" = "$HOME/runs/\${SURVEY_DATA}"'
+# Written as the line said, outside secrets, the same two are filled.
+EDITOR="sh $PWD/fill.sh" coswitch edit studio --yes
+coswitch run studio -- sh -c 'test "$RUNS" = "$HOME/runs/$HOME/data/studio" && test "$SURVEY_FILE" = "$HOME/data/studio/survey.csv"'
+echo 'kept as written, then filled as it says'
+
+-- fill.sh --
+sed -e '/SURVEY_FILE: studio/d' -e '/^ *RUNS:/d' \
+  -e 's|^\( *\)SURVEY_DATA:.*|&\
+\1RUNS: ~/runs/${env.SURVEY_DATA}\
+\1SURVEY_FILE: ${env.SURVEY_DATA}/survey.csv|' "$1" > "$1.new"
+cat "$1.new" > "$1"
+
+-- key.env --
+SURVEY_DATA=~/data/studio
+PRIVATE_KEY="-----BEGIN PRIVATE KEY-----
+MIIfixtureOneLine
+MIIfixtureTwo==
+-----END PRIVATE KEY-----"
+SURVEY_FILE=${SURVEY_DATA}/survey.csv
+RUNS=~/runs/${SURVEY_DATA}
+
+-- child.sh --
+set -e
+config=$HOME/.config/coswitch/config.yaml
+mkdir -p "$(dirname "$config")"
+cat > "$config" <<'YAML'
+contexts:
+  harbour:
+    API_URL: https://live.harbour.example
+    secrets:
+      DB_PASSWORD: harbour/DB_PASSWORD
+  harbour-test:
+    extends: harbour
+YAML
+printf '%s\n' 'live-password!' | coswitch secret set DB_PASSWORD -c harbour
+coswitch secret import harbour.env -c harbour-test
+! grep -q 'rotated-fixture' "$config"
+coswitch run harbour-test -- sh -c 'test "$DB_PASSWORD" = "rotated-fixture!" && test "$API_URL" = https://test.harbour.example'
+coswitch run harbour -- sh -c 'test "$DB_PASSWORD" = "live-password!" && test "$API_URL" = https://live.harbour.example'
+echo 'the child has its own'
+
+-- harbour.env --
+API_URL=https://test.harbour.example
+DB_PASSWORD=rotated-fixture!

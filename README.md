@@ -39,11 +39,10 @@ coswitch use client-a
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh
-coswitch init
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"
 ```
 
-If the first line prints a `PATH` line, add that before the second. Then open a new terminal, type `coswitch`, press `+` and make your first context.
+It asks before it adds a line to your shell. Then type `coswitch`, press `+` and make your first context.
 
 ## A context is anything you want it to be
 

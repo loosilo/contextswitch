@@ -13,5 +13,5 @@ contexts: {short: {expires: 1s, env: {SHORT: "yes"}}}
 -- expiry.out --
 == yes
 short expired; back to this terminal as it was before coswitch.
-  - SHORT (was yes)   as before coswitch
+  SHORT      not set  was yes
 == gone

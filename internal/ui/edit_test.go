@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/loosilo/contextswitch/internal/plugins"
+	"maps"
+	"math/rand/v2"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -493,11 +496,11 @@ func TestEditKeepsReplacesOrClearsAHiddenValue(t *testing.T) {
 		{"untouched in the keychain", "secrets.API_TOKEN", []string{"enter"}, kept},
 		{"left with esc", "env.API_TOKEN", []string{"backspace", "esc"}, kept},
 		{"an arrow key is no edit", "env.API_TOKEN", []string{"up", "enter"}, kept},
-		{"typed", "env.API_TOKEN", []string{"new", "enter", "n"}, "new"},
+		{"typed", "env.API_TOKEN", []string{"new", "enter", "n", "p"}, "new"},
 		{"typed for the keychain", "secrets.API_TOKEN", []string{"new", "enter", "y"}, "new"},
 		{"erased", "env.API_TOKEN", []string{"backspace", "enter"}, ""},
 		{"erased in the keychain", "secrets.API_TOKEN", []string{"backspace", "enter"}, ""},
-		{"erased, then typed", "env.API_TOKEN", []string{"backspace", "new", "enter", "n"}, "new"},
+		{"erased, then typed", "env.API_TOKEN", []string{"backspace", "new", "enter", "n", "p"}, "new"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{tt.key: "saved"}}, editFixture{})
@@ -548,6 +551,154 @@ func TestEditFieldShowsAMaskOnlyOverAValue(t *testing.T) {
 	editKeys(m, "n")
 	if got := field(); got != "› API_TOKEN=••••▏" {
 		t.Errorf("typed: %q", got)
+	}
+}
+
+func TestEditSelectedVariableAcceptsItsNameOrJustTheValue(t *testing.T) {
+	for _, tt := range []struct {
+		text  string
+		paste bool
+	}{
+		{text: "20"},
+		{text: "MIN_COUNT=20"},
+		{text: "MIN_COUNT=20", paste: true},
+	} {
+		t.Run(fmt.Sprintf("%s/paste=%t", tt.text, tt.paste), func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "estuary", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+			editKeys(m, "enter", "enter")
+			if tt.paste {
+				m.Update(tea.PasteMsg{Content: tt.text})
+			} else {
+				for _, c := range tt.text {
+					editKeys(m, string(c))
+				}
+			}
+			if field := ansi.Strip(m.View().Content); !strings.Contains(field, "› MIN_COUNT=20▏") {
+				t.Errorf("replacement hidden or misread:\n%s", field)
+			}
+			editKeys(m, "enter", "down", "enter")
+			if !m.done || m.draft.Changes["env.MIN_COUNT"] != "20" {
+				t.Errorf("saved=%v, changes=%v", m.done, m.draft.Changes)
+			}
+		})
+	}
+}
+
+func TestEditSelectedVariableFlagsAnotherAssignmentBeforeAcceptingIt(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+	editKeys(m, "enter", "enter")
+	m.Update(tea.PasteMsg{Content: "API_TOKEN=example-private-value"})
+	screen := ansi.Strip(m.View().Content)
+	if !strings.Contains(screen, "API_TOKEN is a different variable") || strings.Contains(screen, "example-private-value") {
+		t.Errorf("different assignment was not flagged safely:\n%s", screen)
+	}
+	editKeys(m, "enter", "n", "p")
+	if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+		t.Fatal("accepted a different variable's assignment into the selected value")
+	}
+}
+
+// A padded key ends in =, and what is before that reads as a name: it is a value, and is never drawn.
+func TestEditSelectedVariableTakesAPaddedKeyAsItsValue(t *testing.T) {
+	for _, key := range []string{"JBSWY3DPEHPK3PXPJBSWY3DPEE======", "JBSWY3DPEHPK3PXPJBSWY3DPEE=", "KRUGS4ZANFZSA===="} {
+		t.Run(key, func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"secrets.TOTP_SECRET": "kept"}}, nil)
+			editKeys(m, "enter", "enter")
+			m.Update(tea.PasteMsg{Content: key})
+			if screen := ansi.Strip(m.View().Content); strings.Contains(screen, strings.TrimRight(key, "=")) || strings.Contains(screen, "different variable") {
+				t.Errorf("a key was drawn or read as a name:\n%s", screen)
+			}
+			editKeys(m, "enter", "enter")
+			if m.draft.Secrets["TOTP_SECRET"] != key {
+				t.Errorf("not kept whole in the keychain: %v %v", m.draft.Secrets, m.draft.Changes)
+			}
+		})
+	}
+}
+
+func TestEditSelectedVariableFlagsWhatReadsAsAnotherName(t *testing.T) {
+	for _, tt := range []struct {
+		variable, typed, says, hidden string
+	}{
+		{"MIN_COUNT", "MAX_COUNT=50", "MAX_COUNT is a different variable. Press esc to choose or add it.", ""},
+		{"MIN_COUNT", "max_count=50", "max_count is a different variable. Press esc to choose or add it.", ""},
+		{"MIN_COUNT", "min_count=20", "Names are upper case here. Type MIN_COUNT= or just the value.", ""},
+		{"MIN_COUNT", "JBSWY3DPEHPK3PXPJBSWY3DPEE=x", "type MIN_COUNT= first", "JBSWY3DP"},
+		{"MIN_COUNT", "ghp_q8Zr2LmN=x", "type MIN_COUNT= first", "q8Zr2LmN"},
+		// What is typed for a secret may be the secret, however much it looks like a name.
+		{"API_PASSWORD", "XK9Q=2mf", "type API_PASSWORD= first", "XK9Q"},
+	} {
+		t.Run(tt.typed, func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env." + tt.variable: "10"}}, nil)
+			editKeys(m, "enter", "enter")
+			m.Update(tea.PasteMsg{Content: tt.typed})
+			screen := ansi.Strip(m.View().Content)
+			var words []string
+			for line := range strings.SplitSeq(screen, "\n") {
+				words = append(words, strings.Fields(strings.Trim(line, " ┃"))...)
+			}
+			if !strings.Contains(strings.Join(words, " "), tt.says) {
+				t.Errorf("missing %q:\n%s", tt.says, screen)
+			}
+			if tt.hidden != "" && strings.Contains(screen, tt.hidden) {
+				t.Errorf("drew %q:\n%s", tt.hidden, screen)
+			}
+			editKeys(m, "enter", "enter", "tab")
+			if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+				t.Fatalf("taken into %s: %v %v", tt.variable, m.draft.Changes, m.draft.Secrets)
+			}
+			// Its own name in front keeps the whole of it, on purpose.
+			editKeys(m, "ctrl+u", tt.variable+"="+tt.typed, "enter", "enter")
+			if got := m.draft.Changes["env."+tt.variable] + m.draft.Secrets[tt.variable]; got != tt.typed {
+				t.Errorf("with its own name in front: %q", got)
+			}
+		})
+	}
+}
+
+// A connection string begins with a word and =, and is one variable's value.
+func TestEditSelectedVariableTakesAConnectionStringAsItsValue(t *testing.T) {
+	for _, value := range []string{"host=db.test port=5432", "Server=db.test;Database=survey", "env=prod,team=field"} {
+		m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.STORE": "old"}}, nil)
+		editKeys(m, "enter", "enter")
+		m.Update(tea.PasteMsg{Content: value})
+		editKeys(m, "enter", "enter")
+		if m.draft.Secrets["STORE"] != value {
+			t.Errorf("%q: %v %v\n%s", value, m.draft.Secrets, m.draft.Changes, ansi.Strip(m.View().Content))
+		}
+	}
+}
+
+func TestEditPlainTextForAPossibleSecretRequiresASecondChoice(t *testing.T) {
+	for _, answer := range []string{"p", "enter", "esc"} {
+		t.Run(answer, func(t *testing.T) {
+			m := newEditor(EditDraft{Name: "estuary"}, nil)
+			editKeys(m, "API_TOKEN=example-private-value", "enter", "n")
+			screen := ansi.Strip(m.View().Content)
+			if !strings.Contains(screen, "Use plain text?") || strings.Contains(screen, "example-private-value") {
+				t.Errorf("no safe confirmation after n:\n%s", screen)
+			}
+			editKeys(m, "n")
+			m.Update(tea.PasteMsg{Content: "p"})
+			if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+				t.Fatal("repeated n or pasted confirmation staged the value")
+			}
+			editKeys(m, answer)
+			switch answer {
+			case "p":
+				if m.draft.Changes["env.API_TOKEN"] != "example-private-value" {
+					t.Fatal("explicit confirmation did not stage plain text")
+				}
+			case "enter":
+				if m.draft.Secrets["API_TOKEN"] != "example-private-value" || len(m.draft.Changes) != 0 {
+					t.Fatal("Enter did not keep the value secret")
+				}
+			case "esc":
+				if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+					t.Fatal("Escape staged the value")
+				}
+			}
+		})
 	}
 }
 
@@ -628,6 +779,295 @@ func TestTheFormAndTheDisplayAgreeOnNames(t *testing.T) {
 		name, value, _ := strings.Cut(typed, "=")
 		if got := holdsSecret(name, value); got != secret {
 			t.Errorf("%s asked about: %v", typed, got)
+		}
+	}
+}
+
+// Someone who goes on typing gets a variable wherever the form is: a row of it, or the list "+ add"
+// opens, where the first "=" says it is no tool that is being looked for.
+func TestEditStartsAnotherVariableFromTypingOrPaste(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, editFixture{})
+	editKeys(m, "enter", "MIN_COUNT=10", "enter") // the form is now on "+ add"
+	for _, c := range "SURVEY_DATA=~/data/estuary" {
+		editKeys(m, string(c))
+	}
+	editKeys(m, "enter")
+	editKeys(m, "enter") // "+ add" opens the list of tools
+	for _, c := range "SURVEY_SEASON=winter" {
+		editKeys(m, string(c))
+	}
+	editKeys(m, "enter")
+	editKeys(m, "down") // the save row
+	m.Update(tea.PasteMsg{Content: "SITE=north\n"})
+	editKeys(m, "enter", "enter")
+	m.Update(tea.PasteMsg{Content: "TIDE=low"})
+	editKeys(m, "enter", "down", "enter")
+	want := map[string]string{"env.MIN_COUNT": "10", "env.SURVEY_DATA": "~/data/estuary", "env.SURVEY_SEASON": "winter", "env.SITE": "north", "env.TIDE": "low"}
+	if !m.done || !maps.Equal(m.draft.Changes, want) {
+		t.Fatalf("saved = %v, changes = %v", m.done, m.draft.Changes)
+	}
+}
+
+func TestEditHidesASecretTypedIntoTheListOfTools(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, editFixture{})
+	m.goTo(rowAdd, "")
+	editKeys(m, "enter")
+	for _, c := range "API_TOKEN=abc123def456" {
+		editKeys(m, string(c))
+		if strings.Contains(m.View().Content, "abc") {
+			t.Fatalf("drawn:\n%s", ansi.Strip(m.View().Content))
+		}
+	}
+	if editKeys(m, "enter"); m.mode != "secret" {
+		t.Fatalf("not asked about: mode %q", m.mode)
+	}
+}
+
+func TestEditDrawsAPlainFolderAsItIsTypedAndWhenItIsFilledAgain(t *testing.T) {
+	paths := []string{
+		"~/data/estuary", "~/data/estuary2026", "~/projects/internationalisation", "~/Noor's shop", "~/données",
+		"~/work/client (old)", "~/Dropbox/R&D", "$HOME/data", "/usr/local/estuary2026",
+		"~/work/lindgren-bikes", "~/Library/Application Support/Code/User", "/Users/ada/projects/2026-12-survey-final",
+		"~/backups/MacBookPro2019Backup", "~/dev/k8s/v1alpha1", "~/dev/EndToEndTests", "~/dev/S3BackupsV2",
+		"~/Documents/Invoices-Q3-2026", "~/.config/JetBrains/IntelliJIdea2026.1", "~/clients/McAllisterAndSons/OAuth2Proxy",
+		"~/Library/Mobile Documents/com~apple~CloudDocs/Survey", "~/projects/npm-packages-2026-backup", "~/site/locales/sk-SK",
+		// A Mac's temporary folder is named at random, and known by its shape, as what mktemp makes there is.
+		"/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/estuary",
+		"/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/tmp.Xa81kQpR",
+		"/tmp/estuary.oFCmG6Wx/survey.csv", "/tmp/tmp.aZ3kP9qLm2",
+	}
+	if runtime.GOOS == "darwin" {
+		// /private is a Mac's folder: elsewhere a path from there is none, and is asked about.
+		paths = append(paths, "/private/tmp/estuary.oFCmG6Wx/survey.csv")
+	}
+	for _, path := range paths {
+		m := newEditor(EditDraft{Name: "estuary"}, nil)
+		m.Update(tea.WindowSizeMsg{Width: 100, Height: 30}) // wide enough that no path here is cut
+		editKeys(m, "enter", "SURVEY_DATA=")
+		for _, c := range path {
+			editKeys(m, string(c))
+			if strings.Contains(m.View().Content, "••••") {
+				t.Errorf("%s hidden at %q", path, m.input)
+				break
+			}
+		}
+		if editKeys(m, "enter"); m.draft.Changes["env.SURVEY_DATA"] != path {
+			t.Errorf("%s not saved as plain: mode %q, %v", path, m.mode, m.draft.Changes)
+		}
+		m.input = ""
+		editKeys(m, "esc", "up", "up", "enter", "enter")
+		if got := ansi.Strip(m.View().Content); !strings.Contains(got, "› SURVEY_DATA="+path+"▏") {
+			t.Errorf("%s hidden when its field is filled again:\n%s", path, got)
+		}
+	}
+}
+
+// A name that asks for hiding still does, whatever the value looks like, and a slash at the start
+// alone makes no folder: a generated key can begin with one.
+func TestEditStillHidesWhatOnlyLooksLikeAFolder(t *testing.T) {
+	for _, typed := range []string{
+		"DB_PASSWORD=~/sunshine", "DB_PASS=/usr/sunshine", "X=/wJalrXUtnFEMIK7MDENG", "X=/nowhere-here/bPxRfiCY99",
+		"X=~/db?password=sunshine", "X=/tmp/sock:hunter2hunter@db",
+	} {
+		name, value, _ := strings.Cut(typed, "=")
+		if !holdsSecret(name, value) {
+			t.Errorf("%s is drawn", typed)
+		}
+	}
+}
+
+// A password may be words with hyphens, each too short to tell: capitals, small letters and digits
+// together give it away. What a .env or a form holds that reads alike stays plain.
+func TestAWordOfCapitalsSmallLettersAndDigitsIsAskedAbout(t *testing.T) {
+	for typed, secret := range map[string]bool{
+		"ROOT=Sup3r-Secr3t-Pa55": true, "ADMIN_LOGIN=Sunny-Day-2024": true, "X=stg-yoga-room-7Qx": true,
+		"REGION=eu-west-1": false, "LANG=en_US.UTF-8": false, "HOST=Db1.internal.example": false,
+		"DATA=/Users/Teo/data2": false, "TITLE=Survey of May 2": false,
+	} {
+		name, value, _ := strings.Cut(typed, "=")
+		if got := holdsSecret(name, value); got != secret {
+			t.Errorf("%s asked about: %v", typed, got)
+		}
+	}
+}
+
+func TestEditTellsYouWhenAVariablePasteWouldLoseLines(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, editFixture{})
+	editKeys(m, "enter", "MIN_COUNT=10")
+	m.Update(tea.PasteMsg{Content: "\nOFFSET=2"})
+	if !strings.Contains(m.View().Content, "Paste one variable at a time") || m.input != "MIN_COUNT=10" {
+		t.Fatalf("paste was not refused intact:\n%s", ansi.Strip(m.View().Content))
+	}
+	editKeys(m, "enter", "enter") // into the list of tools
+	m.Update(tea.PasteMsg{Content: "A=1\nB=2"})
+	if !strings.Contains(m.View().Content, "Paste one variable at a time") || m.mode != "pick" {
+		t.Fatalf("paste into the list was not refused:\n%s", ansi.Strip(m.View().Content))
+	}
+}
+
+// A sender address is what a client rings about. It is plain when it is one address and nothing else, and
+// the name does not say otherwise.
+func TestOnlyAPlainEmailAddressUnderAnInnocentNameIsNotAskedAbout(t *testing.T) {
+	for typed, secret := range map[string]bool{
+		"MAIL_FROM=shop@bakery.example": false, "SMTP_USER=noreply@yoga-room.studio": false,
+		"ADMIN_EMAIL=first.last+shop@mail.co.uk": false, "REPLY_TO=john99@acme.com": false,
+		// The name decides first.
+		"MAIL_PASSWORD=shop@bakery.example": true, "SMTP_AUTH=shop@bakery.example": true, "API_TOKEN=shop@bakery.example": true,
+		// Passwords that hold an @ and a dot.
+		"X=p@ss.word": true, "X=P@ssw0rd.com": true, "X=Sunny@Day.com": true, "X=summer@beach.house": true,
+		"X=pa@ssw0rd.com": true, "X=pa@ss.w0rd": true, "X=se!cret@mail.com": true, "X=pa@ss@word.com": true,
+		"X=tr0ub4dor3@horse.com": true, "X=correcthorsebatterystaple@mail.com": true,
+		// More than an address.
+		"TO=a.one@x.example, b.two@x.example": true, "FROM=Shop <shop@bakery.example>": true,
+		"X=shop@bakery.example:hunter": true, "X=user@host": true,
+	} {
+		name, value, _ := strings.Cut(typed, "=")
+		if got := holdsSecret(name, value); got != secret {
+			t.Errorf("%s asked about: %v", typed, got)
+		}
+	}
+}
+
+// While it is typed, what follows an @ may still turn out a password: it is not drawn until it is in.
+func TestAnAddressIsSavedPlainAndNotDrawnHalfTyped(t *testing.T) {
+	m := newEditor(EditDraft{Name: "bakery"}, nil)
+	editKeys(m, "enter", "MAIL_FROM=")
+	for _, c := range "pa@ss.word!" {
+		editKeys(m, string(c))
+		if strings.Contains(m.View().Content, "pa@") {
+			t.Fatalf("drawn at %q", m.input)
+		}
+	}
+	m = newEditor(EditDraft{Name: "bakery"}, nil)
+	editKeys(m, "enter", "MAIL_FROM=shop@bakery.example", "enter")
+	if m.mode == "secret" || m.draft.Changes["env.MAIL_FROM"] != "shop@bakery.example" {
+		t.Fatalf("mode %q, changes %v", m.mode, m.draft.Changes)
+	}
+}
+
+// A key that looks like a folder is a key: by its shape, or by a piece that reads as random. It is asked
+// about, under a name that says nothing.
+func TestAKeyThatLooksLikeAFolderIsAskedAbout(t *testing.T) {
+	for _, value := range []string{
+		// A shape.
+		"~/sk-live-abcDEF123456", "~/.keys/sk-proj-abcdefgh", "/usr/AKIAIOSFODNN7EXAMPLE", "./eyJhbGciOiJIUzI1NiJ9",
+		"$HOME/ghp_fixture123456",
+		// A piece that reads as random: letters alone, hex, base32, mixed.
+		"/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+		"/tmp/xT9qLm2Vb7Rk4Wp1Zc8N", "/tmp/e7a4c2df9650621d1a0096c52fd5f142", "~/JBSWY3DPEHPK3PXP2QZW",
+		"$HOME/keys/qzXvTrBnMkLpWsDf", "/var/folders/by/m9kyfmlx5137rypr2qh4sptr0000gp/T/xT9qLm2Vb7Rk4Wp1Zc8N",
+		// What mktemp appends is short: a longer piece after a dot, or a key before one, is still a key.
+		"/tmp/tmp.xT9qLm2Vb7Rk4Wp1Zc8N", "/tmp/xT9qLm2Vb7Rk4Wp1Zc8N.Xa81kQpR",
+	} {
+		if !holdsSecret("SURVEY_DATA", value) {
+			t.Errorf("%s is drawn", value)
+		}
+	}
+}
+
+// Made-up keys: base64 as AWS's secret keys are, which may begin with a slash, and tokens put in a folder.
+func TestFewRandomKeysPassForFoldersOrWords(t *testing.T) {
+	const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	random := rand.New(rand.NewPCG(1, 2))
+	for _, c := range []struct {
+		before, of string
+		n          int
+		most       float64 // of 20000
+	}{
+		{"/", letters + "+/", 39, 0.001}, {"/", letters + "+/", 31, 0.003}, {"~/", letters, 40, 0.001},
+		{"/tmp/", letters, 24, 0.01}, {"/tmp/", "0123456789abcdef", 32, 0},
+	} {
+		drawn := 0
+		for range 20000 {
+			value := []byte(c.before)
+			for range c.n {
+				value = append(value, c.of[random.IntN(len(c.of))])
+			}
+			if !holdsSecret("X", string(value)) {
+				drawn++
+			}
+		}
+		if share := float64(drawn) / 20000; share > c.most {
+			t.Errorf("%s and %d random characters: %.2f%% drawn", c.before, c.n, 100*share)
+		}
+	}
+}
+
+// A line out of a script or a notes file, typed or pasted over a value, gives the value: with export,
+// with spaces around the =, and quoted as a script quotes it.
+func TestEditReadsALineAsAScriptWritesIt(t *testing.T) {
+	for _, line := range []string{
+		"export MIN_COUNT=20", "MIN_COUNT = 20", "MIN_COUNT =20", "MIN_COUNT= 20", "  export  MIN_COUNT = 20  ",
+		`export MIN_COUNT="20"`, "export MIN_COUNT='20'", `MIN_COUNT = "20"`,
+	} {
+		for _, paste := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/paste=%t", line, paste), func(t *testing.T) {
+				m := newEditor(EditDraft{Name: "estuary", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+				editKeys(m, "enter", "enter")
+				if paste {
+					m.Update(tea.PasteMsg{Content: line})
+				} else {
+					editKeys(m, "backspace")
+					for _, c := range line {
+						editKeys(m, string(c))
+					}
+				}
+				if field := ansi.Strip(m.View().Content); !strings.Contains(field, "› MIN_COUNT=20▏") {
+					t.Errorf("hidden or misread:\n%s", field)
+				}
+				editKeys(m, "enter", "down", "enter")
+				if !m.done || m.draft.Changes["env.MIN_COUNT"] != "20" || len(m.draft.Secrets) != 0 {
+					t.Errorf("saved=%v, changes=%v, secrets=%v", m.done, m.draft.Changes, m.draft.Secrets)
+				}
+			})
+		}
+	}
+}
+
+func TestEditAddsAVariableFromAnExportLine(t *testing.T) {
+	m := newEditor(EditDraft{Name: "estuary"}, nil)
+	m.Update(tea.PasteMsg{Content: "export TIDE = low"})
+	editKeys(m, "enter", "down", "enter")
+	if !m.done || m.draft.Changes["env.TIDE"] != "low" {
+		t.Errorf("saved=%v, changes=%v\n%s", m.done, m.draft.Changes, ansi.Strip(m.View().Content))
+	}
+}
+
+func TestEditRefusesAnotherVariableHoweverItIsWritten(t *testing.T) {
+	for _, line := range []string{"export MAX_COUNT=50", "MAX_COUNT = 50"} {
+		m := newEditor(EditDraft{Name: "desk", Values: map[string]string{"env.MIN_COUNT": "10"}}, nil)
+		editKeys(m, "enter", "enter")
+		m.Update(tea.PasteMsg{Content: line})
+		if screen := ansi.Strip(m.View().Content); !strings.Contains(screen, "MAX_COUNT is a different variable") {
+			t.Errorf("%s:\n%s", line, screen)
+		}
+		editKeys(m, "enter", "enter", "tab")
+		if len(m.draft.Changes)+len(m.draft.Secrets) != 0 {
+			t.Errorf("%s was taken: %v %v", line, m.draft.Changes, m.draft.Secrets)
+		}
+	}
+}
+
+// What was hidden stays hidden in these spellings too, at every key.
+func TestEditDrawsNoSecretInAScriptLine(t *testing.T) {
+	for _, tt := range []struct{ key, value, line, hidden string }{
+		{"env.API_PASSWORD", "old-one", "export API_PASSWORD = XK9Q2mfZ", "XK9"},
+		{"env.API_PASSWORD", "old-one", `export API_PASSWORD="XK9Q2mfZ"`, "XK9"},
+		{"env.API_PASSWORD", "old-one", "XK9Q = 2mf", "XK9"},
+		// A name kept in the keychain: what is typed for it may be it, however much it looks like a name.
+		{"secrets.LOGIN", "item", "Correct_Horse = battery", "Correct"},
+		{"secrets.LOGIN", "item", "correct_horse=battery", "correct"},
+		{"secrets.LOGIN", "item", "export LOGIN = battery-staple", "battery"},
+	} {
+		m := newEditor(EditDraft{Name: "desk", Values: map[string]string{tt.key: tt.value}}, nil)
+		editKeys(m, "enter", "enter", "backspace")
+		for i, c := range tt.line {
+			editKeys(m, string(c))
+			// Before its = or its space the text is a value still, and a secret's is dots from the first key.
+			if screen := ansi.Strip(m.View().Content); strings.Contains(screen, tt.hidden) {
+				t.Errorf("%q drew %q after %q:\n%s", tt.line, tt.hidden, tt.line[:i+1], screen)
+				break
+			}
 		}
 	}
 }

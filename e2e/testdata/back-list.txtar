@@ -1,0 +1,112 @@
+# back and off print the list use prints: a line a lane by the name the person gave it, what it is and
+# what it was, the folder among them. A secret is dots in both columns, and the variables behind a lane
+# are not named.
+terminal zsh list.sh
+cmp stdout list.out
+terminal bash list.sh
+cmp stdout list.out
+
+# A terminal an earlier coswitch switched did not keep which setting set each variable. Its first back
+# names the variables, as that coswitch did, and never a line and its variables both. The next is the list.
+terminal zsh older.sh
+cmp stdout older.out
+terminal bash older.sh
+cmp stdout older.out
+
+# Nothing is broken inside a word, at 60 columns or at 80.
+env TERMINAL_COLUMNS=60
+terminal -tty zsh list.sh
+! stdout '^.{61}'
+stdout '^  git        noor@bakery-crumb.example$'
+stdout '^             was noor@lindgren-bikes.example$'
+stdout '^  folder     ~/work/bakery  was ~/work/bikes$'
+env TERMINAL_COLUMNS=80
+terminal -tty bash list.sh
+! stdout '^.{81}'
+stdout '^  git        noor@bakery-crumb.example  was noor@lindgren-bikes.example$'
+
+# off works with a config that is gone: it has no lanes to name then, and still breaks no word, not
+# even a long URL at its hyphen.
+env TERMINAL_COLUMNS=60
+terminal -tty zsh gone.sh
+! stdout '^.{61}'
+stdout 'GIT_AUTHOR_EMAIL'
+stdout '[ (]noor@bakery-crumb\.example\)'
+stdout 'https://booking\.lindgren-bikes\.example/api/v2/appointments\)'
+stdout '^== off unset$'
+
+-- list.sh --
+set -e
+cd ~/work/notes
+export API_URL=http://localhost:4000
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+coswitch back
+coswitch off
+
+-- older.sh --
+set -e
+forget() { # make the state what an earlier coswitch wrote
+  s=$(printf %s "$COSWITCH_STATE" | tr '_-' '/+')
+  while [ $((${#s} % 4)) -ne 0 ]; do s="$s="; done
+  s=$(printf %s "$s" | base64 -d | sed 's/,"y":{[^}]*}//')
+  COSWITCH_STATE=$(printf %s "$s" | base64 | tr -d '\n=' | tr '/+' '_-')
+  export COSWITCH_STATE
+}
+cd ~/work/notes
+export API_URL=http://localhost:4000
+coswitch use bakery >/dev/null 2>&1
+coswitch use bikes >/dev/null 2>&1
+forget
+coswitch back
+coswitch off
+-- gone.sh --
+set -e
+coswitch use bakery >/dev/null 2>&1
+coswitch set BOOKING_URL=https://booking.lindgren-bikes.example/api/v2/appointments >/dev/null 2>&1
+rm ~/.config/coswitch/config.yaml
+coswitch off
+echo "== off ${API_TOKEN:-unset}"
+
+-- list.out --
+Back to bakery (was bikes).
+  git        noor@bakery-crumb.example  was noor@lindgren-bikes.example
+  API_URL    https://staging.bakery.example
+             was https://staging.lindgren-bikes.example
+  API_TOKEN  ••••••  was ••••••
+  BIKE_SHOP  not set  was yes
+  folder     ~/work/bakery  was ~/work/bikes
+coswitch is off in this terminal; every variable is as it was before.
+  git        not set  was noor@bakery-crumb.example
+  API_URL    http://localhost:4000  was https://staging.bakery.example
+  API_TOKEN  not set  was ••••••
+  folder     ~/work/notes  was ~/work/bakery
+-- older.out --
+Back to bakery (was bikes).
+  folder     ~/work/bakery  was ~/work/bikes
+  - BIKE_SHOP (was yes)             as before coswitch
+  ~ GIT_AUTHOR_EMAIL=noor@bakery-crumb.example (was noor@lindgren-bikes.example)   git.email
+  ~ GIT_COMMITTER_EMAIL=noor@bakery-crumb.example (was noor@lindgren-bikes.example)   git.email
+  ~ API_TOKEN=•••••• (was ••••••)   API_TOKEN
+  ~ API_URL=https://staging.bakery.example (was https://staging.lindgren-bikes.example)   API_URL
+coswitch is off in this terminal; every variable is as it was before.
+  git        not set  was noor@bakery-crumb.example
+  API_URL    http://localhost:4000  was https://staging.bakery.example
+  API_TOKEN  not set  was ••••••
+  folder     ~/work/notes  was ~/work/bakery
+-- home/work/notes/.keep --
+-- home/work/bakery/.keep --
+-- home/work/bikes/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bakery:
+    folder: ~/work/bakery
+    git: noor@bakery-crumb.example
+    API_URL: https://staging.bakery.example
+    API_TOKEN: made-up-bakery
+  bikes:
+    folder: ~/work/bikes
+    git: noor@lindgren-bikes.example
+    API_URL: https://staging.lindgren-bikes.example
+    API_TOKEN: made-up-bikes
+    BIKE_SHOP: "yes"

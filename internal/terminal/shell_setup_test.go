@@ -17,6 +17,9 @@ func TestShellInitRecognitionDoesNotExecuteCommands(t *testing.T) {
 		`source <(touch ` + sentinel + `; coswitch init zsh)`,
 		`eval "$(/opt/bin/other init zsh)"`,
 		`eval "$(coswitch init bash)"`,
+		`eval "$(coswitch init bash --prompt)"`,
+		`eval "$(coswitch init zsh --uninstall)"`,
+		`eval "$(coswitch init --prompt)"`,
 		`eval "$($(touch ` + sentinel + `)coswitch init zsh)"`,
 	} {
 		if IsShellInitLine(line, "zsh", "") {
@@ -34,6 +37,9 @@ func TestShellInitRecognitionAcceptsALineGuardedByALookup(t *testing.T) {
 		`command -v coswitch >/dev/null 2>&1 && eval "$(coswitch init zsh)"`,
 		`type coswitch &>/dev/null && source <(coswitch init zsh)`,
 		`(( $+commands[coswitch] )) && eval "$(coswitch init zsh)"`,
+		`eval "$(coswitch init zsh --prompt)"`,
+		`eval "$(coswitch init --prompt zsh)"`,
+		`source <(coswitch init zsh --prompt)`,
 	} {
 		if !IsShellInitLine(line, "zsh", "") {
 			t.Errorf("did not recognize: %s", line)

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -107,8 +110,11 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 		lines = append(lines, fmt.Sprintf("Set %s to %s in this terminal only.", a.reg.Said(k), v))
 		changed = append(changed, a.reg.Said(k)+"="+v)
 	}
-	footer := a.expiryNote(name, describe(a.state.Frame))
-	o := switchOpts{push: true, enter: true, header: lines, footer: footer, report: report}
+	// A use that changes nothing is no step for `coswitch back`. switchTo makes it one if it moves the
+	// terminal to the context's folder.
+	push := !a.state.Frame.SameSelection(f)
+	footer := a.expiryNote(name, append(slices.Clone(a.state.Back), a.state.Frame))
+	o := switchOpts{push: push, enter: true, header: lines, footer: footer, report: report}
 	if name != "" {
 		// The same list Here prints; with no context there are only the lines above.
 		o.title = "Switched to " + name
@@ -128,11 +134,36 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 	return err
 }
 
-func (a *app) expiryNote(name, before string) []string {
-	if ctx, _, err := a.cfg.Resolve(name); err == nil && ctx.Expires > 0 {
-		return []string{a.fit(fmt.Sprintf("%s expires in %s; this terminal then goes back to %s.", name, human(ctx.Expires), before))}
+// expiryNote says where name's expiry will leave this terminal. history ends with what was there
+// before the switch to it.
+func (a *app) expiryNote(name string, history []terminal.Frame) []string {
+	ctx, _, err := a.cfg.Resolve(name)
+	if err != nil || ctx.Expires <= 0 {
+		return nil
 	}
-	return nil
+	when := fmt.Sprintf("%s expires in %s; ", name, human(ctx.Expires))
+	var before terminal.Frame
+	if h := pastSteps(history, name, time.Now().Add(ctx.Expires)); len(h) > 0 {
+		before = h[len(h)-1]
+	}
+	if q := a.entering(terminal.Frame{}, before); q != nil {
+		return []string{a.fit(when + "coswitch then turns off because " + q.why + ".")}
+	}
+	return []string{a.fit(when + "this terminal then goes back to " + describe(before) + ".")}
+}
+
+// pastSteps is the history without the newest steps an expiry of context cannot go back to at that
+// time: those of the same context, with its changes and the lanes taken there, and those that will
+// have run out themselves.
+func pastSteps(history []terminal.Frame, context string, at time.Time) []terminal.Frame {
+	for len(history) > 0 {
+		h := history[len(history)-1]
+		if h.Context != context && (h.Expires == 0 || h.Expires > at.Unix()) {
+			break
+		}
+		history = history[:len(history)-1]
+	}
+	return history
 }
 
 // findContext accepts a context's name or a unique prefix of it.
@@ -150,14 +181,20 @@ func (a *app) findContext(name string) (string, error) {
 	case 1:
 		return found[0], nil
 	case 0:
+		// Whoever has the file in front of them needs no other step. A name that could not be a
+		// context is not repeated in a command: NAME=value is often a password.
+		fromFile := ""
+		if config.CheckName(name) == nil && strings.IndexFunc(name, unicode.IsControl) < 0 {
+			fromFile = "\nfrom a .env file: `coswitch secret import .env -c " + shellWord(name) + "`"
+		}
 		if len(a.cfg.Order) == 0 {
-			return "", fmt.Errorf("there are no contexts yet; %s", a.firstContextHint())
+			return "", fmt.Errorf("there are no contexts yet; %s%s", a.firstContextHint(), fromFile)
 		}
 		hint := "; `coswitch list` shows them"
 		if s := plugins.Closest(name, a.cfg.Order); s != "" {
 			hint = ". Did you mean " + s + "?"
 		}
-		return "", fmt.Errorf("no context %q in %s%s", name, a.short(a.cfg.Path), hint)
+		return "", fmt.Errorf("no context %q in %s%s\nto create it, run `coswitch` and press +, or run `coswitch edit`%s", name, a.short(a.cfg.Path), hint, fromFile)
 	}
 	return "", fmt.Errorf("%q could be %s; say which", name, strings.Join(found, ", "))
 }
@@ -263,19 +300,43 @@ func (a *app) set(set map[string]string, order []string) error {
 		next.Set[k] = v
 	}
 	var header []string
-	before, after := a.rawSettings(cur), a.rawSettings(cur)
-	maps.Copy(after, set)
+	before := a.rawSettings(cur)
+	edited := a.contextChangesFor(cur) // the terminal still has the value from before the context was changed
+	next.Over = overAfter(cur, before, order)
+	typed := next
+	typed.Set = maps.Clone(next.Set)
+	for _, k := range order {
+		if strings.HasPrefix(k, "secrets.") {
+			delete(typed.Set, otherKind(k))
+		}
+		typed.Set[k] = set[k]
+	}
+	after := a.rawSettings(typed)
 	a.learn(before)
 	a.learn(after)
 	for _, k := range order {
 		v, old, name := after[k], before[k], a.reg.Said(k)
 		shown, shownOld := a.word(k, a.shown(after, k), after), a.word(k, a.shown(before, k), before)
-		if a.reg.Same(k, v, before) {
+		if variable, ok := strings.CutPrefix(k, "env."); ok && keptOnly(before, variable) {
+			old = mask // there is a value, though none is written
+		}
+		n, stale := edited[k]
+		if stale {
+			old, shownOld = n.had, cmp.Or(n.had, "not set")
+		}
+		if a.reg.Same(k, v, before) && !stale {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", name, shown))
 			continue
 		}
-		next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
-		if a.reg.Same(k, v, saved) {
+		if !a.reg.Same(k, v, before) {
+			next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
+		}
+		if strings.HasPrefix(k, "secrets.") {
+			delete(next.Set, otherKind(k)) // the newer of the two
+		}
+		variable, isVariable := strings.CutPrefix(k, "env.")
+		// Over a lane's secret, the context's own value is still a change.
+		if a.reg.Same(k, v, saved) && !(isVariable && next.Over[variable] && next.Set["secrets."+variable] != "") {
 			delete(next.Set, k) // back to the context's own value: not a change any more
 		} else {
 			next.Set[k] = v
@@ -302,7 +363,76 @@ func (a *app) set(set map[string]string, order []string) error {
 	} else if cur.Context != "" {
 		footer = fmt.Sprintf("%s is unchanged in %s. Undo: coswitch back. Keep: coswitch save", cur.Context, a.short(a.cfg.Path))
 	}
-	return a.switchTo(next, switchOpts{push: true, header: header, footer: []string{footer}})
+	foot := []string{footer}
+	// `coswitch save` would refuse these, so what keeps them is said instead.
+	if names := a.typedOverSecrets(next, cur.Context); cur.Context != "" && len(names) > 0 {
+		foot = []string{fmt.Sprintf("%s is unchanged in %s. Undo: coswitch back.", cur.Context, a.short(a.cfg.Path))}
+		for _, name := range names {
+			if next.Set["env."+name] != "" {
+				foot = append(foot, fmt.Sprintf("To keep it: coswitch secret set %s -c %s", name, shellWord(cur.Context)))
+			}
+		}
+	}
+	return a.switchTo(next, switchOpts{push: true, header: header, footer: foot})
+}
+
+// overAfter are the variables of frame cur that stand over a keychain secret once the keys in order are
+// set, given what cur resolves to now.
+func overAfter(cur terminal.Frame, before config.Settings, order []string) map[string]bool {
+	over := maps.Clone(cur.Over)
+	if over == nil {
+		over = map[string]bool{}
+	}
+	for _, k := range order {
+		if name, ok := strings.CutPrefix(k, "env."); ok {
+			if _, set := cur.Set[k]; before["secrets."+name] != "" || set && cur.Over[name] {
+				over[name] = true
+			}
+		} else if name, ok := strings.CutPrefix(k, "secrets."); ok {
+			delete(over, name)
+		}
+	}
+	return over
+}
+
+// otherKind is the other way a variable can be written: secrets.NAME for env.NAME and back.
+func otherKind(key string) string {
+	if name, ok := strings.CutPrefix(key, "env."); ok {
+		return "secrets." + name
+	}
+	if name, ok := strings.CutPrefix(key, "secrets."); ok {
+		return "env." + name
+	}
+	return ""
+}
+
+// typedOverSecrets are the variables of frame f whose values were typed here and would take a keychain
+// secret's place in context into. A lane taken from another context and left as it was has that
+// context's values, which its file has already.
+func (a *app) typedOverSecrets(f terminal.Frame, into string) []string {
+	if f.Lanes[terminal.Variables] != "" {
+		return nil
+	}
+	kept := a.savedSettings(into)
+	var taken, theirs config.Settings
+	if from := f.Edited[terminal.Variables]; from != "" {
+		taken = a.savedSettings(from)
+		theirs, _ = a.theirs(from)
+	}
+	var names []string
+	for _, key := range sortedKeys(f.Set) {
+		name, ok := strings.CutPrefix(key, "env.")
+		if !ok || f.Set[key] == terminal.Absent {
+			continue
+		}
+		if v, has := theirs[key]; has && v == f.Set[key] {
+			continue
+		}
+		if kept["secrets."+name] != "" || taken["secrets."+name] != "" || f.Over[name] {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // askPlugins lets plugins ask about a set before applying its effect.
@@ -364,7 +494,9 @@ func (a *app) resetCmd() *cobra.Command {
 argument, or only the ones named. A lane is variables, git, docker or any other
 that ` + "`coswitch plugin`" + ` lists, whether it was switched alone or taken from
 another context; a setting is a key, like API_URL. With no argument, it also
-goes into the context's folder when the terminal is not in it.`,
+goes into the context's folder when the terminal is not in it. A reset brings
+what the context says now: naming one the context was changed for after the
+switch keeps the changes made here.`,
 		Example:           "  coswitch reset    # every lane and setting",
 		ValidArgsFunction: a.completeChanged,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -375,9 +507,22 @@ goes into the context's folder when the terminal is not in it.`,
 			keys, lanes := sortedKeys(cur.Set), sortedKeys(cur.Lanes)
 			if len(args) > 0 {
 				keys, lanes = nil, nil
+				edited := a.contextChangesFor(cur)
+				if len(edited) > 0 {
+					if p, err := a.planHere(cur); err == nil {
+						edited = a.contextChanges(p) // a secret stored again shows only when the keychain is read
+					}
+				}
+				anyEdited := func(match func(key string) bool) bool {
+					return slices.ContainsFunc(sortedKeys(edited), match)
+				}
 				for _, k := range args {
 					if lane, of := a.lanePlugins(k); len(of) > 0 {
 						if kind, _ := cur.LaneSource(lane); kind == "context" {
+							// Nothing of the terminal's own to drop: the switch brings what the context says now.
+							if anyEdited(func(key string) bool { return terminal.LaneOfSetting(key) == lane }) {
+								continue
+							}
 							return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", k)
 						}
 						lanes = append(lanes, lane)
@@ -388,6 +533,9 @@ goes into the context's folder when the terminal is not in it.`,
 						return fmt.Errorf("%w\n`coswitch set` lists the settings", err)
 					}
 					if _, ok := cur.Set[full]; !ok {
+						if anyEdited(func(key string) bool { return key == full }) {
+							continue
+						}
 						return fmt.Errorf("%s is not changed in this terminal; `coswitch show` lists what is", full)
 					}
 					keys = append(keys, full)
@@ -416,13 +564,21 @@ func (a *app) putBack(cur terminal.Frame, lanes, keys []string, all bool) error 
 	return a.putBackAs(cur, lanes, keys, all, nil)
 }
 
+// savedEither says whether saved sets the variable name, plainly or from the keychain. An empty value is
+// set all the same.
+func savedEither(saved map[string]string, name string) bool {
+	_, plain := saved["env."+name]
+	_, kept := saved["secrets."+name]
+	return plain || kept
+}
+
 // putBackAs is putBack, telling what it did as the report when Here asks for it.
 func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, report *hereReport) error {
 	saved := a.savedSettings(cur.Context)
 	next := cur
 	var header []string
-	raw := a.rawSettings(cur)
-	a.learn(raw)
+	a.learn(a.rawSettings(cur))
+	raw := a.terminalSettings(cur) // what each was, in this terminal
 	a.learn(saved)
 	for _, lane := range lanes {
 		kind, from := cur.LaneSource(lane)
@@ -433,17 +589,37 @@ func (a *app) putBackAs(cur terminal.Frame, lanes, keys []string, all bool, repo
 		next = next.WithoutLane(lane)
 		header = append(header, backLine(lane, a.laneValue(lane, saved), cur.Context, was))
 	}
-	next.Set = maps.Clone(next.Set)
+	next.Set, next.Over = maps.Clone(next.Set), maps.Clone(next.Over)
 	for _, k := range keys {
 		if _, ok := next.Set[k]; !ok {
 			continue // went with its lane
 		}
 		delete(next.Set, k)
-		shown := a.word(k, a.shown(saved, k), saved)
+		if name, ok := strings.CutPrefix(k, "env."); ok {
+			// The context's own, whichever way it writes it, and not a secret a lane brought. A plain one
+			// goes on standing where that secret did, so the lines of the lane that use it still can.
+			if savedEither(saved, name) {
+				delete(next.Set, "secrets."+name)
+			}
+			if _, plain := saved[k]; !plain {
+				delete(next.Over, name)
+			}
+		}
 		old := a.word(k, a.shown(raw, k), raw)
-		header = append(header, backLine(a.reg.Said(k), shown, cur.Context, old))
+		name, _ := strings.CutPrefix(k, "env.")
+		if lane := next.Set["secrets."+name]; !savedEither(saved, name) && lane != "" && lane != terminal.Absent {
+			// The context has none: what is there again is the secret a lane was taken with.
+			from := cmp.Or(next.Lanes[terminal.Variables], next.Edited[terminal.Variables])
+			now := a.rawSettings(next)
+			header = append(header, fmt.Sprintf("%s is back to %s, as taken from %s (was %s).", a.reg.Said(k), a.word(k, a.shown(now, k), now), from, old))
+			continue
+		}
+		header = append(header, backLine(a.reg.Said(k), a.word(k, a.shown(saved, k), saved), cur.Context, old))
 	}
 	next = next.Settled()
+	if next.Lanes[terminal.Variables] == "" && next.Edited[terminal.Variables] == "" {
+		next.Over = nil // no taken lane is left, so nothing reads a secret of one
+	}
 	footer := []string{}
 	if cur.Context != "" && len(next.Set) == 0 && len(next.Lanes) == 0 {
 		footer = append(footer, fmt.Sprintf("This terminal has %s as saved, with no changes.", cur.Context))
@@ -514,6 +690,9 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		return fmt.Errorf("context %s exists; switch to it first (`coswitch use %s`), or choose a new name", target, terminal.Quote(target))
 	}
 	saved := a.savedSettings(cur.Context)
+	if err := a.refuseOverSecrets(cur, target, isNew); err != nil {
+		return err
+	}
 	lines := []string{fmt.Sprintf("Saved to %s in %s:", target, a.short(a.cfg.Path))}
 	if isNew {
 		lines[0] = fmt.Sprintf("Created context %s in %s:", target, a.short(a.cfg.Path))
@@ -524,6 +703,14 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 	raw := a.rawSettings(cur)
 	a.learn(raw)
 	a.learn(saved)
+	// A line of a taken lane may read, by its secret's name, what a plain value stands for here. It is
+	// saved reading the variable: in the file that name alone would be the terminal's own.
+	cur.Set = maps.Clone(cur.Set)
+	for k, v := range cur.Set {
+		if here, ok := raw[k]; ok && v != terminal.Absent {
+			cur.Set[k] = here
+		}
+	}
 	for _, k := range sortedKeys(cur.Set) {
 		v := a.word(k, a.shown(raw, k), raw)
 		was := a.word(k, a.shown(saved, k), saved)
@@ -608,6 +795,45 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 	return a.switchTo(next, switchOpts{push: isNew, header: lines, quiet: true})
 }
 
+// refuseOverSecrets keeps a value typed for a keychain secret out of the file, where save would write it,
+// and says what keeps it. An empty value is no secret, but beside the keychain's in one context it would
+// not be the one used, so that is refused too.
+func (a *app) refuseOverSecrets(cur terminal.Frame, target string, isNew bool) error {
+	into := target
+	if isNew {
+		into = cur.Context
+	}
+	var message []string
+	var kept []string
+	for _, name := range a.typedOverSecrets(cur, into) {
+		switch {
+		case cur.Set["env."+name] != "":
+			kept = append(kept, name)
+		case !isNew && a.cfg.Contexts[target].Settings["secrets."+name] != "":
+			message = append(message,
+				fmt.Sprintf("%s keeps %s in the keychain, so an empty value is not saved over it; nothing was saved", target, name),
+				fmt.Sprintf("to stop %s setting it: `coswitch secret rm %s -c %s`", target, name, shellWord(target)),
+				"then: coswitch reset "+name)
+		}
+	}
+	if len(kept) > 0 {
+		is, it := "is", "the new value"
+		if len(kept) > 1 {
+			is, it = "are", "the new values"
+		}
+		message = append(message, fmt.Sprintf("%s %s kept in the keychain, so what was typed here is not written to %s; nothing was saved", strings.Join(kept, ", "), is, a.short(a.cfg.Path)),
+			"to keep "+it+":")
+		for _, name := range kept {
+			message = append(message, fmt.Sprintf("  coswitch secret set %s -c %s", name, shellWord(cur.Context)))
+		}
+		message = append(message, "then: coswitch reset "+strings.Join(kept, " "))
+	}
+	if len(message) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(message, "\n"))
+}
+
 func plainNote(setting, name string) string {
 	return fmt.Sprintf("note: %s is stored in the file in plain text; `coswitch secret set %s` keeps it in the keychain instead", setting, name)
 }
@@ -629,21 +855,31 @@ func (a *app) plainSecret(k string, raw config.Settings) string {
 
 func (a *app) backCmd() *cobra.Command {
 	var expired bool
+	var reason string
 	cmd := &cobra.Command{
-		Use:     "back",
-		Short:   "Undo the last switch or change in this terminal",
+		Use:   "back",
+		Short: "Undo the last switch or change in this terminal",
+		Long: `Undo the last switch or change in this terminal.
+
+If it took you into a folder and you are still there, or below it, you go back
+to the folder you left. If you have gone elsewhere since, you stay there.
+If that brings back a context with confirm: true, a lane taken from one or a
+production value, it asks why first.`,
 		Example: "  coswitch back",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cur := a.state.Frame
-			if !a.state.Pop() {
+			if expired {
+				a.state.Back = pastSteps(a.state.Back, cur.Context, time.Now())
+			}
+			if len(a.state.Back) == 0 {
 				if expired {
-					return a.off([]string{cur.Context + " expired; nothing came before it, so coswitch is off in this terminal."})
+					return a.off(cur.Context+" expired; nothing came before it, so coswitch is off in this terminal.", true)
 				}
 				fmt.Fprintln(a.stderr, "Nothing to go back to in this terminal.")
 				return nil
 			}
-			prev := a.state.Frame
+			prev := a.state.Back[len(a.state.Back)-1]
 			to := describe(prev)
 			if prev.Empty() {
 				to = "this terminal as it was before coswitch"
@@ -652,29 +888,70 @@ func (a *app) backCmd() *cobra.Command {
 			if expired {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
-			if err := a.switchTo(prev, switchOpts{header: []string{header}}); err != nil {
+			if err := a.restore(prev, switchOpts{header: []string{header}, undo: true, expired: expired}, reason); err != nil {
 				if !expired || switched(err) {
 					return err
 				}
 				// An expiry must end the context even when what came before no longer works.
-				return a.off([]string{fmt.Sprintf("%s expired, and %s could not be restored (%v), so coswitch is off in this terminal.", cur.Context, describe(prev), err)})
+				return a.off(fmt.Sprintf("%s expired, and %s could not be restored (%v), so coswitch is off in this terminal.", cur.Context, describe(prev), err), true)
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&expired, "expired", false, "used by the shell hook when a context expires")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, when asked (kept in history)")
 	_ = cmd.Flags().MarkHidden("expired")
 	return cmd
 }
 
+// restore is switchTo for back: it asks why first when f brings what asks it. An expiry has nobody to
+// ask, so there that is an error.
+func (a *app) restore(f terminal.Frame, o switchOpts, reason string) error {
+	if !inShell() {
+		return a.needShell()
+	}
+	if err := a.load(); err != nil {
+		return err
+	}
+	cur := a.state.Frame
+	if o.expired {
+		cur = terminal.Frame{} // what the expiring context had is not this terminal's to keep
+	}
+	q := a.entering(cur, f)
+	if q != nil {
+		if o.expired {
+			return errors.New(q.why)
+		}
+		var err error
+		if f.Reason, err = a.askWhy(q.what, q.before, q.because, reason); err != nil {
+			return err
+		}
+		// Entering a context again with a new reason gives it its time again, as use does: else it
+		// would end at the next prompt.
+		if q.what == f.Context && f.Expires != 0 && f.Expires <= time.Now().Unix() {
+			f.Expires = 0
+			o.footer = a.expiryNote(f.Context, a.state.Back[:len(a.state.Back)-1])
+		}
+	}
+	err := a.switchTo(f, o)
+	if q != nil && switched(err) {
+		a.logHistory("back", f)
+	}
+	return err
+}
+
 func (a *app) offCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:     "off",
-		Short:   "Put back every variable coswitch changed in this terminal",
+		Use:   "off",
+		Short: "Put back what coswitch changed in this terminal",
+		Long: `Put back every variable coswitch changed in this terminal.
+
+If coswitch took you into a folder and you are still there, or below it, you go
+back to where you were. If you have gone elsewhere since, you stay there.`,
 		Example: "  coswitch off",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.off([]string{"coswitch is off in this terminal; every variable is as it was before."})
+			return a.off("coswitch is off in this terminal; every variable is as it was before.", false)
 		},
 	}
 }

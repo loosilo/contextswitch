@@ -1,6 +1,7 @@
 name: ci
-# Pull requests into next run the Linux jobs only. Pushes to next, the pull request from next into main and
-# each release also run macOS, whose minute costs about ten Linux minutes.
+# Pull requests into next run the Linux jobs, and macOS too when they touch what differs most between the two:
+# how a plugin's processes are found and stopped. Pushes to next, the pull request from next into main and each
+# release run both.
 on:
   push:
     branches: [next]
@@ -22,6 +23,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      processes: ${{ steps.diff.outputs.processes }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,9 +56,13 @@ jobs:
           esac
           if [ -z "$base" ] || ! files=$(git -c core.quotePath=false diff --no-renames --name-only "$base" HEAD); then
             echo code=true >> "$GITHUB_OUTPUT"
+            echo processes=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$files"
+          if grep -qE '^(internal/(process|plugins)/|e2e/testdata/(plugin-.*|kept-coswitch)\.txtar$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+            echo processes=true >> "$GITHUB_OUTPUT"
+          fi
           if grep -qvE '^((CHANGELOG|CONTRIBUTING|SECURITY)\.md|(e2e|\.github)/.*\.md|assets/[^/]*\.(svg|png|gif)|LICENSE|\.github/ISSUE_TEMPLATE/.*\.yml)$' <<< "$files"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else
@@ -72,10 +78,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # Before any test that a runaway plugin could keep going: what stops one depends on this.
+      - name: Check that a process can be known and stopped
+        run: go test -count=1 -v ./internal/process
       - name: Check installer
         run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck
+          sudo apt-get update && sudo apt-get install -y shellcheck zsh
           shellcheck install.sh
+          # The installer is also tried with the program, and the program with the installer, of 0.2.1.
+          git fetch --no-tags --depth=1 origin tag v0.2.1
           python3 tests/install_test.py
       - run: go vet ./...
       - run: test -z "$(gofmt -l .)"
@@ -108,7 +119,7 @@ jobs:
     if: >-
       !cancelled() && needs.changes.outputs.code == 'true' && needs.linux.result == 'success'
       && needs.linux-secrets.result == 'success' && needs.from-next.result != 'failure'
-      && (github.event_name != 'pull_request' || github.base_ref == 'main')
+      && (github.event_name != 'pull_request' || github.base_ref == 'main' || needs.changes.outputs.processes == 'true')
     runs-on: macos-latest
     timeout-minutes: 12
     steps:
@@ -116,6 +127,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # Before any test that a runaway plugin could keep going: what stops one depends on this.
+      - name: Check that a process can be known and stopped
+        run: go test -count=1 -v ./internal/process
       - name: Install kubectl
         run: |
           cd "$RUNNER_TEMP"
@@ -125,9 +139,12 @@ jobs:
           printf '%s  kubectl\n' "$(cat kubectl.sha256)" | shasum -a 256 -c -
           chmod +x kubectl
           echo "KUBECTL=$RUNNER_TEMP/kubectl" >> "$GITHUB_ENV"
-      - run: python3 tests/install_test.py
+      - run: git fetch --no-tags --depth=1 origin tag v0.2.1 && python3 tests/install_test.py
       - run: go vet ./...
-      - run: go test -v -timeout 8m ./...
+      # The installer's tests take five of the job's minutes, so these end before it does, with the name of the
+      # test they stopped in. The limit on processes keeps a test that starts more and more from taking the
+      # machine, and the log with it.
+      - run: ulimit -u 1000 && go test -v -timeout 4m ./...
         env:
           COSWITCH_REQUIRE_FLOCI: '0'
   # Every change reaches main through next, so main takes a pull request from next only.

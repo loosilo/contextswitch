@@ -18,6 +18,8 @@ terminal -tty zsh FILE [SHOWN TYPED]...
                             stays open, where a key is a command)
 [floci] [kubectl] [keychain]
                             Floci is running; the sandbox has kubectl; secrets have a keychain
+[v0.2.1]                    the released 0.2.1 is at $WORLD/coswitch-0.2.1, built from its tag, and at
+                            $WORLD/coswitch-unknown in a build that cannot be told from a plugin
 ```
 
 `terminal` puts all that the terminal printed in `stdout`, with the shell's process ID (which names its

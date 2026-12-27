@@ -196,12 +196,11 @@ func TestExpand(t *testing.T) {
 		"env.B":                "${namespace}-${context}",
 		"env.C":                "${env.B} at ${HOME}",
 		"env.D":                "$${literal}",
-		"env.E":                "${aws.profile}",
 	}, "dev", resolver, env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"env.A": "payments", "env.B": "payments-dev", "env.C": "payments-dev at /home/me", "env.D": "${literal}", "env.E": ""}
+	want := map[string]string{"env.A": "payments", "env.B": "payments-dev", "env.C": "payments-dev at /home/me", "env.D": "${literal}"}
 	for k, v := range want {
 		if got[k] != v {
 			t.Errorf("%s = %q, want %q", k, got[k], v)
@@ -218,6 +217,7 @@ func TestExpandErrors(t *testing.T) {
 		{Settings{"env.A": "${env.B}", "env.B": "${env.A}"}, "refers to itself"},
 		{Settings{"env.A": "${namspace}"}, "env.A uses ${namspace}: namspace is not a setting. Did you mean namespace?"},
 		{Settings{"env.A": "${namespace"}, "without a closing }"},
+		{Settings{"env.E": "${aws.profile}"}, "env.E uses ${aws.profile}, which is not set"},
 	} {
 		if _, err := Expand(tc.s, "", resolver, env); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: got %v, want %q", tc.s, err, tc.want)
@@ -345,5 +345,28 @@ func TestResolveEmptyFolderKeepsBaseBranchInheritance(t *testing.T) {
 	}
 	if ctx.Folder != "/tmp" {
 		t.Fatalf("empty string changed established inheritance: %q", ctx.Folder)
+	}
+}
+
+func TestSecretReplacesInheritedVariable(t *testing.T) {
+	cfg, err := Parse("config.yaml", []byte(`contexts:
+  local: {env: {DATABASE_URL: 'http://localhost'}}
+  staging:
+    extends: local
+    secrets: {DATABASE_URL: staging/url}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, staging, err := cfg.Resolve("staging")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := staging["env.DATABASE_URL"]; ok || staging["secrets.DATABASE_URL"] != "staging/url" {
+		t.Errorf("staging settings = %v", staging)
+	}
+	_, local, err := cfg.Resolve("local")
+	if err != nil || local["env.DATABASE_URL"] != "http://localhost" {
+		t.Errorf("local settings = %v (%v)", local, err)
 	}
 }

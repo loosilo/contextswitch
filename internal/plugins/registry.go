@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -18,6 +19,8 @@ type Registry struct {
 	List     []Plugin
 	Problems []Problem // the user's plugins that are not in use as they are written
 	byName   map[string]Plugin
+	mine     map[string]bool
+	replaced map[[2]string]bool // a setting and a plain value of it that took a secret's place
 }
 
 // Problem is what is wrong with a file of the user's.
@@ -29,12 +32,11 @@ type Problem struct {
 
 func (p Problem) Error() string { return p.Path + ": " + p.Err.Error() }
 
-// NewRegistry puts the user's plugins with the built-in ones. One of theirs comes before a tool coswitch
-// brings under the same name. It never takes a word that a context has a meaning for already.
+// NewRegistry puts the user's plugins with the built-in ones. A plugin of theirs comes before
+// a built-in with the same name, except for the sections reserved in 0.1.0.
 func NewRegistry(user []Plugin) *Registry {
-	r := &Registry{byName: map[string]Plugin{}}
+	r := &Registry{byName: map[string]Plugin{}, mine: map[string]bool{}}
 	var mine []Plugin
-	own := map[string]bool{}
 	for _, p := range user {
 		if b, broken := p.(*Broken); broken {
 			r.Problems = append(r.Problems, Problem{Path: b.path, Err: b.err})
@@ -43,13 +45,13 @@ func NewRegistry(user []Plugin) *Registry {
 			r.Problems = append(r.Problems, Problem{Source(p), fmt.Errorf("%w; rename the file", err), true})
 			continue
 		}
-		own[p.Name()] = true
+		r.mine[p.Name()] = true
 		mine = append(mine, p)
 	}
-	builtins := []Plugin{Git{}, Versions{}, Venv{}, Docker{}}
-	builtins = append(builtins, slices.DeleteFunc(builtinTools(), func(p Plugin) bool { return own[p.Name()] })...)
-	builtins = append(builtins, AWS{}, Kubernetes{})
-	for _, p := range slices.Concat(builtins, mine, []Plugin{Env{}, Secrets{}}) {
+	builtins := slices.Concat([]Plugin{Git{}, Versions{}, Venv{}, Docker{}}, builtinTools(), []Plugin{AWS{}, Kubernetes{}})
+	builtins = slices.DeleteFunc(builtins, func(p Plugin) bool { return r.mine[p.Name()] })
+	last := []Plugin{Env{}, Secrets{}}
+	for _, p := range slices.Concat(builtins, mine, last) {
 		r.List = append(r.List, p)
 		r.byName[p.Name()] = p
 		part := r.Part(p)
@@ -59,7 +61,11 @@ func NewRegistry(user []Plugin) *Registry {
 		}
 		for _, k := range p.Keys() {
 			if part.Each {
-				terminal.NameLane(p.Name()+"."+k.Name, k.Name)
+				full, lane := p.Name()+"."+k.Name, k.Name
+				if r.shadowedLane(lane) {
+					lane = full
+				}
+				terminal.NameLane(full, lane)
 			}
 			if k.Empty && k.Name != AnyName {
 				terminal.NameEmpty(p.Name() + "." + k.Name)
@@ -69,32 +75,24 @@ func NewRegistry(user []Plugin) *Registry {
 	return r
 }
 
-// CheckName says why a plugin of the user's cannot have a name: a context has a meaning for it already, as
-// it has for folder, node or k8s.
-func CheckName(name string) error {
-	if !plainName.MatchString(name) || strings.Contains(name, ".") {
-		return fmt.Errorf("%q cannot be a plugin's name", name)
-	}
-	taken := config.IsContextKey(name) || name == terminal.Variables
-	for _, p := range []Plugin{Git{}, Versions{}, Venv{}, Docker{}, AWS{}, Kubernetes{}, Env{}, Secrets{}} {
-		part := (&Registry{}).Part(p)
-		taken = taken || name == p.Name() || name == part.Name || slices.Contains(part.Also, name) ||
-			part.Each && slices.ContainsFunc(p.Keys(), func(k Key) bool { return k.Name == name })
-	}
-	if taken {
-		return fmt.Errorf("a context has a meaning for %s already", name)
-	}
-	return nil
-}
-
 // Part is what a plugin's settings are called when they are shown and switched as one.
 func (r *Registry) Part(p Plugin) Part {
-	if named, ok := p.(Parter); ok {
-		return named.Part()
-	}
 	part := Part{Name: p.Name(), Label: p.Name()}
-	if keys := p.Keys(); len(keys) > 0 && keys[0].Name != AnyName {
+	if named, ok := p.(Parter); ok {
+		part = named.Part()
+	} else if keys := p.Keys(); len(keys) > 0 && keys[0].Name != AnyName {
 		part.Main = keys[0].Name
+	}
+	if r.mine[p.Name()] {
+		part.Name = r.NamedLane(p.Name())
+		if part.Name != p.Name() {
+			part.Label = p.Name() + " plugin"
+		}
+	} else {
+		if r.shadowedLane(part.Name) {
+			part.Name = p.Name()
+		}
+		part.Also = slices.DeleteFunc(slices.Clone(part.Also), r.shadowedLane)
 	}
 	return part
 }
@@ -105,6 +103,9 @@ func (r *Registry) Main(p Plugin) string {
 		if keys := theirs.Keys(); len(keys) > 0 {
 			return keys[0].Name
 		}
+		if theirs.unasked != nil {
+			return toolName // Unasked tells the context that uses it
+		}
 	}
 	return r.Part(p).Main
 }
@@ -112,6 +113,11 @@ func (r *Registry) Main(p Plugin) string {
 // Short is the setting a name stands for when a context gives it one value: `docker: colima` is
 // docker.context, `node: "22"` is versions.node, and `API_URL: ...` is a variable. "" for none.
 func (r *Registry) Short(name string) string {
+	if r.mine[name] {
+		if full := scalarAlias(name); full != "" {
+			return full
+		}
+	}
 	if plugin := r.Plugin(name); plugin != "" {
 		name = plugin
 	}
@@ -160,6 +166,19 @@ func (r *Registry) LooksSecret(full string) bool {
 	return LooksSecret(name)
 }
 
+// Replaced notes a plain value that took a keychain secret's place.
+func (r *Registry) Replaced(full, value string) {
+	if r.replaced == nil {
+		r.replaced = map[[2]string]bool{}
+	}
+	r.replaced[[2]string{full, value}] = true
+}
+
+// TookSecretsPlace says whether Replaced was told of this value of this setting.
+func (r *Registry) TookSecretsPlace(full, value string) bool {
+	return r.replaced[[2]string{full, value}]
+}
+
 // Leaks says whether a script of the user's puts a setting's value in a variable named like a secret, as
 // YAML says of a tool. Only running it tells: until it has run with that value nobody knows, and the value
 // is not shown.
@@ -167,6 +186,28 @@ func (r *Registry) Leaks(full, value string) bool {
 	plugin, name, _ := strings.Cut(full, ".")
 	e, theirs := r.byName[plugin].(*External)
 	return theirs && value != "" && e.leaks(name, value)
+}
+
+// Unasked is why the keys of a script that settings in s are for are not known, nil when none is missing.
+func (r *Registry) Unasked(s map[string]string) error {
+	for _, full := range slices.Sorted(maps.Keys(s)) {
+		plugin, _, _ := strings.Cut(full, ".")
+		if e, theirs := r.byName[plugin].(*External); theirs && e.unasked != nil {
+			return e.unasked
+		}
+	}
+	return nil
+}
+
+// Stopped is why plugins that were asked for their keys had to be stopped, whether a context uses them or not.
+func (r *Registry) Stopped() (why []error) {
+	for _, p := range r.List {
+		var s stopped
+		if e, theirs := p.(*External); theirs && errors.As(e.unasked, &s) {
+			why = append(why, s)
+		}
+	}
+	return why
 }
 
 // Learn runs the scripts whose settings are in s, so that Leaks can tell.
@@ -208,7 +249,7 @@ func (r *Registry) Same(full, value string, was map[string]string) bool {
 // tool that has one, and else its full name.
 func (r *Registry) Said(full string) string {
 	plugin, name, _ := strings.Cut(full, ".")
-	if name == toolName && alone(r.byName[plugin]) {
+	if name == toolName && alone(r.byName[plugin]) && r.NamedLane(plugin) == plugin {
 		return plugin
 	}
 	if (plugin == "env" || plugin == "versions") && config.Short(name) == full { // API_URL and node, as a context has them
@@ -290,25 +331,20 @@ func (r *Registry) Resolve(name string) (string, error) {
 	if IsVariable(name) {
 		return "env." + name, nil
 	}
-	if p := r.byName[name]; p != nil { // a part, for its leading setting
+	if p := r.byName[name]; p != nil && !(r.mine[name] && scalarAlias(name) != "" && originalShort(name)) {
 		if main := r.Main(p); main != "" {
 			return name + "." + main, nil
 		}
 	}
-	// The core's keys keep their short names whatever the user's plugins have, and the user's keep theirs
-	// whatever tool coswitch comes to bring: a file that says ${project} goes on meaning what it did.
-	brought := func(p Plugin) bool { t, ok := p.(*Tool); return ok && t.path == "" }
-	found := r.withKey(name, func(p Plugin) bool { return Source(p) == "" && !brought(p) })
-	if name == "ssh_key" { // git has it since 0.2.0: a plugin of the person's may have had it first
-		found = nil
+	// A new built-in key cannot take a short reference that a user's plugin already answers to.
+	var found []string
+	if originalShort(name) {
+		found = r.withKey(name, func(p Plugin) bool { return reservedSection(p.Name()) })
 	}
-	for _, of := range []func(Plugin) bool{func(p Plugin) bool { return Source(p) != "" }, brought} {
+	for _, of := range []func(Plugin) bool{func(p Plugin) bool { return r.mine[p.Name()] }, func(p Plugin) bool { return !r.mine[p.Name()] }} {
 		if len(found) == 0 {
 			found = r.withKey(name, of)
 		}
-	}
-	if name == "ssh_key" && len(found) == 0 {
-		return "git.ssh_key", nil
 	}
 	switch len(found) {
 	case 1:
@@ -370,7 +406,11 @@ func hasKey(p Plugin, key string) bool {
 	if _, broken := p.(*Broken); broken {
 		return true // the context that uses it is told what is wrong
 	}
-	for _, k := range p.Keys() {
+	keys := p.Keys()
+	if theirs, ok := p.(*External); ok && theirs.unasked != nil {
+		return true // so is this one
+	}
+	for _, k := range keys {
 		if k.Name == key || (k.Name == AnyName && IsVariable(key)) {
 			return true
 		}
@@ -394,7 +434,7 @@ func (r *Registry) AllKeys() []string {
 			switch {
 			case k.Name == AnyName:
 			case alone(p):
-				out = append(out, p.Name())
+				out = append(out, r.Said(p.Name()+"."+k.Name))
 			default:
 				out = append(out, p.Name()+"."+k.Name, k.Name)
 			}
@@ -416,7 +456,7 @@ func suggest(typed string, candidates []string) string {
 func Closest(typed string, candidates []string) string {
 	best, bestD := "", len(typed)/2+1
 	for _, c := range candidates {
-		if d := editDistance([]byte(typed), []byte(c)); d < bestD {
+		if d := editDistance([]byte(typed), []byte(c)); d != 0 && d < bestD {
 			best, bestD = c, d
 		}
 	}

@@ -3,6 +3,8 @@ package terminal
 import (
 	"maps"
 	"strings"
+
+	"github.com/loosilo/contextswitch/internal/config"
 )
 
 // Variables is the lane of the variables a context sets, the secret ones included: a variable is
@@ -49,6 +51,9 @@ func (f Frame) WithoutLane(lane string) Frame {
 	f.Lanes, f.Edited = maps.Clone(f.Lanes), maps.Clone(f.Edited)
 	delete(f.Lanes, lane)
 	delete(f.Edited, lane)
+	if lane == Variables {
+		f.Over = nil
+	}
 	return f
 }
 
@@ -133,16 +138,37 @@ func (f Frame) LaneSource(lane string) (kind, from string) {
 
 // SameSelection reports whether the frames ask for the same context, overrides and lane sources.
 func (f Frame) SameSelection(other Frame) bool {
-	return f.Context == other.Context && maps.Equal(f.Set, other.Set) && maps.Equal(f.Lanes, other.Lanes)
+	return f.Context == other.Context && maps.Equal(f.Set, other.Set) && maps.Equal(f.Lanes, other.Lanes) && maps.Equal(f.Over, other.Over)
 }
 
-// SettingsWithOverrides copies the saved settings and applies this frame's overrides.
+// SettingsWithOverrides copies the saved settings and applies this frame's overrides. A variable set
+// here wins, over a secret too. A lane taken from another context says both which it has and which not.
 func (f Frame) SettingsWithOverrides(saved map[string]string) map[string]string {
 	settings := make(map[string]string, len(saved))
 	maps.Copy(settings, saved)
 	for k, v := range f.Set {
 		if settings[k] = v; v == Absent {
 			delete(settings, k)
+		}
+	}
+	for k, v := range f.Set {
+		if v == Absent {
+			continue
+		}
+		if name, ok := strings.CutPrefix(k, "env."); ok {
+			if _, said := f.Set["secrets."+name]; !said && saved["secrets."+name] != "" {
+				config.PlainOver(settings, name)
+			}
+		} else if name, ok := strings.CutPrefix(k, "secrets."); ok {
+			if _, said := f.Set["env."+name]; !said {
+				delete(settings, "env."+name)
+			}
+		}
+	}
+	// A secret that came with a lane is not among the saved ones, so what was typed over it is remembered.
+	for name := range f.Over {
+		if _, ok := settings["env."+name]; ok {
+			config.PlainOver(settings, name)
 		}
 	}
 	return settings

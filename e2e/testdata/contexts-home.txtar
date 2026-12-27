@@ -1,28 +1,30 @@
-# Real shells find the selected file without exporting a config variable.
+# Real shells find the selected file without exporting a config variable. The folder is named with
+# --contexts; init on its own asks nothing about it.
 env TERMINAL_COLUMNS=80
-terminal -tty zsh choose.sh '[Y/n] ' y '(Enter keeps it): ' ''
+terminal -tty zsh choose.sh '[Y/n] ' y '[Y/n] ' y
 stdout 'default folder found in fresh shell'
-stdout 'created contexts file\nOpen a new terminal'
-! stdout 'coswitch: contexts folder was not read'
+! stdout 'Contexts folder'
 stdout 'second run kept file'
-terminal -tty bash choose.sh '[Y/n] ' y '(Enter keeps it): ' '~/dot files/Orin''s contexts'
+env CHOICE='~/dot files/Orin''s contexts'
+env CHOICE_CASE=chosen
+terminal -tty bash choose.sh '[Y/n] ' y '[Y/n] ' y
 stdout 'chosen folder found in fresh shell'
 stdout 'second run kept file'
+env CHOICE='$HOME/dotfiles/coswitch'
 env CHOICE_CASE=home-spelling
-terminal -tty zsh choose.sh '[Y/n] ' y '(Enter keeps it): ' '$HOME/dotfiles/coswitch'
+terminal -tty zsh choose.sh '[Y/n] ' y '[Y/n] ' y
 stdout 'chosen folder found in fresh shell'
+env CHOICE='~/dotfiles/cs/config.yaml'
 env CHOICE_CASE=file-answer
-terminal -tty zsh choose.sh '[Y/n] ' y '(Enter keeps it): ' '~/dotfiles/cs/config.yaml'
+terminal -tty zsh choose.sh '[Y/n] ' y '[Y/n] ' y
 stdout 'chosen folder found in fresh shell'
 stdout 'missing saved target reported by list and status'
-terminal -tty zsh relative.sh '[Y/n] ' y '(Enter keeps it): ' 'dotfiles/cs'
+terminal zsh relative.sh
 stdout 'use ~/dotfiles/cs or an absolute path'
-terminal -tty zsh existing.sh '[Y/n] ' y
+terminal -tty zsh existing.sh '[Y/n] ' y '[Y/n] ' y
 stdout 'old default kept byte-for-byte'
-! stdout 'Contexts folder \['
-terminal -tty bash explicit.sh '[Y/n] ' y
+terminal -tty bash explicit.sh '[Y/n] ' y '[Y/n] ' y
 stdout 'COSWITCH_CONFIG wins'
-! stdout 'Contexts folder \['
 
 -- choose.sh --
 set -e
@@ -31,7 +33,7 @@ export HOME="$WORK/choice-$chosen_shell-${CHOICE_CASE:-first}" ZDOTDIR="$WORK/ch
 export SHELL=/bin/$chosen_shell
 unset COSWITCH_CONFIG XDG_CONFIG_HOME
 mkdir -p "$HOME"
-coswitch init
+if [ -n "$CHOICE" ]; then coswitch init --contexts "$CHOICE"; else coswitch init; fi
 contexts_file="$HOME/.config/coswitch/config.yaml"
 if [ -L "$contexts_file" ]; then
   contexts_file=$(readlink "$contexts_file")
@@ -99,5 +101,5 @@ set -e
 export HOME="$WORK/relative-answer" ZDOTDIR="$WORK/relative-answer" SHELL=/bin/zsh
 unset COSWITCH_CONFIG XDG_CONFIG_HOME
 mkdir -p "$HOME"
-coswitch init && exit 9 || [ "$?" = 1 ]
+coswitch init --contexts dotfiles/cs </dev/null && exit 9 || [ "$?" = 1 ]
 [ ! -e "$HOME/.config" ]

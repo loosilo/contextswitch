@@ -1,0 +1,159 @@
+terminal -tty zsh back.sh 'Reason (empty to cancel):' '' 'Reason (empty to cancel):' 'review live orders'
+stdout -count=2 'live asks why before switching \(confirm: true\)'
+stdout '^empty: unchanged$'
+stdout '^back: live orders$'
+stdout 'back +live .*review live orders'
+stdout '^off: no context$'
+terminal bash expiry.sh
+stdout 'quick expires in 1h; coswitch then turns off'
+stdout 'quick expired, and live could not be restored \(live asks why.*\), so coswitch is off in this terminal'
+stdout '^expiry: no context, baseline$'
+! stdout 'Reason \(empty to cancel\)|Back to live|expired; back to live'
+
+# A change made on a guarded context is undone without a question, and an expiry after one goes past
+# the whole stay on that context, to what was there before it.
+terminal bash changed.sh
+stdout 'shift expires in 1h; this terminal then goes back to stg\.'
+stdout '^undone: shift, no foo$'
+stdout 'shift expired; back to stg\.'
+stdout '^after: stg, staging, no foo$'
+! stdout 'asks why|coswitch is off'
+
+# Back into one whose time has run out meanwhile: the new reason gives it its time again.
+terminal bash rerun.sh
+stdout -count=2 'brief expires in 0m; this terminal then goes back to stg\.'
+stdout '^back: brief, new time$'
+
+# A lane taken from a context that asks why keeps asking when back or an expiry would restore it.
+terminal -tty zsh lane.sh 'Reason (empty to cancel):' '' 'Reason (empty to cancel):' 'second look'
+stdout 'quick expires in 1h; coswitch then turns off because git comes from live'
+stdout -count=2 'live asks why before taking its git lane \(confirm: true\)'
+stdout '^empty: unchanged$'
+stdout '^lane back: stg ops@example\.com$'
+stdout 'back +stg .*second look'
+stdout 'quick expired, and stg with changes could not be restored \(git comes from live'
+stdout '^lane expiry: no context, no git$'
+
+# So does a production value typed by hand.
+terminal -tty zsh hand.sh 'Reason (empty to cancel):' '' 'Reason (empty to cancel):' 'again'
+stdout 'quick expires in 1h; coswitch then turns off because terraform is'
+stdout -count=2 'terraform production asks why before switching \(production\)'
+stdout '^hand unchanged$'
+stdout '^hand back: stg production$'
+terminal bash noninteractive.sh
+stdout 'live asks why before switching \(confirm: true\); add --reason'
+stdout '^refused: quick, sandbox$'
+stdout '^approved: live, orders$'
+
+-- back.sh --
+coswitch use live --reason setup >/dev/null 2>&1 || exit
+coswitch use quick >/dev/null 2>&1 || exit
+before=$COSWITCH_STATE
+history_file=$HOME/.local/state/coswitch/history.jsonl
+cp "$history_file" "$WORK/history-before"
+coswitch back
+[ "$?" = 2 ] && [ "$COSWITCH_STATE" = "$before" ] &&
+  cmp -s "$history_file" "$WORK/history-before" && [ "$APP" = sandbox ] &&
+  echo 'empty: unchanged' || exit 1
+coswitch back || exit
+echo "back: $COSWITCH_CONTEXT $APP"
+coswitch history
+coswitch off >/dev/null 2>&1 || exit
+echo "off: ${COSWITCH_CONTEXT:-no context}"
+
+-- expiry.sh --
+set -e
+export APP=baseline
+coswitch use live --reason setup >/dev/null 2>&1
+coswitch use quick
+# A repeated use that moves a folder is another step for manual back, not expiry.
+cd "$HOME"
+coswitch use quick
+COSWITCH_EXPIRES=1
+_coswitch_expire
+echo "expiry: ${COSWITCH_CONTEXT:-no context}, $APP"
+
+-- noninteractive.sh --
+set -e
+coswitch use live --reason setup >/dev/null 2>&1
+coswitch use quick >/dev/null 2>&1
+if coswitch back; then exit 1; fi
+echo "refused: $COSWITCH_CONTEXT, $APP"
+coswitch back --reason 'review live orders'
+echo "approved: $COSWITCH_CONTEXT, $APP"
+
+-- changed.sh --
+set -e
+export APP=baseline
+coswitch use stg >/dev/null 2>&1
+coswitch use shift --reason setup
+coswitch set FOO=1 >/dev/null 2>&1
+coswitch back
+echo "undone: $COSWITCH_CONTEXT, ${FOO:-no foo}"
+coswitch set FOO=1 >/dev/null 2>&1
+COSWITCH_EXPIRES=1
+_coswitch_expire
+echo "after: $COSWITCH_CONTEXT, $APP, ${FOO:-no foo}"
+
+-- rerun.sh --
+set -e
+coswitch use stg >/dev/null 2>&1
+coswitch use brief --reason setup
+first=$COSWITCH_EXPIRES
+coswitch use stg >/dev/null 2>&1
+sleep 2
+coswitch back --reason again
+[ "$COSWITCH_EXPIRES" -gt "$first" ] && echo "back: $COSWITCH_CONTEXT, new time"
+
+-- lane.sh --
+coswitch use stg >/dev/null 2>&1 || exit
+coswitch take git live --reason setup >/dev/null 2>&1 || exit
+coswitch use quick || exit
+before=$COSWITCH_STATE
+history_file=$HOME/.local/state/coswitch/history.jsonl
+cp "$history_file" "$WORK/history-before"
+coswitch back
+[ "$?" = 2 ] && [ "$COSWITCH_STATE" = "$before" ] &&
+  cmp -s "$history_file" "$WORK/history-before" && echo 'empty: unchanged' || exit 1
+coswitch back || exit
+echo "lane back: $COSWITCH_CONTEXT $GIT_AUTHOR_EMAIL"
+coswitch history
+coswitch use quick >/dev/null 2>&1 || exit
+COSWITCH_EXPIRES=1
+_coswitch_expire
+echo "lane expiry: ${COSWITCH_CONTEXT:-no context}, ${GIT_AUTHOR_EMAIL:-no git}"
+
+-- hand.sh --
+coswitch off >/dev/null 2>&1
+coswitch use stg >/dev/null 2>&1 || exit
+coswitch lane terraform production --reason setup >/dev/null 2>&1 || exit
+coswitch use quick || exit
+before=$COSWITCH_STATE
+coswitch back
+[ "$?" = 2 ] && [ "$COSWITCH_STATE" = "$before" ] && echo 'hand unchanged' || exit 1
+coswitch back >/dev/null || exit
+echo "hand back: $COSWITCH_CONTEXT $TF_WORKSPACE"
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  live:
+    confirm: true
+    env: {APP: orders}
+    git: {email: ops@example.com}
+  brief:
+    confirm: true
+    expires: 1s
+    env: {APP: brief}
+  shift:
+    confirm: true
+    expires: 1h
+    env: {APP: shift}
+  stg:
+    env: {APP: staging}
+    git: {email: dev@example.com}
+  quick:
+    expires: 1h
+    folder: ~/sandbox
+    env: {APP: sandbox}
+
+-- home/sandbox/.keep --

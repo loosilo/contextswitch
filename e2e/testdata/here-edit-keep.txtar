@@ -12,7 +12,7 @@ terminal -tty bash form.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '
 stdout '^== rc=0 token-is-saved=yes token-is-empty=no$'
 cmp home/.config/coswitch/config.yaml before.yaml
 
-terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-typed{enter}' 'Keep this value secret?' '=n' 'enter add' '={down}{enter}'
+terminal -tty zsh form.sh 'edit' '=e' 'enter fill' '={enter}' 'delete remove' '={enter}' 'type to replace it' '=zz-typed{enter}' 'Keep this value secret?' '=n' 'Use plain text?' '=p' 'enter add' '={down}{enter}'
 ! stdout 'zz-'
 stdout '^== rc=0 token-is-saved=no token-is-empty=no$'
 grep 'API_TOKEN: zz-typed # mine$' home/.config/coswitch/config.yaml

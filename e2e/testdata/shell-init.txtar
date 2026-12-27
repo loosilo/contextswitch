@@ -1,18 +1,17 @@
 # Uses the real aws CLI and kubectl version commands; no network sign-in is needed.
 [!kubectl] skip 'needs real kubectl (set KUBECTL)'
-terminal -tty zsh setup.sh '[Y/n] ' y '(Enter keeps it): ' ''
+terminal -tty zsh setup.sh 'in the prompt: [client-a] ~ %? [Y/n] ' y '[Y/n] ' y
 stdout 'PATH refusal left rc unchanged'
 stdout 'before init: exit 1'
 stdout 'already present'
 stdout 'after startup: exit 0'
 stdout 'rc restored byte-for-byte'
-terminal -tty bash setup.sh '[Y/n] ' y '(Enter keeps it): ' ''
+terminal -tty bash setup.sh 'in the prompt: [client-a] ~ %? [Y/n] ' y '[Y/n] ' y
 stdout 'PATH refusal left rc unchanged'
 stdout 'before init: exit 1'
 stdout 'after startup: exit 0'
 stdout 'after login repair: exit 0'
 stdout 'rc restored byte-for-byte'
-
 -- setup.sh --
 set -e
 # The harness loads the wrapper. Remove it to reproduce a first installation.
@@ -30,8 +29,11 @@ rc="$HOME/.${shell}rc"
 printf '# my settings without final newline' > "$rc"
 cp "$rc" "$HOME/original"
 coswitch doctor && exit 9 || printf 'before init: exit %s\n' "$?"
-# Run by absolute path with the installed binary absent from PATH.
-export PATH=/usr/bin:/bin
+# Another coswitch first on PATH is refused, and the repair it prints runs as printed.
+mkdir -p "$HOME/other"
+printf '#!/bin/sh\n' > "$HOME/other/coswitch"
+chmod +x "$HOME/other/coswitch"
+export PATH="$HOME/other:/usr/bin:/bin"
 set +e
 "$WORLD/bin/coswitch" init > "$HOME/refusal" 2>&1
 result=$?
@@ -43,12 +45,20 @@ cat "$HOME/refusal"
 repair=$(sed -n 's/^  export /export /p' "$HOME/refusal")
 [ -n "$repair" ]
 eval "$repair"
+[ "$(command -v coswitch)" = "$WORLD/bin/coswitch" ]
+# Run by absolute path with coswitch nowhere on PATH, as the installer does: init writes that line too.
+export PATH=/usr/bin:/bin
+"$WORLD/bin/coswitch" init
+grep -qF "export PATH='$WORLD/bin':\"\$PATH\" # added by coswitch" "$rc"
+export PATH="$WORLD/bin:/usr/bin:/bin"
 coswitch init
-coswitch init
-[ "$(grep -c '# added by coswitch' "$rc")" = 1 ]
-# A fresh interactive shell must load the function from the actual rc file.
-"$shell" -i -c 'coswitch doctor; result=$?; printf "after startup: exit %s\n" "$result"; exit "$result"'
-if [ "$shell" = bash ]; then
+[ "$(grep -c '# added by coswitch' "$rc")" = 2 ]
+# A fresh interactive shell must get PATH and the function from the actual rc file.
+PATH=/usr/bin:/bin "$shell" -i -c 'coswitch doctor; result=$?; printf "after startup: exit %s\n" "$result"; exit "$result"'
+if [ "$shell" = bash ] && [ "$(uname)" = Darwin ]; then
+  # A Mac's terminal reads a login file first, so init added the line that loads ~/.bashrc.
+  bash --login -i -c 'coswitch doctor; result=$?; printf "after login repair: exit %s\n" "$result"; exit "$result"'
+elif [ "$shell" = bash ]; then
   # The original shell still has no wrapper. Run the login-shell repair verbatim.
   coswitch doctor > "$HOME/login-report" && exit 9 || [ "$?" = 1 ]
   grep 'bash login shells' "$HOME/login-report"

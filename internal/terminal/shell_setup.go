@@ -82,23 +82,32 @@ func IsShellInitLine(line, shell, home string) bool {
 		return false
 	}
 	init, ok := statements[0].Cmd.(*syntax.CallExpr)
-	if !ok || len(init.Args) != 3 {
+	if !ok || len(init.Args) < 3 {
+		return false
+	}
+	var args []*syntax.Word // init and the shell, without --prompt
+	for _, word := range init.Args[1:] {
+		if flag, err := literalWord(word, home); err != nil || flag != "--prompt" {
+			args = append(args, word)
+		}
+	}
+	if len(args) != 2 {
 		return false
 	}
 	binary, err := literalWord(init.Args[0], home)
 	if err != nil || filepath.Base(binary) != "coswitch" || (binary != "coswitch" && !filepath.IsAbs(binary)) {
 		return false
 	}
-	command, err := literalWord(init.Args[1], home)
+	command, err := literalWord(args[0], home)
 	if err != nil || command != "init" {
 		return false
 	}
-	argument, err := literalWord(init.Args[2], home)
+	argument, err := literalWord(args[1], home)
 	return err == nil && argument == shell
 }
 
-// BashSourcesRC reports whether a login script sources the user's .bashrc.
-func BashSourcesRC(source, home string) bool {
+// Sources reports whether a startup script of bash sources the file at target.
+func Sources(source, home, target string) bool {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(source), "")
 	if err != nil {
 		return false
@@ -121,8 +130,8 @@ func BashSourcesRC(source, home string) bool {
 			if err != nil || (command != "source" && command != ".") {
 				return true
 			}
-			target, err := literalWord(n.Args[1], home)
-			found = err == nil && filepath.Clean(target) == filepath.Join(home, ".bashrc")
+			file, err := literalWord(n.Args[1], home)
+			found = err == nil && filepath.Clean(file) == filepath.Clean(target)
 		}
 		return true
 	})

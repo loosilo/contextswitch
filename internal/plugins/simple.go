@@ -96,30 +96,52 @@ func (Secrets) Keys() []Key {
 }
 
 func (Secrets) Apply(in *Input, out *Effect) error {
-	items := in.Section("secrets")
-	if len(items) == 0 {
-		return nil
-	}
-	store, err := in.World.Secrets()
-	if err != nil {
-		return err
-	}
-	for _, setting := range items {
-		v, err := store.Get(setting.Value)
-		if errors.Is(err, secret.ErrNotFound) {
-			msg := fmt.Sprintf("secrets.%s: %s has no item %q", setting.Key, store.Where(), in.Shown("secrets."+setting.Key))
-			if owner := in.SecretContexts["secrets."+setting.Key]; owner != "" {
-				msg += fmt.Sprintf(". Add it with `coswitch secret set %s --context %s`", setting.Key, terminal.Quote(owner))
-			}
-			return errors.New(msg)
-		}
+	for _, setting := range in.Section("secrets") {
+		key := "secrets." + setting.Key
+		v, err := in.ReadSecret(key, setting.Value)
 		if err != nil {
-			return fmt.Errorf("secrets.%s: %w", setting.Key, err)
+			return err
 		}
-		out.SetSecret(setting.Key, v, "secrets."+setting.Key)
-		out.Note("secrets."+setting.Key, store.Where()+" item "+in.Shown("secrets."+setting.Key))
+		out.SetSecret(setting.Key, v, key)
+		out.Note(key, in.store.Where()+" item "+in.Shown(key))
 	}
 	return nil
+}
+
+// ReadSecret reads an item once per plan, whether it is first needed by a reference or by export.
+func (in *Input) ReadSecret(key, item string) (string, error) {
+	if v, ok := in.secrets[key]; ok {
+		return v, nil
+	}
+	if in.store == nil {
+		store, err := in.World.Secrets()
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", key, err)
+		}
+		in.store, in.secrets = store, map[string]string{}
+	}
+	v, err := in.store.Get(item)
+	if errors.Is(err, secret.ErrNotFound) {
+		shown := item
+		if in.secret(key) {
+			shown = Mask
+		}
+		msg := fmt.Sprintf("%s: %s has no item %q", key, in.store.Where(), shown)
+		if in.Owner != nil {
+			if owner := in.Owner(key); owner != "" {
+				msg += fmt.Sprintf(". Add it with `coswitch secret set %s --context %s`", strings.TrimPrefix(key, "secrets."), terminal.Quote(owner))
+			}
+		}
+		return "", errors.New(msg)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", key, err)
+	}
+	if strings.ContainsRune(v, 0) {
+		return "", fmt.Errorf("%s: the keychain value contains a NUL byte, which an environment variable cannot hold", key)
+	}
+	in.secrets[key] = v
+	return v, nil
 }
 
 // Git sets the identity git uses in this terminal, through variables git reads before any config

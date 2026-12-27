@@ -1,0 +1,23 @@
+# A check that takes longer than a second is stopped, and only that. What the script that called coswitch puts in the
+# background meanwhile runs on, though both are in one group. Nothing here starts itself again: the script starts
+# eighty programs, and each ends by itself.
+env TERMINAL_TIMEOUT=30s
+terminal zsh caller.sh
+cmp stdout caller.out
+
+-- caller.sh --
+coswitch run b -- echo deployed &
+for n in {1..80}; do (sleep 20 & echo $! >> ~/pids); sleep 0.02; done
+wait
+for pid in $(cat ~/pids); do kill $pid && echo lives; done | grep -c .
+cat ~/check
+-- caller.out --
+deployed
+80
+began
+-- home/.config/coswitch/plugins/slow.yaml --
+sets: SLOW
+check: echo began >> "$HOME/check"; sleep 4; echo ended >> "$HOME/check"
+-- home/.config/coswitch/config.yaml --
+contexts:
+  b: {slow: x}

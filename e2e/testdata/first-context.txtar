@@ -1,11 +1,11 @@
 # Two plain AWS profiles and no SSO, then only kubectl beside an AWS CLI version 1: init, doctor and
 # edit lead to a first context of one's own, and doctor passes.
-terminal -tty zsh first.sh '[Y/n]' y 'keeps it): ' ''
+terminal -tty zsh first.sh '[Y/n]' y '[Y/n]' y
 stdout '^first context works in zsh$'
-terminal -tty bash first.sh '[Y/n]' y 'keeps it): ' ''
+terminal -tty bash first.sh '[Y/n]' y '[Y/n]' y
 stdout '^first context works in bash$'
 env ONLY=kubectl
-terminal -tty zsh first.sh '[Y/n]' y 'keeps it): ' ''
+terminal -tty zsh first.sh '[Y/n]' y '[Y/n]' y
 stdout '^first context works in zsh$'
 
 -- first.sh --

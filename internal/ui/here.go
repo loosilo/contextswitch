@@ -17,9 +17,11 @@ import (
 type HereData interface {
 	// Terminal is what this terminal points at now, each lane checked against the terminal itself.
 	Terminal() HereTerminal
-	// Contexts lists the contexts used last (this terminal's own left out, at most five) and then
-	// every context.
-	Contexts() (recent, all []HereContext)
+	// Contexts lists the contexts used last that have no number key (this terminal's own left out)
+	// and every context.
+	Contexts() (recent, all []HereContext, numbersUnavailable bool)
+	// Keep records that the person has been told whose a number key now is.
+	Keep(number int)
 	// Bring is what switching to a context would bring, with what the terminal has now in Was.
 	Bring(context string) HereTerminal
 	// Lanes lists the lanes that can be switched alone: Label is the lane, Value what the terminal has.
@@ -44,6 +46,7 @@ type HereTerminal struct {
 	Problem    string // why the lanes could not be worked out
 	Putback    bool   // a lane differs from the context's, so `r` has something to put back
 	Mix        bool   // a lane was switched or taken here, so `s` has something to save
+	Update     string // the command that brings what the context says now, "" when the terminal has it
 }
 
 // HereLane is one thing a context sets: a variable, a git identity, a cluster, a folder.
@@ -88,6 +91,8 @@ type HereContext struct {
 	Name       string
 	Production bool
 	Search     string // more words to find it by: what it sets, an account, a cluster
+	Number     int    // its number key, or zero
+	Was        string // who had that key before, until the person has been told
 	// Kind is "" for a context, and for a value of a lane itself what it is: "workspace", "role".
 	Kind string
 	// Typed is a value the person typed that no choice has.
@@ -131,6 +136,7 @@ type hereMode uint8
 
 const (
 	hereMain hereMode = iota
+	hereRecent
 	hereFind
 	herePart
 	hereWhy
@@ -139,9 +145,10 @@ const (
 )
 
 const (
-	hereWindow   = 5  // rows of a list
-	hereLowerRow = 13 // where recents and lists start, so the lanes above can change without the screen jumping
-	hereIndent   = 5  // "  ┃  "
+	HereNumberKeys = 5  // the number keys assigned to contexts
+	hereWindow     = 5  // rows of a list
+	hereLowerRow   = 13 // where context choices start, so changes above them do not make the screen jump
+	hereIndent     = 5  // "  ┃  "
 )
 
 type here struct {
@@ -149,6 +156,7 @@ type here struct {
 	data          HereData
 	term          HereTerminal
 	recent, all   []HereContext
+	numbered      []HereContext
 	width, height int
 	mode, from    hereMode // from is where the reason came from, to go back to
 	query         string
@@ -164,13 +172,22 @@ type here struct {
 	given         string
 	bring         map[string]HereTerminal
 	result        HereResult
+
+	numbersUnavailable bool
+	asked              int // the number key that said whose it now is, and waits to be pressed again
 }
 
 func newHere(d HereData, reason string) *here {
 	m := &here{data: d, width: 80, height: 24, given: reason, bring: map[string]HereTerminal{}}
 	m.dark = true
 	m.term = d.Terminal()
-	m.recent, m.all = d.Contexts()
+	m.recent, m.all, m.numbersUnavailable = d.Contexts()
+	for _, c := range m.all {
+		if c.Number != 0 {
+			m.numbered = append(m.numbered, c)
+		}
+	}
+	slices.SortFunc(m.numbered, func(a, b HereContext) int { return a.Number - b.Number })
 	return m
 }
 
@@ -196,6 +213,8 @@ func (m *here) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.top = 0
 		var done bool
 		switch m.mode {
+		case hereRecent:
+			done = m.recentKey(msg.String())
 		case hereFind:
 			done = m.findKey(msg)
 		case herePart:
@@ -220,11 +239,16 @@ func (m *here) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // mainKey takes a key on the main screen, where a letter is a command. It says whether Here is done.
 func (m *here) mainKey(k string) bool {
+	asked := m.asked
+	m.asked = 0
 	switch {
+	case k == "esc" && asked != 0: // only the note goes
 	case k == "q" || k == "esc":
 		return true
 	case k == "/" && len(m.all) > 0:
 		m.openFind("", m.all)
+	case k == "tab" && len(m.recent) > 0:
+		m.mode, m.lane = hereRecent, ""
 	case k == "l":
 		m.openParts()
 	case k == "?":
@@ -244,8 +268,34 @@ func (m *here) mainKey(k string) bool {
 		m.result = HereResult{Action: HereActionDiscover}
 		return true
 	default:
-		if n, err := strconv.Atoi(k); err == nil && n >= 1 && n <= len(m.recent) {
-			return m.choose(m.recent[n-1])
+		for i, c := range m.numbered {
+			if k != strconv.Itoa(c.Number) {
+				continue
+			}
+			if c.Was != "" { // a number pressed from memory must not reach another context unsaid
+				m.asked = c.Number
+				if asked != c.Number || len(m.note()) > m.height-1 { // said first, and only where it can be read
+					return false
+				}
+				m.asked = 0
+				m.data.Keep(c.Number)
+				m.numbered[i].Was = ""
+			}
+			m.lane = ""
+			return m.choose(c)
+		}
+	}
+	return false
+}
+
+func (m *here) recentKey(k string) bool {
+	if k == "esc" || k == "tab" || k == "q" {
+		m.mode = hereMain
+		return false
+	}
+	for i, c := range m.recent {
+		if k == string(rune('a'+i)) {
+			return m.choose(c)
 		}
 	}
 	return false
@@ -429,10 +479,13 @@ func (m *here) lines() []string {
 		rows = append(rows, "    "+r)
 	}
 
-	keys := m.keys()
-	if m.height > 1 && len(rows) > m.height-1 {
-		rows = rows[:m.height-1]
+	// The note goes under the numbers, and takes the last rows when there is no room there: what is
+	// cut for height is the screen above it, never the note.
+	keys, note := m.keys(), m.note()
+	if m.height > 1 {
+		rows = rows[:min(len(rows), max(0, m.height-1-len(note)))]
 	}
+	rows = append(rows, note...)
 	for len(rows) < m.height-1 {
 		rows = append(rows, "")
 	}
@@ -525,9 +578,22 @@ func (m *here) block(t HereTerminal, w, limit int) []string {
 			wasAt = max(wasAt, end)
 		}
 	}
-	var lanes []string
+	var lanes, update []string
 	for _, l := range t.Lanes {
 		lanes = append(lanes, m.laneLines(l, labelW, wasAt, inner)...)
+	}
+	// The command is on a line of its own where the two do not fit, so that it can be copied. One too long
+	// for that is not cut: `show` prints it whole.
+	if t.Update != "" {
+		switch said := "To update: " + t.Update; {
+		case ansi.StringWidth(said) <= inner:
+			update = []string{"", said}
+		case ansi.StringWidth(t.Update) <= inner:
+			update = []string{"", "To update, run:", t.Update}
+		default:
+			update = []string{"", "To update, see: coswitch show"}
+		}
+		limit = max(3, limit-len(update))
 	}
 	if len(lanes) > limit {
 		window := limit - 1
@@ -542,7 +608,7 @@ func (m *here) block(t HereTerminal, w, limit int) []string {
 		more := fmt.Sprintf("+%d more  %s", len(lanes)-window, hint)
 		lanes = append(append([]string{}, lanes[m.top:m.top+window]...), dim(more))
 	}
-	return append(rows, lanes...)
+	return append(append(rows, lanes...), update...)
 }
 
 // laneLines is one lane: its label, value and a check at the right, and when the value is going to
@@ -555,6 +621,10 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 		value = dim(l.DisplayValue())
 	case l.Off || l.Missing:
 		value = m.yellow(value)
+	}
+	cut := clip
+	if l.Off { // it is compared with what it should be
+		cut = clipMiddle
 	}
 	avail := inner - labelW
 	check := ""
@@ -583,7 +653,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 			right = strings.TrimSpace(check + " " + note)
 		}
 		if !fits(right) {
-			below = append(below, indent+clip(dim(l.Note), avail))
+			below = append(below, indent+cut(dim(l.Note), avail))
 			right, note = check, ""
 		}
 	}
@@ -625,7 +695,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 			below = append(below, indent+clip(was, avail))
 		}
 	}
-	value = clip(value, avail-ansi.StringWidth(right)-1)
+	value = cut(value, avail-ansi.StringWidth(right)-1)
 	line := dim(pad(clip(l.Label, labelW-1), labelW)) + value
 	if inline {
 		line += right
@@ -695,9 +765,15 @@ func hereValueEnd(l HereLane, labelW int) int {
 	return end
 }
 
-// lower is what sits under the lanes: the recent contexts, the find list, or the reason field.
+// lower is what sits under the lanes: the numbered contexts, a list, or a field.
 func (m *here) lower(w, window int) []string {
 	switch m.mode {
+	case hereRecent:
+		var rows []string
+		for i, c := range m.recent {
+			rows = append(rows, m.cyan(bold(string(rune('a'+i))))+" "+m.contextName(c, false))
+		}
+		return rows
 	case hereFind:
 		return m.findLines(window)
 	case herePart:
@@ -712,8 +788,14 @@ func (m *here) lower(w, window int) []string {
 		rows := []string{
 			m.cyan(bold("l")) + "  " + dim("switch one lane alone; the others stay"),
 		}
+		if len(m.recent) > 0 {
+			rows = append(rows, m.cyan(bold("tab"))+"  "+dim("switch to another you used lately"))
+		}
 		if m.term.Mix {
 			rows = append(rows, m.cyan(bold("s"))+"  "+dim("save this mix as a new context"))
+		}
+		if m.term.Name != "" {
+			rows = append(rows, m.cyan(bold("e"))+"  "+dim("edit this context"))
 		}
 		if m.term.Putback {
 			rows = append(rows, m.cyan(bold("r"))+"  "+dim("put everything back as the context has it"))
@@ -732,13 +814,16 @@ func (m *here) lower(w, window int) []string {
 	}
 	var cells []string
 	width := 0
-	for i, c := range m.recent {
-		cell := m.cyan(bold(strconv.Itoa(i+1))) + " " + m.contextName(c, false)
+	for _, c := range m.numbered {
+		cell := m.cyan(bold(strconv.Itoa(c.Number))) + " " + m.contextName(c, false)
 		cells = append(cells, cell)
 		width = max(width, ansi.StringWidth(cell)+4)
 	}
 	per := max(1, (w-6)/max(1, width))
 	var rows []string
+	if m.numbersUnavailable {
+		rows = append(rows, m.yellow("Number keys unavailable"))
+	}
 	for i := 0; i < len(cells); i += per {
 		var row string
 		for _, c := range cells[i:min(i+per, len(cells))] {
@@ -747,6 +832,24 @@ func (m *here) lower(w, window int) []string {
 		rows = append(rows, strings.TrimRight(row, " "))
 	}
 	return rows
+}
+
+// note says whose a number key now is, after its first press.
+func (m *here) note() []string {
+	w := hereWidth(m.width)
+	if m.width > 0 {
+		w = min(w, m.width)
+	}
+	var out []string
+	for _, c := range m.numbered {
+		if c.Number == m.asked {
+			said := fmt.Sprintf("%d was %s. Press %d again for %s.", c.Number, c.Was, c.Number, c.Name)
+			for _, line := range strings.Split(ansi.Wrap(said, max(1, w-8), ""), "\n") {
+				out = append(out, "    "+m.yellow(line))
+			}
+		}
+	}
+	return out
 }
 
 func (m *here) contextName(c HereContext, selected bool) string {
@@ -800,6 +903,12 @@ func (m *here) findLines(window int) []string {
 func (m *here) keys() string {
 	var pairs [][2]string
 	switch m.mode {
+	case hereRecent:
+		keys := "a"
+		if len(m.recent) > 1 {
+			keys += "–" + string(rune('a'+len(m.recent)-1))
+		}
+		pairs = [][2]string{{keys, "switch"}, {"esc", "back"}}
 	case hereFind:
 		switch {
 		case m.sel < 0 && len(m.found) > 0:
@@ -832,12 +941,16 @@ func (m *here) keys() string {
 			}
 			pairs = append(pairs, [2]string{"q", "quit"})
 		default:
-			if n := len(m.recent); n > 1 {
+			if n := len(m.numbered); n == 1 {
+				pairs = append(pairs, [2]string{strconv.Itoa(m.numbered[0].Number), "switch"})
+			} else if n > 1 && m.numbered[n-1].Number == n {
 				pairs = append(pairs, [2]string{"1–" + strconv.Itoa(n), "switch"})
-			} else if n == 1 {
-				pairs = append(pairs, [2]string{"1", "switch"})
 			}
-			pairs = append(pairs, [2]string{"/", "find"}, [2]string{"l", "one lane"}, [2]string{"+", "new"})
+			pairs = append(pairs, [2]string{"/", "find"})
+			if len(m.recent) > 0 {
+				pairs = append(pairs, [2]string{"tab", "recent"})
+			}
+			pairs = append(pairs, [2]string{"l", "one lane"}, [2]string{"+", "new"})
 			if m.term.Putback {
 				pairs = append(pairs, [2]string{"r", "put back"})
 			}
@@ -857,12 +970,11 @@ func (m *here) keys() string {
 		}
 		return "  " + strings.Join(parts, "   ")
 	}
-	// Where the line is wider than the terminal, hints go that are told elsewhere: the numbers are drawn
-	// beside their contexts, and `?` lists p. `? keys` at the end must not be the part that is cut.
+	// Numbers are drawn beside their contexts. Keep the keys listed in help from crowding out `? keys`.
 	if m.mode == hereMain {
-		for _, told := range []string{"1", "l"} {
+		for _, told := range []string{"switch", "one lane", "edit"} {
 			if ansi.StringWidth(line(pairs)) > hereWidth(m.width) {
-				pairs = slices.DeleteFunc(pairs, func(p [2]string) bool { return strings.HasPrefix(p[0], told) })
+				pairs = slices.DeleteFunc(pairs, func(p [2]string) bool { return p[1] == told })
 			}
 		}
 	}

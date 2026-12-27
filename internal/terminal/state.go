@@ -30,10 +30,18 @@ type Frame struct {
 	Set     map[string]string `json:"s,omitempty"`
 	Lanes   map[string]string `json:"l,omitempty"` // lane (aws, kubectl) -> the other context it was taken from
 	Edited  map[string]string `json:"e,omitempty"` // lane -> the context it was taken from, before a value of it was changed by hand
+	Over    map[string]bool   `json:"v,omitempty"` // variables typed here over a value the keychain keeps
 	Reason  string            `json:"r,omitempty"`
 	At      int64             `json:"t,omitempty"`
 	Expires int64             `json:"x,omitempty"`
 	Guarded bool              `json:"g,omitempty"`
+	Moved   *Move             `json:"d,omitempty"` // the folder move made with this frame, for `coswitch back`
+}
+
+// Move is coswitch taking the terminal from one folder to another.
+type Move struct {
+	From string `json:"f"`
+	To   string `json:"t"`
 }
 
 func (f Frame) Empty() bool { return f.Context == "" && len(f.Set) == 0 && len(f.Lanes) == 0 }
@@ -60,6 +68,33 @@ type State struct {
 	Applied map[string]string  `json:"a,omitempty"` // what coswitch set, for drift; secrets hashed
 	Path    []string           `json:"p,omitempty"` // directories coswitch put first on PATH
 	Hidden  []bool             `json:"h,omitempty"` // which of Path must not be shown; nil: none
+	Folder  *Move              `json:"f,omitempty"` // from before the first move to the last one, for `coswitch off`
+	By      map[string]string  `json:"y"`           // the setting behind each variable in Applied; nil: not kept
+	Given   map[string]Given   `json:"n"`           // each setting as it was at the last switch; nil: not kept
+}
+
+// Given is a setting as a terminal was switched with it: what says whether its context has said
+// something else since. A secret one is kept as a short hash.
+type Given struct {
+	Value  string `json:"v,omitempty"`
+	Hashed bool   `json:"h,omitempty"`
+}
+
+// AsGiven is value as State.Given keeps it.
+func AsGiven(value string, secret bool) Given {
+	if secret {
+		return Given{expect(&value, true), true}
+	}
+	return Given{Value: value}
+}
+
+// Is says whether value is the one that was given.
+func (g Given) Is(value string) bool { return g == AsGiven(value, g.Hashed) }
+
+// Gave says whether coswitch gave the variable name the value v, or unset it when v is nil.
+func (s *State) Gave(name string, v *string) bool {
+	want, ok := s.Applied[name]
+	return ok && expect(v, hashed(want)) == want
 }
 
 // Dir is a directory to put first on PATH.
@@ -86,7 +121,7 @@ func (s *State) Copy() *State {
 	c := *s
 	c.Back = append([]Frame(nil), s.Back...)
 	c.Path, c.Hidden = slices.Clone(s.Path), slices.Clone(s.Hidden)
-	c.Base, c.Applied = maps.Clone(s.Base), maps.Clone(s.Applied)
+	c.Base, c.Applied, c.By, c.Given = maps.Clone(s.Base), maps.Clone(s.Applied), maps.Clone(s.By), maps.Clone(s.Given)
 	return &c
 }
 
@@ -187,7 +222,7 @@ func (s *State) Apply(vars []Var, path []Dir, lookup func(string) (string, bool)
 		out = append(out, Change{Name: v.Name, Old: old, New: v.Value, Secret: v.Secret || hashed(s.Applied[v.Name]), From: v.From})
 		applied[v.Name] = expect(v.Value, v.Secret)
 	}
-	s.Applied = applied
+	s.Applied, s.By = applied, Behind(vars)
 	if len(s.Path) > 0 || len(path) > 0 {
 		var dirs, hidden []string
 		var hide []bool
@@ -245,6 +280,19 @@ func (s *State) Apply(vars []Var, path []Dir, lookup func(string) (string, bool)
 		}
 	}
 	return changed
+}
+
+// Behind is the setting behind each variable that has one of its own to show for it: one a setting
+// gives a value, and a variable a context empties by its name. A variable unset only so that it does not
+// outrank another setting is not of that setting, and is told by name.
+func Behind(vars []Var) map[string]string {
+	by := map[string]string{} // empty, not nil: there was none to keep
+	for _, v := range vars {
+		if v.From != "" && (v.Value != nil || v.From == "env."+v.Name) {
+			by[v.Name] = v.From
+		}
+	}
+	return by
 }
 
 // Drift lists the variables whose value changed since coswitch set them.

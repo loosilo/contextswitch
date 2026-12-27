@@ -10,6 +10,7 @@ cmp stdout first-switch.out
 export PATH="$PWD/bin:$PATH"
 coswitch use demo
 coswitch off
+echo "== ${APP_ENV-unset} ${GIT_AUTHOR_NAME-unset} ${GIT_AUTHOR_EMAIL-unset} ${GIT_COMMITTER_NAME-unset} ${GIT_COMMITTER_EMAIL-unset}"
 -- bin/coswitch --
 #!/bin/sh
 # Keep the terminal ID five digits wide before coswitch lays out the columns.
@@ -27,8 +28,7 @@ Switched to demo
   git name   Example Developer
   git        developer@example.com
 coswitch is off in this terminal; every variable is as it was before.
-  - APP_ENV (was development)                         as before coswitch
-  - GIT_AUTHOR_EMAIL (was developer@example.com)      as before coswitch
-  - GIT_AUTHOR_NAME (was Example Developer)           as before coswitch
-  - GIT_COMMITTER_EMAIL (was developer@example.com)   as before coswitch
-  - GIT_COMMITTER_NAME (was Example Developer)        as before coswitch
+  APP_ENV    not set  was development
+  git name   not set  was Example Developer
+  git        not set  was developer@example.com
+== unset unset unset unset unset

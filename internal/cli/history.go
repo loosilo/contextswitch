@@ -56,6 +56,16 @@ func historyEntries(sc *bufio.Scanner) iter.Seq[historyEntry] {
 
 // recentContexts lists contexts switched to, most recent first, each once.
 func (a *app) recentContexts() []string {
+	var names []string
+	for _, name := range a.switches() {
+		names = append(slices.DeleteFunc(names, func(n string) bool { return n == name }), name)
+	}
+	slices.Reverse(names)
+	return names
+}
+
+// switches is the context of every switch in the history, oldest first.
+func (a *app) switches() []string {
 	file, err := os.Open(a.historyPath())
 	if err != nil {
 		return nil
@@ -66,10 +76,9 @@ func (a *app) recentContexts() []string {
 	sc.Buffer(nil, 1<<20)
 	for e := range historyEntries(sc) {
 		if e.Command == "use" && e.Context != "" {
-			names = append(slices.DeleteFunc(names, func(n string) bool { return n == e.Context }), e.Context)
+			names = append(names, e.Context)
 		}
 	}
-	slices.Reverse(names)
 	return names
 }
 

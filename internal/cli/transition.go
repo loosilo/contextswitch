@@ -18,7 +18,8 @@ type switchOpts struct {
 	header  []string    // printed before the changes
 	footer  []string    // printed after them
 	quiet   bool        // say nothing when no variable or file changed
-	enter   bool        // go into the context's folder, when it has one and the terminal is not in it
+	enter   bool        // check the context's folder and go into it if needed
+	stay    bool        // hold runs the original line from where it was typed
 	undo    bool        // this is `coswitch back`: drop the terminal's frame for the one before it
 	expired bool        // an automatic undo leaves the directory alone
 	report  *hereReport // what Here prints instead of the header and the variable lines
@@ -52,6 +53,9 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		if p.cd, err = a.folderMove(p); err != nil {
 			first, repair, _ := strings.Cut(err.Error(), "\n")
 			return fmt.Errorf("%s; this terminal is unchanged\n%s", first, repair)
+		}
+		if o.stay {
+			p.cd = nil
 		}
 	}
 	var undone *hereReport
@@ -117,6 +121,10 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		a.state.Frame = p.frame
 	}
 	changes := a.state.Apply(p.vars(), p.dirs(), a.lookup)
+	var cautions []string
+	if !o.undo { // going back is to where they were told on the way in
+		cautions = a.cautions(p)
+	}
 
 	if undone != nil {
 		a.printUndone(undone, p, changes, behind, files)
@@ -124,7 +132,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		for _, part := range a.parts() {
 			part.switched(p, o.report.lanes)
 		}
-		notes := append(missing(p, changes), p.effect.Conflicts...)
+		notes := append(append(missing(p, changes), cautions...), p.effect.Conflicts...)
 		gone := unsetBySettings(changes)
 		if len(gone) > 0 {
 			notes = append(notes, "unset "+strings.Join(gone, ", "))
@@ -147,6 +155,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		if !o.quiet || len(files) > 0 || hasVisible(changes) || p.cd != nil {
 			a.printChanges(p, changes, files)
 		}
+		a.sayNotes(cautions)
 	}
 	a.printLines(o.footer)
 	if err := writeShellChanges(code, changes, p.cd); err != nil {

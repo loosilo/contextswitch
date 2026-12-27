@@ -60,7 +60,7 @@ jobs:
             exit 0
           fi
           printf '%s\n' "$files"
-          if grep -qE '^(internal/(process|plugins)/|e2e/testdata/(plugin-.*|kept-coswitch)\.txtar$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+          if grep -qE '^(internal/(process|plugins)/|e2e/testdata/(plugin-.*|kept-coswitch)\.txtar$|\.github/(workflows/ci\.yml|scripts/retry)$)' <<< "$files"; then
             echo processes=true >> "$GITHUB_OUTPUT"
           fi
           if grep -qvE '^((CHANGELOG|CONTRIBUTING|SECURITY)\.md|(e2e|\.github)/.*\.md|assets/[^/]*\.(svg|png|gif)|LICENSE|\.github/ISSUE_TEMPLATE/.*\.yml)$' <<< "$files"; then
@@ -68,7 +68,7 @@ jobs:
           else
             echo code=false >> "$GITHUB_OUTPUT"
           fi
-  linux:
+  linux-installer:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -78,27 +78,97 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Install shellcheck and zsh
+        run: |
+          bash .github/scripts/retry sudo apt-get -o APT::Update::Error-Mode=any update
+          bash .github/scripts/retry sudo apt-get install -y shellcheck zsh
+      - run: shellcheck install.sh
+      # The installer is also tried with the program, and the program with the installer, of 0.2.1.
+      - &fetch-release
+        name: Fetch v0.2.1 for compatibility tests
+        run: bash .github/scripts/retry git fetch --no-tags --depth=1 origin tag v0.2.1
+      - &download-modules
+        name: Download Go modules
+        run: |
+          bash .github/scripts/retry go mod download
+          # Builds in throwaway homes use the downloaded modules too.
+          cache=$(go env GOMODCACHE)
+          echo "GOMODCACHE=$cache" >> "$GITHUB_ENV"
+      - run: python3 tests/install_test.py
+  linux-analysis:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - *download-modules
+      - run: go vet ./...
+      - run: test -z "$(gofmt -l .)"
+      - name: Download analysis tools
+        run: |
+          export GOBIN="$RUNNER_TEMP/ci-tools"
+          bash .github/scripts/retry go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          bash .github/scripts/retry go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      - run: '"$RUNNER_TEMP/ci-tools/staticcheck" ./...'
+      - name: Download Go vulnerability database
+        run: |
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/vulndb.zip" https://vuln.go.dev/vulndb.zip
+          unzip -q "$RUNNER_TEMP/vulndb.zip" -d "$RUNNER_TEMP/vulndb"
+      - run: '"$RUNNER_TEMP/ci-tools/govulncheck" -db "file://$RUNNER_TEMP/vulndb" ./...'
+  linux-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - *download-modules
       # Before any test that a runaway plugin could keep going: what stops one depends on this.
       - name: Check that a process can be known and stopped
         run: go test -count=1 -v ./internal/process
-      - name: Check installer
+      - *fetch-release
+      - name: Install zsh
         run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck zsh
-          shellcheck install.sh
-          # The installer is also tried with the program, and the program with the installer, of 0.2.1.
-          git fetch --no-tags --depth=1 origin tag v0.2.1
-          python3 tests/install_test.py
-      - run: go vet ./...
-      - run: test -z "$(gofmt -l .)"
-      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+          bash .github/scripts/retry sudo apt-get -o APT::Update::Error-Mode=any update
+          bash .github/scripts/retry sudo apt-get install -y zsh
+      # start.sh and Floci would each try a pull once, so the images are pulled here first. Floci runs its
+      # clusters from rancher/k3s:latest and pulls nothing it already has.
+      - name: Pull the Floci and k3s images
+        run: |
+          bash .github/scripts/retry docker pull -q "$(grep -oE 'floci/floci:[0-9.]+' e2e/floci/setup.sh)"
+          bash .github/scripts/retry docker pull -q rancher/k3s:latest
       # Floci needs Docker, so the end-to-end tests that need AWS run on Linux only.
-      - run: sudo apt-get update && sudo apt-get install -y zsh && e2e/floci/start.sh
+      - run: e2e/floci/start.sh
       # The scripts that start Floci clusters take 20 to 80 s each, so the whole suite runs from one to four
       # minutes. The job's limit leaves room for this to end first, with the name of the script it stopped in.
       - run: go test -v -timeout 8m ./...
         env:
           COSWITCH_REQUIRE_FLOCI: '1'
+  linux:
+    needs: [changes, linux-installer, linux-analysis, linux-tests]
+    # GitHub accepts a skipped required check. Only a successful docs-only decision may skip this one.
+    if: always() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every Linux job to succeed
+        if: always()
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          INSTALLER: ${{ needs.linux-installer.result }}
+          ANALYSIS: ${{ needs.linux-analysis.result }}
+          TESTS: ${{ needs.linux-tests.result }}
+        run: |
+          printf 'changes: %s\nlinux-installer: %s\nlinux-analysis: %s\nlinux-tests: %s\n' \
+            "$CHANGES" "$INSTALLER" "$ANALYSIS" "$TESTS"
+          [[ "$CHANGES" == success && "$INSTALLER" == success && "$ANALYSIS" == success && "$TESTS" == success ]]
   linux-secrets:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -109,7 +179,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: sudo apt-get update && sudo apt-get install -y zsh dbus-x11 gnome-keyring libsecret-tools
+      - name: Install zsh and Secret Service
+        run: |
+          bash .github/scripts/retry sudo apt-get -o APT::Update::Error-Mode=any update
+          bash .github/scripts/retry sudo apt-get install -y zsh dbus-x11 gnome-keyring libsecret-tools
+      - *download-modules
       - name: Test secrets with GNOME Keyring in a private D-Bus session
         run: dbus-run-session -- bash e2e/secret-service.sh
   # It waits for the other jobs, so a change refused there spends no macOS minutes. shellcheck and gofmt read
@@ -127,6 +201,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - *download-modules
       # Before any test that a runaway plugin could keep going: what stops one depends on this.
       - name: Check that a process can be known and stopped
         run: go test -count=1 -v ./internal/process
@@ -134,12 +209,13 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           url="https://dl.k8s.io/release/v1.37.2/bin/darwin/$(go env GOARCH)/kubectl"
-          curl -fsSLo kubectl "$url"
-          curl -fsSLo kubectl.sha256 "$url.sha256"
+          curl --retry 3 --retry-all-errors -fsSLo kubectl "$url"
+          curl --retry 3 --retry-all-errors -fsSLo kubectl.sha256 "$url.sha256"
           printf '%s  kubectl\n' "$(cat kubectl.sha256)" | shasum -a 256 -c -
           chmod +x kubectl
           echo "KUBECTL=$RUNNER_TEMP/kubectl" >> "$GITHUB_ENV"
-      - run: git fetch --no-tags --depth=1 origin tag v0.2.1 && python3 tests/install_test.py
+      - *fetch-release
+      - run: python3 tests/install_test.py
       - run: go vet ./...
       # The installer's tests take five of the job's minutes, so these end before it does, with the name of the
       # test they stopped in. The limit on processes keeps a test that starts more and more from taking the

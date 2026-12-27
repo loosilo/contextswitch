@@ -192,6 +192,7 @@ func (a *app) short(p string) string {
 
 // Main runs coswitch and returns its exit status.
 func Main(args []string) int {
+	groupHoldProbe(args)
 	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
 		plugins.OnlyRead() // a Tab starts nothing (complete.go)
 	}
@@ -295,7 +296,7 @@ Once its command starts, run returns that command's exit code.`,
 	}
 	add("switch", a.useCmd(), a.laneCmd(), a.takeCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
 	add("see", a.showCmd(), a.listCmd(), a.diffCmd(), a.historyCmd(), a.doctorCmd())
-	add("config", a.editCmd(), a.secretCmd(), a.pluginCmd(), a.discoverCmd(), a.initCmd(), a.completionCmd(root))
+	add("config", a.editCmd(), a.secretCmd(), a.pluginCmd(), a.discoverCmd(), a.holdCmd(), a.initCmd(), a.completionCmd(root))
 	root.SetHelpCommand(a.helpCmd(root))
 	root.SetHelpCommandGroupID("see")
 	plainUsageErrors(root)

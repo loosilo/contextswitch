@@ -48,8 +48,9 @@ fi
 asset="coswitch_${os}_${arch}"
 work=$(mktemp -d)
 staged=
-trap 'rm -rf "$work"; if [ -n "$staged" ]; then rm -f "$staged"; fi' 0
-trap 'exit 1' HUP INT TERM
+# Closing a terminal can send a second HUP while cleanup is running.
+trap 'trap "" HUP INT TERM; rm -rf "$work"; if [ -n "$staged" ]; then rm -f "$staged"; fi' 0
+trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM
 
 download() {
     curl -fsSL --connect-timeout 10 --max-time 120 "$url/$1" -o "$work/$1" ||
@@ -270,7 +271,8 @@ esac
 # Where somebody can answer, the program asks its questions. A CI job or a build has no terminal: it is
 # asked nothing, and no startup file is changed.
 if [ -z "${CI-}" ] && (: </dev/tty >/dev/tty) 2>/dev/null; then
-    shell=${SHELL-}
+    # On macOS, sh can set its own unexported SHELL when the caller supplied none.
+    shell=$(printenv SHELL) || shell=
     shell=${shell##*/}
     case $shell in
         zsh | bash)

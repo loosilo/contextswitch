@@ -9,7 +9,7 @@ earlier one, or taking it off your machine again with all it left there. To get 
 Run the install line again:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec $SHELL
 ```
 
 It replaces the program and nothing else. Your contexts (the names you switch to, with their settings), your
@@ -30,7 +30,7 @@ If this terminal is switched, type `coswitch off` first, so that the version you
 folder you started in. Then name the release you want, here `0.2.1`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | COSWITCH_VERSION=0.2.1 sh && exec "$SHELL"
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | COSWITCH_VERSION=0.2.1 sh && exec $SHELL
 ```
 
 If you put the program in a folder of your own, name that too, after the `|`:

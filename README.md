@@ -53,7 +53,7 @@ follow the folder? [direnv](docs/compared.md) does that. Your own git, Docker an
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec $SHELL
 ```
 
 [The script](install.sh) checks the download against the release's checksums, and asks before it adds a line to your

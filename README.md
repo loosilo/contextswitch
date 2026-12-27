@@ -135,7 +135,7 @@ Now a context can say `backup: sftp:nas:/bakery`, and it is switched, shown and 
 | [Change one thing for now](docs/lanes.md) | Switch just the git email, or just the variables, and leave the rest |
 | [Add a tool that isn't listed](docs/your-own-tools.md) | Add a tool that no built-in covers |
 | [AWS](docs/aws.md) and [Kubernetes](docs/kubernetes.md) | Get a context for every account from one command, and a cluster for each window |
-| [Next to other tools](docs/compared.md) | See when direnv, kubectx or ctx suits you better |
+| [Stop committing with the wrong email](docs/compared.md) | Fix it with Git alone, or see when direnv, Guise or ctx suits you better |
 
 ## Join in
 

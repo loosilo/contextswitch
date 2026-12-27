@@ -32,7 +32,22 @@ Look for `<ada@job.example>` under `~/work/` and `<ada@home.example>` under `~/o
 If you see another address, check for a local `user.email` in `.git/config` or a
 `GIT_AUTHOR_EMAIL` in your shell. Either can override the folder rule.
 
-This only affects new commits. You still push with the same account as before.
+This only affects new commits, and you still push with the same account as before. If your last commit has
+the wrong address and you haven't pushed it yet, run this in its repo once the rule is in place:
+
+```sh
+git commit --amend \
+  --reset-author --no-edit
+```
+
+If your work repos aren't in one folder, Git 2.36 and newer can
+[go by the remote](https://git-scm.com/docs/git-config#_conditional_includes) instead. Put your company's
+name in place of `acme`, and start the pattern the way `git remote -v` shows it:
+
+```ini
+[includeIf "hasconfig:remote.*.url:git@github.com:acme/**"]
+    path = ~/.git-work
+```
 
 That may be all you need. If more than the email has to change, the rest of this page helps you
 pick a tool. One of them is ours: **contextswitch** is an open-source command-line tool that
@@ -76,8 +91,9 @@ Switched to client-a
 
 Your other terminals stay where they were.
 
-A context can also say which account `gh` and Claude Code use. Give each account a
-[folder of its own](tools.md#the-ones-it-knows), switch, and sign in as usual. It stays signed in there.
+A context can also say which account `gh` and Claude Code use. The line `github: ~/.config/gh-work` gives
+`gh` a settings folder with its own account. Switch, sign in as usual, and it's that account next time too.
+[Claude Code](tools.md#the-ones-it-knows) works the same way.
 
 Guise and ctx switch one shell by name too, with a Git identity and variables of your own. If your day is
 mostly logins, Guise does more of that work for you. contextswitch differs in this:
@@ -89,18 +105,11 @@ mostly logins, Guise does more of that work for you. contextswitch differs in th
   and [the context only names them](secrets.md). If yours are already in 1Password, Bitwarden or Vault,
   ctx reads them from there and contextswitch doesn't.
 - **You can change one line of a context and leave the others.** `coswitch lane git ada@home.example`
-  changes only the Git address, and only in this terminal. A **lane** is one such line.
-- **Your own tool can be a lane too.** Guise and ctx can set a variable for it, but here you can also
-  switch it alone. [Your own tools](your-own-tools.md) shows how.
-
-If your deploy script reads `DEPLOY_HOST`, run this once:
-
-```sh
-coswitch plugin new deploy \
-  --sets DEPLOY_HOST
-```
-
-A context can now say `deploy: staging.example`.
+  changes only the Git address, and `coswitch set API_URL=http://localhost:4000` only that variable. Both
+  stay in this terminal.
+- **Your own tool can join in.** If your deploy script reads `DEPLOY_HOST`, you can write that variable
+  straight into a context. Make it a [plugin](your-own-tools.md) and `coswitch` can also list the hosts to
+  pick from, and tell you when one doesn't exist.
 
 ### If you also use Git's folder rules
 

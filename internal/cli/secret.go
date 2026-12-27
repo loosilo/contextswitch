@@ -32,6 +32,7 @@ use and set, or one command with run.
 		Example: "  coswitch secret ls",
 	}
 	cmd.PersistentFlags().StringVarP(&context, "context", "c", "", "the context to change (default: this terminal's)")
+	_ = cmd.RegisterFlagCompletionFunc("context", a.completeContextFlag) // it fails only for a flag that is not there
 
 	set := &cobra.Command{
 		Use:   "set NAME",
@@ -39,8 +40,9 @@ use and set, or one command with run.
 		Long: `Ask for a value without echo (or read it from stdin), store it as the item
 CONTEXT/NAME, and add secrets.NAME to the context. If the context already names
 an item for NAME, that item gets the new value.`,
-		Example: "  coswitch secret set DB_PASSWORD -c acme-dev",
-		Args:    cobra.ExactArgs(1),
+		Example:           "  coswitch secret set DB_PASSWORD -c acme-dev",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeSecret(&context),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			if typed, _, ok := strings.Cut(name, "="); ok {
@@ -85,10 +87,11 @@ context. The .env file is not changed.`,
 	}
 
 	rm := &cobra.Command{
-		Use:     "rm NAME",
-		Short:   "Delete a secret from the keychain and from the context",
-		Example: "  coswitch secret rm DB_PASSWORD -c acme-dev",
-		Args:    cobra.ExactArgs(1),
+		Use:               "rm NAME",
+		Short:             "Delete a secret from the keychain and from the context",
+		Example:           "  coswitch secret rm DB_PASSWORD -c acme-dev",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: a.completeSecret(&context),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, store, err := a.secretTarget(context)
 			if err != nil {

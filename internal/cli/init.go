@@ -62,6 +62,9 @@ terminal needs and the files they go in, and add them once you agree.
   a PATH line         the same file, when coswitch is not on PATH yet
   bash on a Mac       a line in your login file that loads ~/.bashrc
 
+The coswitch line also gives Tab completion of commands and names. A completion
+of your own stays; COSWITCH_TAB=off asks for none.
+
 It also asks whether your prompt should show the context's name, unless you have
 a prompt of your own. A coswitch line you wrote yourself counts and is kept.
 With no terminal and no answer piped in, nothing changes.

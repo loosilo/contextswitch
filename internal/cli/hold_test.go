@@ -367,3 +367,38 @@ func TestHoldWithOneContextOfAFolderThatCannotBeSwitchedTo(t *testing.T) {
 		}
 	}
 }
+
+// When git does not answer, hold says so only where it might have asked, which it has to tell without git.
+func TestHoldSpeaksOfAnUncheckedCommitOnlyWhereItMightHaveAsked(t *testing.T) {
+	const live = "    git: {email: noor@bakery.example}\n"
+	for _, c := range []struct {
+		name, old, new, line string
+		said                 bool
+	}{
+		{"the folder's context has another address", "{env: {A: own}}", live, "git commit -m bread", true},
+		{"it cannot be switched to", "{env: {A: own}}", live + "    versions: {node: \"22\"}\n", "git commit -m bread", true},
+		{"no context of the folder names an address", "{env: {A: own}}", "    env: {A: bakery}\n", "git commit -m bread", false},
+		{"the address is typed with the command", "{env: {A: own}}", live, "GIT_AUTHOR_EMAIL=a@b.example git commit -m bread", false},
+		{"the terminal has that address already", "{git: {email: noor@bakery.example}}", live, "git commit -m bread", false},
+		{"the line makes no commit", "{env: {A: own}}", live, "git status", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHereWorld(t)
+			ownAddress(t, w)
+			t.Setenv("HOMEBREW_PREFIX", filepath.Join(w.a.home, "brew")) // none of this machine's versions
+			t.Setenv("MISE_DATA_DIR", "")
+			where := folderContexts(t, w, c.old, c.new)
+			w.switchTo(terminal.Frame{Context: "old"})
+			bin := t.TempDir()
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec /bin/sleep 10\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin)
+			answer := w.a.judgeHold(context.Background(), where, "old", c.line, true, nil, nil)
+			said := answer != nil && answer.unchecked
+			if said != c.said {
+				t.Errorf("said unchecked: %t, want %t", said, c.said)
+			}
+		})
+	}
+}

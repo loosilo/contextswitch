@@ -17,6 +17,7 @@ _coswitch_hold_zsh_receive() {
     data+=$chunk
   done
   if [[ $data != *$nl*$'\0' ]]; then
+    (( code != 4 )) || _coswitch_hold_late=1
     pid=${data%%$nl*}
     # 5 is the end of what it had to say: it has gone already.
     (( code == 5 )) || [[ $pid != <1-> ]] || _coswitch_hold_stop_probe $pid
@@ -42,7 +43,9 @@ _coswitch_hold_zsh_check() {
   unsetopt xtrace
   setopt extendedglob
   # A command typed over several lines is judged whole, as far as it has got.
-  local _coswitch_hold_line=$BUFFER _coswitch_hold_packet=''
+  local _coswitch_hold_line=$BUFFER _coswitch_hold_packet='' _coswitch_hold_late=''
+  # A line given up half typed leaves nothing to say about the next.
+  [[ $CONTEXT != start ]] || _coswitch_hold_due=''
   [[ $CONTEXT != cont ]] || _coswitch_hold_line=$PREBUFFER$BUFFER
   local _coswitch_hold_key _coswitch_hold_revision _coswitch_hold_text mode=plain lead dir
   local -a _coswitch_hold_choices
@@ -55,10 +58,10 @@ _coswitch_hold_zsh_check() {
       [[ ! -d ${dir:+$dir/}${~_coswitch_hold_line} ]] || return 0
     done
   fi
+  local first=${_coswitch_hold_line##[[:space:]]#} moves=
+  lead=${first%%[[:space:];\|\&]*}
+  local opened=${aliases[${lead:-_}]-}
   if [[ $_coswitch_hold_where != wrong ]]; then
-    local first=${_coswitch_hold_line##[[:space:]]#} moves=
-    lead=${first%%[[:space:];\|\&]*}
-    local opened=${aliases[${lead:-_}]-}
     # Route explicit directory changes to the judge even when we are in the right place.
     case "${opened:+$opened }$first" in
       ((cd|pushd)[[:space:]]*('&&'|';')*|(git|/bin/git|/usr/bin/git)[[:space:]]*-C[[:space:]]*) moves=1 ;;
@@ -78,7 +81,15 @@ _coswitch_hold_zsh_check() {
     # prompt's height from here, and erases that many lines.
     zle -R
     zle reset-prompt
+  elif _coswitch_hold_unchecked "${opened:+$opened }$first"; then
+    _coswitch_hold_due=1
   fi
+}
+
+# Said once the line is taken, so that it stands between the line and what the line prints.
+_coswitch_hold_zsh_preexec() {
+  [[ -z ${_coswitch_hold_due-} ]] || print -r -- $_coswitch_hold_notice >/dev/tty
+  _coswitch_hold_due=''
 }
 
 _coswitch_hold_zsh_enter() {
@@ -103,5 +114,7 @@ if [[ -o interactive && -t 0 && -z ${in_coswitch_plugin-}${in_coswitch_run-} ]] 
     zle -A accept-line _coswitch_hold_accept
     zle -N accept-line _coswitch_hold_zsh_enter
   fi
+  typeset -ga preexec_functions
+  (( ${preexec_functions[(Ie)_coswitch_hold_zsh_preexec]} )) || preexec_functions+=(_coswitch_hold_zsh_preexec)
   _coswitch_hold_loaded=1
 fi

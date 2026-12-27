@@ -25,13 +25,13 @@ func Quote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + 
 // Init is the shell integration. A process cannot change its parent shell's variables, so one
 // function wraps the binary: what the binary writes to file descriptor 3 is shell code for this
 // terminal, and everything else passes through. Nothing touches the disk, and nothing runs on cd.
-// Before each prompt, a context that has expired switches back.
+// Before each prompt, a context that has expired switches back. Tab completes names (tab.go).
 func Init(shell string) (string, error) {
 	switch shell {
 	case "zsh":
-		return fmt.Sprintf(wrapper, "zsh") + zshHook + holdCommon + holdZsh, nil
+		return fmt.Sprintf(wrapper, "zsh") + zshHook + holdCommon + holdZsh + zshTab, nil
 	case "bash":
-		return fmt.Sprintf(wrapper, "bash") + bashHook + holdCommon + holdBash, nil
+		return fmt.Sprintf(wrapper, "bash") + bashHook + holdCommon + holdBash + bashTab, nil
 	}
 	return "", fmt.Errorf("coswitch works with zsh and bash, not %q", shell)
 }

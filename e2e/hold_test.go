@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1149,5 +1150,146 @@ PROMPT_COMMAND=__vsc_prompt_cmd_original`)
 	}
 	if strings.Contains(out, "check ran with") || strings.Contains(out, "typed:eval") {
 		t.Fatalf("the line ran, or coswitch's own hook passed for a command:\n%s", out)
+	}
+}
+
+const holdUnchecked = "hold: this commit was not checked in time. See git log before you push."
+
+// standInGit puts a git in front of the real one, which does what first says before handing over.
+func (h holdTerminal) standInGit(t *testing.T, first string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.write(t, "bin/git", "#!/bin/sh\n"+first+"\nexec "+fmt.Sprintf("%q", real)+" \"$@\"\n", 0700)
+}
+
+func (h holdTerminal) commits(t *testing.T, folder string) string {
+	t.Helper()
+	cmd := exec.Command("git", "rev-list", "--count", "HEAD")
+	cmd.Dir, cmd.Env = filepath.Join(h.home, folder), h.env()
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A git that takes a while, on a cold start or a slow disk, is waited for. Three contexts share the
+// folder, as the local, staging and live version of one app do: asking git about them one after another
+// would take too long.
+func TestHoldWaitsForSlowGit(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		h := newHoldTerminal(t, shell, "")
+		h.write(t, ".config/coswitch/config.yaml", `contexts:
+  bikes-local: {folder: ~/lindgren-bikes, git: {email: local@lindgren-bikes.example}}
+  bikes-staging: {folder: ~/lindgren-bikes, git: {email: staging@lindgren-bikes.example}}
+  bikes-live: {folder: ~/lindgren-bikes, git: {email: live@lindgren-bikes.example}}
+`, 0600)
+		h.standInGit(t, "/bin/sleep 0.4")
+		out := h.timed(t, started(
+			at{after: holdPrompt, send: "git commit -qm slow --allow-empty\r"},
+			at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+			at{after: holdPrompt, send: clearLine(shell) + "exit\r"},
+		))
+		for _, want := range []string{"Not run yet.", "local@lindgren-bikes.example", "staging@lindgren-bikes.example", "live@lindgren-bikes.example"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("no %q in:\n%s", want, out)
+			}
+		}
+		if n := h.commits(t, "lindgren-bikes"); n != "1" {
+			t.Errorf("the held commit ran: %s commits", n)
+		}
+	})
+}
+
+// A git that does not answer lets the commit run, and hold says so: once for each typed line, however
+// many commits are on it, and only where it had something to ask. This one is a script whose child
+// outlives it, as a wrapper around git can: the line must not wait for that child.
+func TestHoldSaysWhenGitDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		h := newHoldTerminal(t, shell, "")
+		cmd := exec.Command("git", "init", "-q", filepath.Join(h.home, "parcels"))
+		cmd.Env = h.env()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+		h.standInGit(t, `case " $* " in *" var "*) echo >>"$HOME/asked"; /bin/sleep 20; exit 1 ;; esac`)
+		commit := func(name string) string {
+			return "git commit -qm " + name + " --allow-empty && printf '\\n== " + name + " ==\\n'\r"
+		}
+		var sent, ran time.Time
+		out := h.timed(t, started(
+			at{after: holdPrompt, send: "ls; printf '\\n== listed ==\\n'\r"},
+			at{after: "\n== listed ==", send: ""},
+			at{after: holdPrompt, send: commit("one"), when: &sent},
+			at{after: "\n== one ==", send: "", when: &ran},
+			at{after: holdPrompt, send: commit("two")},
+			at{after: "\n== two ==", send: ""},
+			// Two commits on one line: one line says it, and git is not waited for a second time.
+			at{after: holdPrompt, send: ": >~/asked && git commit -qm five --allow-empty && git commit -qm six --allow-empty && printf '\\n== asked %d ==\\n' \"$(wc -l <~/asked)\"\r"},
+			at{after: "\n== asked", send: ""},
+			// The contexts of this folder name no address: switching would not change the commit.
+			at{after: holdPrompt, send: "cd ../parcels; " + commit("three")},
+			at{after: "\n== three ==", send: ""},
+			at{after: holdPrompt, send: commit("four")},
+			at{after: "\n== four ==", send: "exit\r"},
+		))
+		if strings.Count(out, holdUnchecked) != 3 || strings.Contains(out, "Not run yet.") {
+			t.Fatalf("want the line for each of the three typed lines, and no question:\n%s", out)
+		}
+		// Each line's notice stands before what its commit printed.
+		rest := out
+		for _, name := range []string{"one", "two"} {
+			before, after, found := strings.Cut(rest, "\n== "+name+" ==")
+			if !found || strings.Count(before, holdUnchecked) != 1 {
+				t.Fatalf("want the line before commit %s:\n%s", name, out)
+			}
+			rest = after
+		}
+		// One commit asks git twice: for the terminal and for the folder's one context.
+		if m := regexp.MustCompile(`\n== asked (\d+) ==`).FindStringSubmatch(out); m == nil || m[1] > "2" || len(m[1]) != 1 {
+			t.Errorf("git was asked again about the second commit of a line: %q", m)
+		}
+		// Git gets 1.4 s. The rest is for a busy machine, and far short of the child's 20 s.
+		if waited := ran.Sub(sent); waited > 8*time.Second {
+			t.Errorf("the commit ran %s after Enter", waited.Round(time.Millisecond))
+		}
+		if n := h.commits(t, "lindgren-bikes"); n != "5" {
+			t.Errorf("want all four commits to run, got %s commits", n)
+		}
+	})
+}
+
+// coswitch itself not answering is said too. One that is gone is not: there is no hold to speak for.
+func TestHoldSaysWhenNothingAnswers(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"zsh", "bash"} {
+		for _, mode := range []string{"hanging", "gone"} {
+			t.Run(shell+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				h := newHoldTerminal(t, shell, "")
+				replace := "rm ~/bin/coswitch"
+				if mode == "hanging" {
+					h.write(t, "replacement/coswitch", "#!/bin/sh\nexec /bin/sleep 15\n", 0700)
+					replace += "; mv ~/replacement/coswitch ~/bin/coswitch"
+				}
+				out := h.timed(t, started(
+					at{after: holdPrompt, send: replace + "\r"},
+					at{after: holdPrompt, send: "git commit -qm x --allow-empty && git commit -qm y --allow-empty && printf '\\n== ran ==\\n'\r"},
+					at{after: "\n== ran ==", send: "exit\r"},
+				))
+				want := 0
+				if mode == "hanging" {
+					want = 1
+				}
+				if strings.Count(out, holdUnchecked) != want {
+					t.Fatalf("want the line %d times:\n%s", want, out)
+				}
+			})
+		}
 	}
 }

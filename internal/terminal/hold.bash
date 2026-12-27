@@ -3,8 +3,10 @@ _coswitch_hold_pwd_real() { pwd -P; }
 # The probe writes its process number, then its answer up to a NUL. Two seconds for each; after one that
 # did not answer, nothing more is asked about the same line.
 _coswitch_hold_bash_receive() {
-  local pid=''
+  local pid='' since=$SECONDS
   if ! IFS= read -r -t 2 pid || ! IFS= read -r -d '' -t 2 _coswitch_hold_packet; then
+    # Bash 3.2 does not tell that it was the time that ran out.
+    (( SECONDS - since < 2 )) || _coswitch_hold_late=1
     [[ $pid =~ ^[1-9][0-9]*$ ]] && _coswitch_hold_stop_probe "$pid"
     _coswitch_hold_bash_dead=1
     return 1
@@ -39,10 +41,18 @@ _coswitch_hold_bash_ask() {
   [[ ${PROMPT_COMMAND[*]-} == *_coswitch_hold_bash_start* ]] || return 0
   [[ -z ${_coswitch_hold_bash_no-} ]] || return 1
   shopt -q extdebug && _coswitch_hold_enabled || return 0
-  [[ -z ${_coswitch_hold_bash_switched-}${_coswitch_hold_bash_dead-} ]] || return 0
+  [[ -z ${_coswitch_hold_bash_switched-} ]] || return 0
   ! _coswitch_hold_bash_hook "$1" || return 0
+  # A line that has been told a commit was not checked does not wait for git again, over another commit in
+  # the same folder.
+  if [[ ${_coswitch_hold_bash_unchecked-} == "$PWD" ]]; then
+    case " $1 " in *[\ /]'git commit '*) return 0 ;; esac
+  fi
   [[ -z ${NO_COLOR-} && ${TERM-} != dumb ]] && mode=color
-  if _coswitch_hold_query ask bash "${COLUMNS:-80}" "$mode" ${_coswitch_hold_quiet[@]+"${_coswitch_hold_quiet[@]}"} &&
+  # After a probe that did not answer in time, a commit later on the same line is still said.
+  [[ -n ${_coswitch_hold_bash_dead-} ]] || _coswitch_hold_late=''
+  if [[ -z ${_coswitch_hold_bash_dead-} ]] &&
+     _coswitch_hold_query ask bash "${COLUMNS:-80}" "$mode" ${_coswitch_hold_quiet[@]+"${_coswitch_hold_quiet[@]}"} &&
      _coswitch_hold_decode && _coswitch_hold_enabled; then
     local before=${COSWITCH_CONTEXT-}
     if _coswitch_hold_answer_line; then
@@ -53,6 +63,9 @@ _coswitch_hold_bash_ask() {
       _coswitch_hold_bash_no=1
       return 1
     fi
+  elif _coswitch_hold_unchecked "$1"; then
+    [[ -n ${_coswitch_hold_bash_unchecked-} ]] || printf '%s\n' "$_coswitch_hold_notice" >/dev/tty
+    _coswitch_hold_bash_unchecked=$PWD
   fi
   return 0
 }
@@ -78,7 +91,7 @@ _coswitch_hold_bash_reset() {
     [[ -n $_coswitch_hold_bash_extdebug ]] || shopt -u extdebug
     _coswitch_hold_bash_armed=
   fi
-  _coswitch_hold_bash_no= _coswitch_hold_bash_switched= _coswitch_hold_bash_dead=
+  _coswitch_hold_bash_no= _coswitch_hold_bash_switched= _coswitch_hold_bash_dead= _coswitch_hold_bash_unchecked=
   if [[ -n ${_coswitch_hold_bash_lenient-} ]]; then
     _coswitch_hold_bash_lenient=
     set -e

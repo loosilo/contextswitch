@@ -81,6 +81,23 @@ _coswitch_hold_stop_probe() {
   kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
 }
 
+# Whether to say that a commit goes out unchecked: coswitch could not hear from git in time, or could not be
+# heard from itself about a commit in another context's folder. $1 is the command.
+_coswitch_hold_unchecked() {
+  case $_coswitch_hold_packet in
+    'coswitch-hold-1 unchecked') ;;
+    *)
+      [[ -n ${_coswitch_hold_late-} && $_coswitch_hold_where == wrong ]] || return 1
+      case " ${1//[;&|()]/ } " in
+        *[\ /]'git commit '* | *[\ /]'git -'[cC]' '*' commit '*) ;;
+        *) return 1 ;;
+      esac
+      ;;
+  esac
+  _coswitch_hold_enabled || return 1
+  _coswitch_hold_notice='hold: this commit was not checked in time. See git log before you push.'
+}
+
 _coswitch_hold_decode() {
   local nl=$'\n' data=$_coswitch_hold_packet count i name
   [[ $data == coswitch-hold-1"$nl"* ]] || return 1

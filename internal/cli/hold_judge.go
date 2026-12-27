@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/loosilo/contextswitch/internal/config"
@@ -21,7 +22,13 @@ import (
 type heldLine struct {
 	key     string
 	message hold.Message
+	// unchecked stands instead of a question: nothing could look at a commit of the line in time.
+	unchecked bool
 }
+
+// holdGitTime is all git gets for one line: cold, it takes far less, and nobody waits longer without
+// wondering. What needs no git has the rest of the answer's time.
+const holdGitTime = 1400 * time.Millisecond
 
 func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, aliases map[string]string, quiet []string) *heldLine {
 	if a.load() != nil {
@@ -36,6 +43,8 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 		}
 		return dir
 	}
+	asking, cancel := context.WithTimeout(ctx, holdGitTime)
+	defer cancel()
 	judge := hold.Judge{
 		Aliases: aliases,
 		GitAlias: func(dirs []string, name string) string {
@@ -43,7 +52,7 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 			if dir == "" || !zsh && len(dirs) != 0 {
 				return ""
 			}
-			out, err := holdGit(ctx, dir, nil, nil, "config", "--get", "alias."+name)
+			out, err := holdGit(asking, dir, nil, nil, "config", "--get", "alias."+name)
 			if err != nil {
 				return ""
 			}
@@ -61,9 +70,11 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 	}
 
 	// Address and other settings each get their own answer. A whole zsh line shows the address first.
+	var unchecked bool
 	for _, commit := range []bool{true, false} {
 		for _, command := range commands {
-			if command.Commit != commit || ctx.Err() != nil || !zsh && len(command.Dirs) != 0 {
+			// A commit is looked at however late it is, so that it can be said that nothing did.
+			if command.Commit != commit || !commit && ctx.Err() != nil || !zsh && len(command.Dirs) != 0 {
 				continue
 			}
 			dir := directory(command.Dirs)
@@ -87,14 +98,17 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 			}
 			message := hold.Message{On: on, OnProduction: onProduction}
 			if commit {
-				a.holdCommit(ctx, &message, command, names, dir)
+				unchecked = a.holdCommit(asking, &message, command, names, dir) || unchecked
 			} else {
 				a.holdSettings(&message, command, names, dir, line)
 			}
 			if len(message.Rows)+len(message.Cannot) > 0 {
-				return &heldLine{key, message}
+				return &heldLine{key: key, message: message}
 			}
 		}
+	}
+	if unchecked {
+		return &heldLine{unchecked: true}
 	}
 	return nil
 }

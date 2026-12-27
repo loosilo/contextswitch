@@ -63,7 +63,7 @@ in all your open terminals.`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				var packet string
 				if a.holdReady() {
-					ctx, cancel := context.WithTimeout(cmd.Context(), 1500*time.Millisecond)
+					ctx, cancel := context.WithTimeout(cmd.Context(), 1600*time.Millisecond)
 					defer cancel()
 					var err error
 					if packet, err = a.holdAsk(ctx, cmd.InOrStdin(), args); err != nil {
@@ -253,7 +253,13 @@ func (a *app) holdAsk(ctx context.Context, in io.Reader, args []string) (string,
 		return "", nil
 	}
 	answer := a.judgeHold(ctx, where, on, line, args[0] == "zsh", aliases, args[3:])
-	if answer == nil || ctx.Err() != nil || !a.holdReady() || a.holdRevision() != revision {
+	if answer == nil || !a.holdReady() || a.holdRevision() != revision {
+		return "", nil
+	}
+	if answer.unchecked {
+		return holdWire + " unchecked", nil
+	}
+	if ctx.Err() != nil {
 		return "", nil
 	}
 	// A choice name travels through the same masked output as the question.

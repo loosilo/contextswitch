@@ -269,6 +269,25 @@ func TestHideTyped(t *testing.T) {
 		{"X", "https://pypi.client-a.example", "https://pypi.client-a.example"},
 		{"env.BUNDLE_LOCALHOST", "ada:Gem2pass", "ada:" + Mask},
 		{"env.SLACK_WEBHOOK_URL", "https://hooks.example/services/T0", "https://hooks.example/" + Mask},
+		// A password typed as it is may hold what would end a host: it stays hidden whatever follows.
+		{"X", "postgres://app:Zq9#pw", "postgres://app:" + Mask},
+		{"X", "https://ada:Tr0/ub", "https://ada:" + Mask},
+		{"X", "https://ada:Tr0?ub", "https://ada:" + Mask},
+		{"X", "https://ada:se,cret", "https://ada:" + Mask},
+		{"X", "https://ada:se cret", "https://ada:" + Mask},
+		{"X", "https://ada:se;cret", "https://ada:" + Mask},
+		{"X", "redis://:#abc", "redis://:" + Mask},
+		{"X", "redis://:/abc", "redis://:" + Mask},
+		// No port is longer than five digits.
+		{"X", "https://ada:123456", "https://ada:" + Mask},
+		{"X", "https://host:12345", "https://host:12345"},
+		{"X", "mongodb://h1.example:27017,h2.example:27017/db", "mongodb://h1.example:27017,h2.example:27017/db"},
+		{"X", "jdbc:sqlserver://db.example:1433;databaseName=x", "jdbc:sqlserver://db.example:1433;databaseName=x"},
+		{"X", "https://a.example:443,https://b.example", "https://a.example:443,https://b.example"},
+		{"X", "https://a.example,b.example", "https://a.example,b.example"},
+		{"X", "https://a.example/x:y", "https://a.example/x:y"},
+		{"X", "https://a.example?at=10:30am", "https://a.example?at=10:30am"},
+		{"X", "https://host:${PORT}/x", "https://host:${PORT}/x"},
 	} {
 		if got := HideTyped(c.name, c.typed); got != c.want {
 			t.Errorf("HideTyped(%q, %q) = %q, want %q", c.name, c.typed, got, c.want)

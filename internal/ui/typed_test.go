@@ -14,6 +14,7 @@ func TestTheSetPromptDrawsNoPasswordAsItIsTyped(t *testing.T) {
 		{"env.SLACK_WEBHOOK_URL", "https://hooks.example/services/T0Zq9", "Zq"},
 		{"env.DATABASE_URL", "postgres://app:Zq9pw@db.example/app", "Zq"},
 		{"env.PIP_INDEX_URL", "https://ada:9Zq@pypi.example/simple", "Zq"},
+		{"env.DATABASE_URL", "postgres://app:Zq9#pw/a?b,c d@db.example/app", "Zq"},
 	} {
 		m := &picker{name: c.name, custom: true}
 		for i := range len(c.typed) + 1 {

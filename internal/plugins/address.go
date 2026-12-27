@@ -38,17 +38,28 @@ func HideTyped(name, value string) string {
 		return shown
 	}
 	typed := shown[i+len("://"):]
-	if strings.HasPrefix(typed, "[") || strings.ContainsAny(typed, "/?#@ ,|") { // past the sign-in, or an IPv6 host
+	user, rest, colon := strings.Cut(typed, ":")
+	if strings.HasPrefix(typed, "[") || strings.ContainsAny(user, "/?#@;, |") { // an IPv6 host, or past the host
 		return shown
 	}
-	user, port, colon := strings.Cut(typed, ":")
+	// A port ends where what may follow a host begins. A password typed as it is may hold those characters
+	// too, so what cannot be a port hides all that comes after the colon.
+	port := rest
+	if end := strings.IndexAny(rest, "/?#;, |"); end > 0 {
+		port = rest[:end]
+	}
 	switch {
-	case colon && strings.Trim(port, "0123456789") != "" && !strings.HasPrefix(port, "${"):
-		return shown[:len(shown)-len(port)] + Mask
+	case colon && !strings.Contains(rest, "@") && !mayBePort(port):
+		return shown[:len(shown)-len(rest)] + Mask
 	case !colon && !strings.Contains(user, ".") && keyShaped(user):
 		return shown[:i+len("://")] + Mask
 	}
 	return shown
+}
+
+// mayBePort says whether what is typed after a host's colon can be its port, or a reference to one.
+func mayBePort(s string) bool {
+	return len(s) <= 5 && strings.Trim(s, "0123456789") == "" || strings.HasPrefix(s, "${")
 }
 
 func masked(value string, spans [][2]int) string {

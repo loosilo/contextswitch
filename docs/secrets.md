@@ -201,8 +201,8 @@ so the import put all of it in the keychain with the old password in it. Store t
 
 - **The password** of an address, also in a list of addresses such as `GOPROXY`, and the one Bundler reads from
   `BUNDLE_<HOST>`.
-- **A token before the `@`,** as in `https://TOKEN@git.example`. A plain user name, as in
-  `ssh://git@git.example`, is shown.
+- **A token before the `@`,** as in `https://TOKEN@git.example`. What could be a plain user
+  name, as in `ssh://git@git.example`, is shown.
 - **Signatures, tokens and passwords after the `?`,** such as `X-Amz-Signature`, `sig`, `access_token` and
   `api_key`.
 - **The path of a chat webhook,** when the variable's name says it is one, as `SLACK_WEBHOOK_URL` does. Under

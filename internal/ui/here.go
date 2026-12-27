@@ -61,8 +61,10 @@ type HereLane struct {
 	Empty string // what no value is called; "not set" when empty
 	Role  string // dim, after the value: the role on an account
 	Was   string // dim, what the terminal has now, when switching would change it
-	Off   bool   // changed outside coswitch: the value is amber and has no check
-	Check bool   // the terminal is as the context says
+	// Mark takes the place of Was beside a hidden value in the list a switch prints: new, changed or same.
+	Mark  string
+	Off   bool // changed outside coswitch: the value is amber and has no check
+	Check bool // the terminal is as the context says
 	// Missing says that what the value points at is not on this machine, or may not do what it says there, as
 	// the note tells; coswitch has nothing to put back.
 	Missing bool
@@ -629,7 +631,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 	}
 	cut := clip
 	if l.Off { // it is compared with what it should be
-		cut = clipMiddle
+		cut = ClipMiddle
 	}
 	avail := inner - labelW
 	check := ""

@@ -231,6 +231,9 @@ read](scripts.md#a-server-without-a-keyring).
   Something set it after you switched. `coswitch use NAME` sets it again.
 - `✗ GH_TOKEN can override github.` (or another variable)\
   Something set it after you switched, and the tool listens to it first. The line under it takes it out.
+- `! Still set, not by coswitch:`\
+  You typed the variable, or a startup file sets it, and another context has it while this one doesn't. `unset`
+  it, or add it to this context with `coswitch edit NAME`.
 - `gh 2.45.0 can mix up accounts` (or another version)\
   Your `gh` can act as whoever signed in last, whichever folder the context names. Get 2.75 or newer from
   [cli.github.com](https://cli.github.com): [the account `gh` uses](git.md#the-github-account-that-gh-uses).

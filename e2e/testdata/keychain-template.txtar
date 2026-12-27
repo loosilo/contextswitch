@@ -26,7 +26,7 @@ grep '"env.DATABASE_URL":"••••••"' home/.local/state/coswitch/histor
 # The inherited plain setting has no row of its own. Its parent and its file entry are untouched.
 terminal zsh inherited.sh
 stdout '^use: program received the replacement$'
-stdout -count=1 '^  DATABASE_URL +••••••$'
+stdout -count=1 '^  DATABASE_URL +•••••• +new$'
 ! stdout 'http://localhost|copper-violet-73'
 ! grep 'DATABASE_URL: null' home/.config/coswitch/config.yaml
 grep 'DATABASE_URL: ''http://localhost''' home/.config/coswitch/config.yaml

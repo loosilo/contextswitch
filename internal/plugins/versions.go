@@ -73,7 +73,7 @@ type Venv struct{}
 func (Venv) Name() string  { return "venv" }
 func (Venv) About() string { return "A Python virtual environment" }
 func (Venv) Keys() []Key {
-	return []Key{{Name: "path", Help: "virtual environment to activate", Changes: "VIRTUAL_ENV, PATH", Example: "~/.venvs/api"}}
+	return []Key{{Name: "path", Help: "virtual environment to activate", Changes: "VIRTUAL_ENV, PATH", Vars: []string{"VIRTUAL_ENV"}, Example: "~/.venvs/api"}}
 }
 
 func (Venv) Apply(in *Input, out *Effect) error {

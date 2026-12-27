@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"slices"
@@ -394,14 +395,26 @@ func (a *app) printReportLanes(lanes []ui.HereLane, width int, production bool) 
 				value += "  " + role
 			}
 		}
-		line += ansi.Truncate(value, max(1, width-visible(line)), "…")
+		// A value gives up its middle for the word beside it: two addresses are told apart by their ends.
+		cut := ui.ClipMiddle
+		if l.Role != "" { // the role at the end goes first, and the account stays whole
+			cut = func(s string, n int) string { return ansi.Truncate(s, n, "…") }
+		}
+		room := width - visible(line)
+		if l.Mark != "" {
+			room -= 2 + len(l.Mark)
+		}
+		line += cut(value, max(1, room))
 		var below string
-		if l.Was != "" {
-			was := a.dim("was " + l.Was)
+		if since := cmp.Or(l.Mark, l.Was); since != "" {
+			if l.Mark == "" {
+				since = "was " + since
+			}
+			was := a.dim(since)
 			if roleBelow == "" && visible(line)+2+visible(was) <= width {
 				line += "  " + was
 			} else {
-				below = ansi.Truncate(strings.Repeat(" ", 2+labelW)+was, width, "…")
+				below = strings.Repeat(" ", 2+labelW) + ui.ClipMiddle(was, max(1, width-2-labelW))
 			}
 		}
 		// How long a sign-in lasts, as the screen shows it beside the lane.

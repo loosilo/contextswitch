@@ -2,13 +2,13 @@
 # not the folder of the context it goes back to, and off can still return from there.
 terminal zsh other.sh
 stdout '^bikes expired; back to bakery\.$'
-stdout '^  folder stays ~/work/bikes, not bakery''s ~/work/bakery$'
+stdout '^! This folder belongs to bikes, but this terminal is on bakery\.$'
 stdout '^== expired bakery '$WORK'/home/work/bikes bakery$'
 ! stdout '^  folder  '
 stdout '^== off '$WORK'/home/work/inbox$'
 # Nothing came before with a folder of its own.
 terminal bash first.sh
-stdout '^  folder stays ~/work/bikes$'
+stdout '^! This folder belongs to bikes, but this terminal has no context\.$'
 stdout '^== expired off '$WORK'/home/work/bikes$'
 # Already in the folder of the context it goes back to.
 terminal zsh there.sh

@@ -73,7 +73,7 @@ Back to bakery (was bikes).
   git        noor@bakery-crumb.example  was noor@lindgren-bikes.example
   API_URL    https://staging.bakery.example
              was https://staging.lindgren-bikes.example
-  API_TOKEN  ••••••  was ••••••
+  API_TOKEN  ••••••  changed
   BIKE_SHOP  not set  was yes
   folder     ~/work/bakery  was ~/work/bikes
 coswitch is off in this terminal; every variable is as it was before.

@@ -22,6 +22,13 @@ Here is every release, newest first. A **context** is such a name with its setti
   the values before the command runs and lets you switch and run it with one key. If git is too slow to
   answer, the commit runs and a line says it was not checked. Hold starts off. See
   [Before a commit goes out with the wrong email](docs/everyday.md#hold).
+- `use` and `back` end with a `!` line for a variable that is still set from outside coswitch, when another
+  context sets it and the one you're on doesn't. `coswitch show` lists them too. Nothing is unset, and a
+  secret shows as dots.
+- When they leave the terminal in another context's folder, the `!` line says whose it is, in place of the
+  `folder stays …` line.
+- In the list a switch prints, a hidden value says `new`, `changed` or `same`. A value too long for its
+  line is now cut in its middle, so that its end still shows.
 
 ### Changed
 

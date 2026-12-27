@@ -1,0 +1,74 @@
+# A terminal that ends up in another context's folder is told whose it is, in the words of the switch
+# it made. In its own folder, or in nobody's, nothing is added.
+
+# Somebody walks into the other customer's folder, switches to it, and goes back.
+terminal zsh wen.sh
+stdout '^Back to museum \(was bikehire\)\.\n(  .*\n)+! This folder belongs to bikehire, but this terminal is on museum\.$'
+stdout -count=1 '^! '
+! stdout 'folder stays'
+
+# A context without a folder, taken into a folder that is somebody's.
+terminal bash nofolder.sh
+stdout '^! This folder belongs to bikehire, but this terminal is on recipes\.$'
+
+# A folder inside another context's is its owner's, and several may share one.
+terminal zsh nested.sh
+stdout '(?s)== nested\nSwitched to museum\n.*\n! This folder belongs to app-staging and app-live, but this terminal is on museum\.\n== sharing\n'
+stdout -count=1 '^! '
+
+# Going back to no context, in a folder that is somebody's, is as much a mismatch.
+terminal zsh none.sh
+stdout '^! This folder belongs to bikehire, but this terminal has no context\.$'
+
+# Its own folder, a folder below it, nobody's, and `off`, which was asked to leave no context.
+terminal zsh quiet.sh
+! stdout '^!'
+
+-- wen.sh --
+set -e
+coswitch use museum >/dev/null 2>&1
+cd ~/work/bike-hire
+coswitch use bikehire >/dev/null 2>&1
+coswitch back
+
+-- nofolder.sh --
+set -e
+cd ~/work/bike-hire
+coswitch use recipes
+
+-- nested.sh --
+set -e
+cd ~/work/museum/app
+echo '== nested'
+coswitch use museum
+echo '== sharing'
+coswitch use app-live
+
+-- none.sh --
+set -e
+coswitch use recipes >/dev/null 2>&1
+cd ~/work/bike-hire
+coswitch back
+
+-- quiet.sh --
+set -e
+coswitch use museum
+mkdir -p ~/work/museum/labels
+cd ~/work/museum/labels
+coswitch use museum
+cd ~/work/inbox
+coswitch use recipes
+coswitch back
+cd ~/work/bike-hire
+coswitch off
+
+-- home/work/inbox/.keep --
+-- home/work/bike-hire/.keep --
+-- home/work/museum/app/.keep --
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bikehire: {folder: ~/work/bike-hire, SHOP: bikehire}
+  museum: {folder: ~/work/museum, SHOP: museum}
+  recipes: {SHOP: recipes}
+  app-staging: {folder: ~/work/museum/app, SHOP: staging}
+  app-live: {folder: ~/work/museum/app, SHOP: live}

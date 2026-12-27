@@ -50,44 +50,44 @@ func (a *app) folderMove(p *plan) (*folderMove, error) {
 }
 
 // folderBack is what undoing move does to this terminal's folder: where it takes it, or the line
-// saying where it stays. ctx is the context the terminal is left with, nil without one. An expiry
-// moves nobody, since nobody asked at that moment.
-func (a *app) folderBack(move *terminal.Move, ctx *config.Context, expired bool) (*folderMove, string) {
+// saying where it stays, with why when that line says why it could not go. ctx is the context the
+// terminal is left with, nil without one. An expiry moves nobody, since nobody asked at that moment.
+func (a *app) folderBack(move *terminal.Move, ctx *config.Context, expired bool) (to *folderMove, stays string, why bool) {
 	var want string // the folder of the context
 	if ctx != nil && ctx.Folder != "" {
 		want = a.folderPath(ctx.Folder)
 	}
 	if move == nil && want == "" {
-		return nil, ""
+		return nil, "", false
 	}
 	was, err := os.Getwd()
 	if err != nil {
-		return nil, "folder unchanged: the current one cannot be read"
+		return nil, "folder unchanged: the current one cannot be read", true
 	}
-	stays := "folder stays " + a.short(was)
+	stays = "folder stays " + a.short(was)
 	if move != nil && !expired && within(was, move.To) {
 		// Switches away and back can end a move where it began: then there is nowhere to go.
 		if sameDir(was, move.From) || sameDir(move.From, move.To) {
-			return nil, ""
+			return nil, "", false
 		}
-		if why := unenterable(move.From); why != "" {
-			return nil, stays + ", " + a.short(move.From) + " " + why
+		if no := unenterable(move.From); no != "" {
+			return nil, stays + ", " + a.short(move.From) + " " + no, true
 		}
-		return &folderMove{to: move.From, was: was}, ""
+		return &folderMove{to: move.From, was: was}, "", false
 	}
 	switch {
 	case want != "":
 		if !within(was, want) {
-			return nil, stays + ", not " + ctx.Name + "'s " + a.short(want)
+			return nil, stays + ", not " + ctx.Name + "'s " + a.short(want), false
 		}
 	case expired:
 		if within(was, move.To) {
-			return nil, stays
+			return nil, stays, false
 		}
 	case !sameDir(was, move.From):
-		return nil, stays + ", not back to " + a.short(move.From)
+		return nil, stays + ", not back to " + a.short(move.From), false
 	}
-	return nil, ""
+	return nil, "", false
 }
 
 // moved keeps where this terminal was before coswitch first moved it, for `off`, as the state does

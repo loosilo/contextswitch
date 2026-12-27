@@ -119,7 +119,7 @@ func (a *app) useIn(name string, args []string, reason string, report *hereRepor
 	// terminal to the context's folder.
 	push := !a.state.Frame.SameSelection(f)
 	footer := a.expiryNote(name, append(slices.Clone(a.state.Back), a.state.Frame))
-	o := switchOpts{push: push, enter: true, stay: !enter, header: lines, footer: footer, report: report}
+	o := switchOpts{push: push, enter: true, stay: !enter, header: lines, footer: footer, report: report, warn: true}
 	if name != "" {
 		// The same list Here prints; with no context there are only the lines above.
 		o.title = "Switched to " + name
@@ -927,7 +927,7 @@ production value, it asks why first.`,
 			if expired {
 				header = fmt.Sprintf("%s expired; back to %s.", cur.Context, to)
 			}
-			if err := a.restore(prev, switchOpts{header: []string{header}, undo: true, expired: expired}, reason); err != nil {
+			if err := a.restore(prev, switchOpts{header: []string{header}, undo: true, expired: expired, warn: true}, reason); err != nil {
 				if !expired || switched(err) {
 					return err
 				}

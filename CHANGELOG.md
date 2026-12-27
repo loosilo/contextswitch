@@ -22,6 +22,7 @@ Here is every release, newest first. A **context** is such a name with its setti
   lines no longer repeat it.
 - `coswitch history` also lists what you switched with `set`, such as a workspace or a namespace. A `set` of
   variables alone is listed only when you give it a `--reason`.
+- A startup file with `set -u`, or in Bash `set -e`, no longer closes the shell once coswitch is set up in it.
 
 ## [0.3.1] - 2026-12-27
 

@@ -145,8 +145,12 @@ _coswitch_hold_rest() {
 
 # Change the tty only after a complete answer arrived from the same wire version.
 # The terminal's input queue is drained before the question is drawn.
+#
+# The answer goes to stdout, so that the caller reads it from a shell of its own: on a terminal that reports
+# no size, zsh puts its own settings back after each program it runs while Enter is being handled, and what
+# stty set here would be gone before dd reads.
 _coswitch_hold_keys() {
-  local saved rc=0 byte='' lost='' ahead='' nl=$'\n'
+  local saved byte='' lost='' ahead='' nl=$'\n' _coswitch_hold_answer=''
   local _coswitch_hold_more='' _coswitch_hold_ended='' _coswitch_hold_cancelled=''
   saved=$(/bin/stty -g </dev/tty) || return 2
   if ! /bin/stty -icanon -echo -isig -ixon -ixoff -iexten </dev/tty || ! _coswitch_hold_rest 1; then
@@ -176,13 +180,13 @@ _coswitch_hold_keys() {
       _coswitch_hold_rest 5 || break
     done
   fi
-  /bin/stty "$saved" </dev/tty || rc=1
-  return "$rc"
+  /bin/stty "$saved" </dev/tty || return 1
+  printf %s "$_coswitch_hold_answer"
 }
 
 _coswitch_hold_answer_line() {
   local _coswitch_hold_answer=
-  if _coswitch_hold_keys; then
+  if _coswitch_hold_answer=$(_coswitch_hold_keys); then
     case $_coswitch_hold_answer in
       r)
         _coswitch_hold_quiet+=("$_coswitch_hold_key")

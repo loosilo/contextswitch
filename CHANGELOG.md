@@ -28,7 +28,8 @@ Here is every release, newest first. A **context** is such a name with its setti
 - When they leave the terminal in another context's folder, the `!` line says whose it is, in place of the
   `folder stays …` line.
 - In the list a switch prints, a hidden value says `new`, `changed` or `same`. A value too long for its
-  line is now cut in its middle, so that its end still shows.
+  line is now cut in its middle, so that its end still shows. Where the old value is shown with the new one,
+  what is cut is what the two share, so that the part where they differ can be read in both.
 
 ### Changed
 

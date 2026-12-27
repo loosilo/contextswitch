@@ -29,6 +29,8 @@ Here is every release, newest first. A **context** is such a name with its setti
 - `coswitch history` also lists what you switched with `set`, such as a workspace or a namespace. A `set` of
   variables alone is listed only when you give it a `--reason`.
 - A startup file with `set -u`, or in Bash `set -e`, no longer closes the shell once coswitch is set up in it.
+- Closing the terminal during installation could leave the downloaded files behind; it no longer does.
+- On a Mac with no `$SHELL`, the install line finishes successfully and prints how to set up zsh.
 
 ## [0.3.1] - 2026-12-27
 

@@ -82,9 +82,17 @@ class Terminal:
         self.wait_prompt()
         return self.text(mark)
 
+    def interrupt(self):
+        os.write(self.fd, b"\x03")
+
+    def hangup(self):
+        os.close(self.fd)
+        self.fd = None
+
     def close(self):
         if self.pid:
+            if self.fd is not None:
+                self.hangup()
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
-            os.close(self.fd)
             self.pid = 0

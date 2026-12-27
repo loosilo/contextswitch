@@ -159,6 +159,9 @@ context it says nothing.
 A key counts only when it comes alone. Text you paste, or go on typing, answers nothing, and the question
 waits for your key. Enter is not an answer, and neither is anything typed before the question appeared.
 
+The folder's context may need something this machine does not have yet, such as a Kubernetes context or a
+Node version. The line still waits. The question says what is missing, and offers `r` and Esc.
+
 `coswitch hold off` stops it in every open terminal. If a terminal was open when you updated, `hold on`
 prints the one line that starts it there.
 
@@ -173,6 +176,8 @@ What it does not catch:
 - In Bash, the first line of a new terminal goes ahead in VS Code's terminal, and where
   [bash-preexec](https://github.com/rcaloras/bash-preexec) is loaded after coswitch. Load it above the coswitch
   line to have the first line looked at too.
+- In Bash, a terminal that is already open when you type `coswitch hold on` in another one lets its next line
+  go ahead, and asks from the line after.
 - If staging and live share a folder, being on either counts as right.
 - For `make`, `npm` and others that read more files than the line names, the setting shown may not be the one
   they use. A command's own flags still apply, so look at those too.

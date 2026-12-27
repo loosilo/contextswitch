@@ -181,8 +181,9 @@ What it does not catch:
   `coswitch run` go ahead.
 - Of git it asks about what makes a commit or an annotated tag. `git push` goes ahead.
 - It goes by the folder the line runs in. `python3 ~/thesis/summary.py` typed at home goes ahead.
-- In Bash, commands in brackets, such as `(cd site && ./deploy)`, go ahead. So do `cd site && ./deploy` and
-  `git -C site commit` typed outside every named folder: go into the folder on a line of its own.
+- In Bash, `git -C site commit` and commands in brackets, such as `(cd site && ./deploy)`, go ahead wherever
+  you type them. `cd site && ./deploy` and `cd site && git commit` go ahead too, unless you type them in a folder
+  where this terminal is already on the wrong context. Go into the folder on a line of its own.
 - In Bash, the first line of a new terminal goes ahead in VS Code's terminal, and where
   [bash-preexec](https://github.com/rcaloras/bash-preexec) is loaded after coswitch. Load it above the coswitch
   line to have the first line looked at too.

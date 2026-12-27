@@ -227,8 +227,8 @@ digit, it shows for as long as it could still be a port.
 ## Rarely needed
 
 - `${secrets.DB_PASS}` means the password and nothing else. `${DB_PASS}` means the context's password, or else
-  the variable your terminal had before coswitch. `${env.DB_PASS}` reads the password too, when it took the
-  place of a plain `DB_PASS` from the context this one builds on.
+  the variable your terminal had before coswitch. `${env.DB_PASS}` means the context's own
+  `DB_PASS` too, plain or from the keychain, but never the terminal's: if the context has none, the switch stops.
 - A context can [build on another](environments.md). When both have a `DB_PASS`, the one you switch to wins,
   also inside an address that only the other one has.
 - If you import into such a context, it gets the values that differ from the one it builds on.

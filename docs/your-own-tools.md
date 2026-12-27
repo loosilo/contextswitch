@@ -30,7 +30,7 @@ Or try it in this terminal: coswitch lane backup VALUE
 ```
 
 A **context** is a name with the settings under it, and `coswitch edit` opens the file with yours. Give two of
-them the new line, each with a place of its own. (The last line of the output is for [changing this one
+them the new line, each with a place of its own. (`coswitch lane` is for [changing this one
 tool](#make-it-nicer-to-use) and nothing else.)
 
 ```yaml

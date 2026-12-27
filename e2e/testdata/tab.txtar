@@ -1,0 +1,112 @@
+# After the installer's line and its two yeses, Tab completes in the next terminal: the commands, your
+# context names wherever a name goes, and what lane and set take. In a zsh that never runs compinit, one
+# that runs it before coswitch's line or after it, and in bash (3.2 on a Mac). Each line below is typed with
+# a Tab in it, and what runs is read back.
+env TERMINAL_TIMEOUT=60s
+terminal -tty zsh plain.sh 'in the prompt: [client-a] ~ %? [Y/n] ' y '[Y/n] ' y '% ' '. ./stub.sh' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch sho{tab}bak{tab}{enter}' 'T> ' '=coswitch edit mus{tab}{enter}' 'T> ' '=coswitch run bak{tab}{enter}' 'T> ' '=coswitch take variables bak{tab}{enter}' 'T> ' '=coswitch diff bakery mus{tab}{enter}' 'T> ' '=coswitch save bak{tab}{enter}' 'T> ' '=coswitch secret set X -c mus{tab}{enter}' 'T> ' '=coswitch use sid{tab}{enter}' 'T> ' '=coswitch help tak{tab}{enter}' 'T> ' '=coswitch lane her{tab}{enter}' 'T> ' '=coswitch lane heroku bak{tab}{enter}' 'T> ' '=coswitch set hero{tab}x{enter}' 'T> ' '=coswitch set heroku=mus{tab}{enter}' 'T> ' '=coswitch use museum hero{tab}y{enter}' 'T> ' '=coswitch lane aws muse{tab}{enter}' 'T> ' '=coswitch set aws.profile=muse{tab}{enter}' 'T> ' '=coswitch secret import cont{tab}{enter}' 'T> ' exit
+stdout '^LINE:use:museum$'
+stdout '^LINE:show:bakery$'
+stdout '^LINE:edit:museum$'
+stdout '^LINE:run:bakery$'
+stdout '^LINE:take:variables:bakery$'
+stdout '^LINE:diff:bakery:museum$'
+stdout '^LINE:save:bakery$'
+stdout '^LINE:secret:set:X:-c:museum$'
+stdout '^LINE:use:side project$'
+stdout '^LINE:help:take$'
+stdout '^LINE:lane:heroku$'
+stdout '^LINE:lane:heroku:bakery-shop$'
+stdout '^LINE:set:heroku=x$'
+stdout '^LINE:set:heroku=museum-app$'
+stdout '^LINE:use:museum:heroku=y$'
+stdout '^LINE:lane:aws:museum-admin$'
+stdout '^LINE:set:aws.profile=museum-admin$'
+stdout '^LINE:secret:import:contexts.yaml$'
+! stdout 'command not found|coswitch: '
+
+# compinit run by the person before coswitch's line, or after it
+terminal -tty zsh before.sh 'in the prompt: [client-a] ~ %? [Y/n] ' y '[Y/n] ' y '% ' '. ./stub.sh' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane heroku bak{tab}{enter}' 'T> ' '=coswitch set hero{tab}x{enter}' 'T> ' '=coswitch use sid{tab}{enter}' 'T> ' '=coswitch secret import cont{tab}{enter}' 'T> ' '=print -r -- "completer:$_comps[coswitch]"{enter}' 'T> ' exit
+stdout '^LINE:use:museum$'
+stdout '^LINE:lane:heroku:bakery-shop$'
+stdout '^LINE:set:heroku=x$'
+stdout '^LINE:use:side project$'
+stdout '^LINE:secret:import:contexts.yaml$'
+stdout '^completer:_coswitch_tab$'
+! stdout 'command not found|coswitch: '
+terminal -tty zsh after.sh 'in the prompt: [client-a] ~ %? [Y/n] ' y '[Y/n] ' y '% ' '. ./stub.sh' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=print -r -- "completer:$_comps[coswitch]"{enter}' 'T> ' exit
+stdout '^LINE:use:museum$'
+stdout '^completer:_coswitch_tab$'
+! stdout 'command not found|coswitch: '
+
+terminal -tty bash bash.sh 'in the prompt: [client-a] ~ %? [Y/n] ' y '[Y/n] ' y '$ ' '. ./stub.sh' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch sho{tab}bak{tab}{enter}' 'T> ' '=coswitch take variables bak{tab}{enter}' 'T> ' '=coswitch secret set X -c mus{tab}{enter}' 'T> ' '=coswitch use sid{tab}{enter}' 'T> ' '=coswitch use side\ pro{tab}{enter}' 'T> ' '=coswitch show "sid{tab}{enter}' 'T> ' '=coswitch lane heroku bak{tab}{enter}' 'T> ' '=coswitch set hero{tab}x{enter}' 'T> ' '=coswitch set heroku=mus{tab}{enter}' 'T> ' '=coswitch set heroku={tab}{tab}{enter}' 'T> ' '=coswitch use museum hero{tab}y{enter}' 'T> ' '=coswitch set aws.profile=muse{tab}{enter}' 'T> ' '=coswitch secret import cont{tab}{enter}' 'T> ' exit
+stdout '^LINE:use:museum$'
+stdout '^LINE:show:bakery$'
+stdout '^LINE:take:variables:bakery$'
+stdout '^LINE:secret:set:X:-c:museum$'
+stdout '^LINE:use:side project$'
+stdout '^LINE:show:side project$'
+stdout '^LINE:lane:heroku:bakery-shop$'
+stdout '^LINE:set:heroku=x$'
+stdout '^LINE:set:heroku=museum-app$'
+stdout 'bakery-shop +museum-app|museum-app +bakery-shop'
+stdout '^LINE:use:museum:heroku=y$'
+stdout '^LINE:set:aws.profile=museum-admin$'
+stdout '^LINE:secret:import:contexts.yaml$'
+! stdout 'command not found|coswitch: '
+
+# A Mac's terminal starts bash as a login shell.
+[darwin] terminal -tty bash login.sh 'in the prompt: [client-a] ~ %? [Y/n] ' y 'Add both? [Y/n] ' y '$ ' '. ./stub.sh' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' exit
+[darwin] stdout '^LINE:use:museum$'
+
+-- stub.sh --
+# from here on, what Tab left on the line is printed instead of run
+coswitch() { printf 'LINE'; printf ':%s' "$@"; echo; }
+PS1='T> '
+-- home.sh --
+# a home with nothing in it but what the installer writes, and two contexts
+export HOME="$WORK/h-$1" ZDOTDIR="$WORK/h-$1" SHELL="/bin/$2"
+unset COSWITCH_SHELL
+mkdir -p "$HOME/.config/coswitch/plugins" "$HOME/.aws"
+cp "$WORK/contexts.yaml" "$HOME/.config/coswitch/config.yaml"
+cp "$WORK/heroku.yaml" "$HOME/.config/coswitch/plugins/"
+printf '[profile museum-admin]\nregion = eu-west-1\n' > "$HOME/.aws/config"
+install() { COSWITCH_FROM_INSTALLER=1 "$WORLD/bin/coswitch" init; }
+-- plain.sh --
+. ./home.sh plain zsh
+install
+exec zsh -i
+-- before.sh --
+. ./home.sh before zsh
+printf 'autoload -Uz compinit && compinit -u\n' > "$HOME/.zshrc"
+install
+exec zsh -i
+-- after.sh --
+. ./home.sh after zsh
+install
+printf 'autoload -Uz compinit && compinit -u\n' >> "$HOME/.zshrc"
+exec zsh -i
+-- bash.sh --
+. ./home.sh bash bash
+install
+exec bash -i
+-- login.sh --
+. ./home.sh login bash
+rm -f "$HOME/.bash_profile"
+install
+exec bash -l -i
+-- contexts.yaml --
+contexts:
+  museum:
+    description: The museum's site
+    env:
+      API_URL: https://api.museum.example
+    heroku: museum-app
+  bakery:
+    env:
+      API_URL: https://api.bakery.example
+    heroku: bakery-shop
+  side project:
+    env:
+      API_URL: http://localhost:3000
+-- heroku.yaml --
+sets: HEROKU_APP

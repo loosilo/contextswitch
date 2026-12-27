@@ -17,8 +17,9 @@ terminal zsh hides.sh
 stdout '^== given=prod.toml contexts=bare broken plug hide pick$'
 
 # the commands of a YAML plugin are no different
-terminal zsh yaml.sh
-stdout '^coswitch: plugin pick called coswitch to change the terminal, which a plugin cannot do'
+terminal -tty zsh yaml.sh 'in this terminal (now' '={esc}'
+# after the list's last redraw, so not at the start of a line
+stdout 'coswitch: plugin pick called coswitch to change the terminal, which a plugin cannot do'
 stdout '^== pick PICK=x, deepest 2$'
 
 # nor is one that leaves its coswitch running and ends, which is then in no call
@@ -37,7 +38,7 @@ coswitch use plug
 echo "ROLE=$ROLE PATHROLE=$PATHROLE"; count use
 coswitch show 2>/dev/null; count show
 coswitch use plug >/dev/null 2>&1; echo "again $?"; count again
-coswitch __complete lane role '' 2>/dev/null; count choices
+coswitch __complete lane role '' 2>/dev/null; count tab   # a Tab runs no plugin
 -- reads.out --
 bare
 broken
@@ -53,10 +54,8 @@ ROLE=admin PATHROLE=b
 == show: 2 apply deep 1, 4 describe deep 1
 again 0
 == again: 2 apply deep 1, 4 describe deep 1
-admin
-reader
-:4
-== choices: 1 choices deep 1, 4 describe deep 1
+:0
+== tab: 
 -- refused.sh --
 . ./start.sh
 coswitch use bare 2>/dev/null
@@ -104,7 +103,7 @@ echo "== given=$GIVEN contexts=$SEEN"
 -- yaml.sh --
 . ./start.sh
 coswitch use pick >/dev/null 2>&1
-coswitch __complete lane pick '' >/dev/null 2>&1
+coswitch set pick   # lists the choices, which runs them; Esc leaves the list
 cat ~/picked
 echo "== pick PICK=$PICK, deepest $(sort -n ~/runs | tail -1 | cut -d' ' -f1)"
 -- leaves.sh --

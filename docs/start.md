@@ -114,6 +114,8 @@ coswitch is off in this terminal; every variable is as it was before.
 
 `back` undoes the last switch. `off` undoes all of them, and the terminal is as it was when you opened it.
 
+You needn't type a name out: after `coswitch use mu`, press [Tab](commands.md#tab) and it becomes `museum`.
+
 ## Add your git email
 
 A context can hold more than a `.env` file does. Switch to the bakery and set the email your commits should

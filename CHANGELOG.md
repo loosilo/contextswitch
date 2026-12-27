@@ -14,9 +14,19 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ### Added
 
+- Tab completes in zsh and bash with nothing to set up: commands, your context names wherever one goes, and
+  what `lane` and `set` take, the names of your variables too. It comes with the line `coswitch init` added, so
+  after updating you only open a new terminal. It also works in a zsh that never runs `compinit`, and in the
+  bash of a Mac. A completion you set up yourself stays, and `COSWITCH_TAB=off` turns this one off.
 - `coswitch hold on` can catch a commit, deploy or script about to use another project's settings. It shows
   the values before the command runs and lets you switch and run it with one key. Hold starts off. See
   [Before a commit goes out with the wrong email](docs/everyday.md#hold).
+
+### Changed
+
+- Tab starts no program. It no longer runs your plugins, or `docker`, `terraform`, `gcloud`, `pulumi` or
+  `kubectl`, to list values; it offers what your contexts and your files hold. `coswitch set KEY` still
+  lists them all.
 
 ### Fixed
 

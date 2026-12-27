@@ -109,8 +109,17 @@ func CannotSwitch() error {
 	return refusal(calls(c.Plugin) + "to change the terminal, which a plugin cannot do: its apply prints the variables to set")
 }
 
+// reading is set while Tab is answered: nothing of a plugin's is started then.
+var reading bool
+
+// OnlyRead refuses, from here on, to start a program of a plugin's.
+func OnlyRead() { reading = true }
+
 // cannotRun is why plugin cannot be applied or asked for its choices here, nil when it can.
 func cannotRun(plugin string) error {
+	if reading {
+		return refusal("plugin " + plugin + " is not run while Tab is answered")
+	}
 	c := inCall()
 	if c == nil {
 		return nil
@@ -120,6 +129,9 @@ func cannotRun(plugin string) error {
 
 // cannotDescribe is why plugin cannot be asked for its keys here, nil when it can.
 func cannotDescribe(plugin string) error {
+	if reading {
+		return cannotRun(plugin)
+	}
 	c := inCall()
 	if c == nil || c.Asked != "describe" {
 		return nil

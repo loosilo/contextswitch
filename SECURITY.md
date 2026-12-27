@@ -46,9 +46,10 @@ coswitch reads:
 
 It runs the `aws` CLI, `kubectl`, your editor on `edit`, the command you give `run`, and every plugin in
 `~/.config/coswitch/plugins/` or named `coswitch-<name>` on your `PATH`, except a copy of coswitch. To
-list the values you can pick from, on Here, on `set` or on Tab, it runs `docker`, `terraform`, `gcloud`,
+list the values you can pick from, on Here or on `set`, it runs `docker`, `terraform`, `gcloud`,
 `pulumi` and `sed`, each for its own lane, and the command under `choices` in a plugin file of yours. For a
-context with a `github` line it runs `gh --version`, pointed away from your `gh` settings.
+context with a `github` line it runs `gh --version`, pointed away from your `gh` settings. Completing with
+Tab reads files and runs none of these, and no plugin.
 coswitch opens no network connection of its own; the tools and plugins it runs may.
 
 coswitch writes:

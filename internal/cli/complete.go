@@ -1,8 +1,10 @@
 // What Tab offers. `coswitch __complete`, which the shell asks on every Tab, reads files and starts
 // nothing: no plugin's program, no tool a plugin would ask, and not the keychain.
+
 package cli
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -61,7 +63,9 @@ func (a *app) completeLane(_ *cobra.Command, args []string, _ string) ([]string,
 		}
 	case 1:
 		if key := a.leading(args[0]); key != "" {
-			out = a.knownValues(key)
+			if out = a.knownValues(key); len(out) == 0 {
+				return nil, cobra.ShellCompDirectiveDefault // a path, say
+			}
 		}
 	}
 	return out, cobra.ShellCompDirectiveNoFileComp
@@ -109,7 +113,7 @@ func (a *app) completeKeys(_ *cobra.Command, _ []string, typed string) ([]string
 func (a *app) completeSettings(typed string) ([]string, cobra.ShellCompDirective) {
 	key, _, valued := strings.Cut(typed, "=")
 	if !valued {
-		return a.completeKeysEq(), cobra.ShellCompDirectiveNoSpace
+		return a.completeKeysEq(), cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
 	}
 	var out []string
 	if full, err := a.reg.Resolve(key); err == nil {
@@ -136,7 +140,48 @@ func (a *app) completeKeysEq() []string {
 			}
 		}
 	}
+	for _, name := range a.variableNames("env", "secrets") {
+		out = append(out, name+"=\tvariable")
+	}
 	return out
+}
+
+// variableNames are the variables the contexts write under env or secrets, as kinds says: their names
+// alone, never a value or the name of a keychain item.
+func (a *app) variableNames(kinds ...string) []string {
+	if a.load() != nil {
+		return nil
+	}
+	var out []string
+	for _, ctx := range a.cfg.Contexts {
+		for key := range ctx.Settings {
+			kind, name, _ := strings.Cut(key, ".")
+			if slices.Contains(kinds, kind) && plugins.IsVariable(name) {
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// completeSecret offers the secrets of the context that secret set and rm would change: the one --context
+// names, or this terminal's. It reads the file, not the keychain.
+func (a *app) completeSecret(context *string) cobra.CompletionFunc {
+	return func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+		var out []string
+		if len(args) == 0 && a.load() == nil {
+			if name, err := a.findContext(cmp.Or(*context, a.state.Context)); err == nil {
+				for key := range a.cfg.Contexts[name].Settings {
+					if variable, ok := strings.CutPrefix(key, "secrets."); ok && plugins.IsVariable(variable) {
+						out = append(out, variable)
+					}
+				}
+			}
+		}
+		slices.Sort(out)
+		return out, cobra.ShellCompDirectiveNoFileComp
+	}
 }
 
 // knownValues are what Tab offers for a setting, each with a note after a tab: what its plugin lists by

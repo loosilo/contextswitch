@@ -54,7 +54,7 @@ ROLE=admin PATHROLE=b
 == show: 2 apply deep 1, 4 describe deep 1
 again 0
 == again: 2 apply deep 1, 4 describe deep 1
-:4
+:0
 == tab: 
 -- refused.sh --
 . ./start.sh

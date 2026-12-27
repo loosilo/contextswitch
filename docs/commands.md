@@ -31,13 +31,18 @@ The start of a name will do, if only one context begins that way: `coswitch use 
 ## Tab
 
 Press Tab and `coswitch` finishes what you're typing: a command, the name of a context wherever one goes, or
-what `lane` and `set` take. `coswitch use mu` and Tab gives `coswitch use museum`. It comes with the line that
+what `lane` and `set` take, your variables among them. `coswitch use mu` and Tab gives `coswitch use museum`,
+and `coswitch set DB` offers `DB_NAME=`. It comes with the line that
 [setting up your shell](start.md#what-the-installer-does) adds, for zsh and bash, so there is nothing more to
 add. After an update, open a new terminal.
 
 Tab only reads files: your contexts, and the lists your tools keep on disk, such as AWS profiles or the Node
 versions you have installed. It starts none of those tools and none of your plugins, and asks your keychain
-nothing. Where it knows of no value, you get file names, as you would without it.
+nothing. Of your variables and secrets it shows the names, never a value.
+
+Where only a context or a stored secret can go, as after `use` or `secret rm`, a name you don't have gets no
+answer. Where a file can go, as in `secret import` or `set API_URL=`, you get file names, and after the `--`
+of `run` you get commands and files.
 
 A completion for `coswitch` that you set up yourself stays. To have none from coswitch, put this line in
 `~/.zshrc`, or in `~/.bashrc` above the coswitch line:

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
@@ -78,5 +80,46 @@ func TestTabOffersNoPasswords(t *testing.T) {
 		if got := a.knownValues(key); !slices.Equal(got, want) {
 			t.Errorf("%s offers %q, want %q", key, got, want)
 		}
+	}
+}
+
+// secret set and rm change one context's own secrets: the terminal's, unless --context says another. The
+// names the contexts write are what set takes, never a value or the name of a keychain item.
+func TestTabOffersSecretAndVariableNames(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("COSWITCH_CONFIG", "")
+	dir := filepath.Join(home, ".config", "coswitch")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(`contexts:
+  museum:
+    env: {DB_NAME: hunter2}
+    secrets: {DB_PASS: keychain/item, API_KEY: keychain/key}
+  annex:
+    extends: museum
+    secrets: {ANNEX_KEY: keychain/annex}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.state.Context = "museum"
+	for flag, want := range map[string][]string{
+		"":       {"API_KEY", "DB_PASS"},
+		"annex":  {"ANNEX_KEY"}, // what annex inherits is not its own to remove
+		"nobody": nil,
+	} {
+		got, directive := a.completeSecret(&flag)(nil, nil, "")
+		if !slices.Equal(got, want) || directive != cobra.ShellCompDirectiveNoFileComp {
+			t.Errorf("--context %q offers %q (%d), want %q and no file", flag, got, directive, want)
+		}
+	}
+	if got, want := a.variableNames("env", "secrets"), []string{"ANNEX_KEY", "API_KEY", "DB_NAME", "DB_PASS"}; !slices.Equal(got, want) {
+		t.Errorf("set is offered %q, want %q", got, want)
 	}
 }

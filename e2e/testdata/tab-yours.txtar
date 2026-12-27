@@ -12,6 +12,8 @@ stdout '^== old-line-bakery LINE:use:bakery$'
 stdout '^== off-plain LINE:use:mu$'
 stdout '^== off-compinit LINE:use:mu$'
 stdout '^== strict LINE:use:museum$'
+stdout '^== strict-none LINE:show:ty$'
+stdout '^== strict-run LINE:run:museum:--:whoami$'
 ! stdout 'command not found|parse error|not set|coswitch: '
 terminal -tty bash bash.sh
 stdout '^== complete-above LINE:use:theirs-own$'
@@ -19,6 +21,8 @@ stdout '^== complete-below LINE:use:theirs-own$'
 stdout '^== lazy LINE:use:mu$'
 stdout '^== off LINE:use:mu$'
 stdout '^== strict LINE:use:museum$'
+stdout '^== strict-none LINE:show:ty$'
+stdout '^== strict-run LINE:run:museum:--:whoami$'
 ! stdout 'command not found|syntax error|unbound|coswitch: '
 
 -- zsh.sh --
@@ -64,6 +68,11 @@ $line
 COSWITCH_TAB=off"
 tab strict 'coswitch use mu' "setopt nounset ksh_arrays sh_word_split
 $line"
+tab strict-none 'coswitch show ty' "setopt nounset ksh_arrays sh_word_split
+$line"
+tab strict-run 'coswitch run museum -- whoam' "setopt nounset ksh_arrays sh_word_split
+$ci
+$line"
 -- bash.sh --
 tab() {
 	export HOME="$WORK/h-$1"
@@ -87,6 +96,11 @@ tab off 'coswitch use mu' "COSWITCH_TAB=off
 $line"
 tab strict 'coswitch use mu' "set -u
 shopt -s nullglob
+$line"
+tab strict-none 'coswitch show ty' "set -u
+shopt -s nullglob
+$line"
+tab strict-run 'coswitch run museum -- whoam' "set -u
 $line"
 -- type.py --
 # Run a shell in a terminal of its own and type each line of stdin once its prompt, "T> ", is shown.

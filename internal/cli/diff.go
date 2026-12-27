@@ -62,7 +62,8 @@ read; what differs is which keychain item each context names.`,
 				other, had := settings[1][key]
 				if (one != other || has != had) && !slices.Contains(seen, key) {
 					seen = append(seen, key)
-					add(a.reg.Said(key), said(0, key), said(1, key))
+					first := said(0, key)
+					add(a.reg.Said(key), first, beside(said(1, key), first))
 				}
 			})
 			for i, key := range []string{"folder", "confirm", "expires"} {

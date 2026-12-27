@@ -13,15 +13,17 @@ grep 'MIN_COUNT: "20"' home/.config/coswitch/config.yaml
 ! grep 'MAX_COUNT' home/.config/coswitch/config.yaml
 
 # Check the stray key even on machines without a keychain.
+# The choice is known by its second line: only changed cells are sent, and the ? of its first can be on
+# the screen already.
 cp home/.config/coswitch/config.yaml before-token.yaml
-terminal -tty zsh token.sh 'estuary' '=e' 'enter fill' '=FORM_EDIT_TOKEN=example-private-value{enter}n' 'Use plain text?' '=' 'one lane' '=q'
+terminal -tty zsh token.sh 'estuary' '=e' 'enter fill' '=FORM_EDIT_TOKEN=example-private-value{enter}n' 'Anyone with the file' '=' 'one lane' '=q'
 stdout '^== rc=2 secret-ok=no$'
 ! stdout 'example-private-value'
 cmp before-token.yaml home/.config/coswitch/config.yaml
 ! grep 'example-private-value' home/.config/coswitch/config.yaml
 
 # Enter and a stray n in the same burst still leave a choice. Enter keeps the value in the keychain.
-[keychain] terminal -tty zsh token.sh 'estuary' '=e' 'enter fill' '=FORM_EDIT_TOKEN=example-private-value{enter}n' 'Use plain text?' '={enter}' 'enter add' '={down}{enter}'
+[keychain] terminal -tty zsh token.sh 'estuary' '=e' 'enter fill' '=FORM_EDIT_TOKEN=example-private-value{enter}n' 'Anyone with the file' '={enter}' 'enter add' '={down}{enter}'
 [keychain] stdout '^== rc=0 secret-ok=yes$'
 [keychain] ! stdout 'example-private-value'
 [keychain] grep 'FORM_EDIT_TOKEN: estuary/FORM_EDIT_TOKEN/' home/.config/coswitch/config.yaml

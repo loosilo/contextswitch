@@ -1,8 +1,38 @@
 # Changelog
 
-Every release of coswitch, newest first. The format follows
+contextswitch keeps what each piece of work needs under a name: addresses, passwords, a git email, tool versions.
+Type `coswitch use bakery`, and one terminal has all of the bakery's; `coswitch back` returns.
+[Make your first switch](docs/start.md) installs it, and [updating](docs/update-remove.md#update) is the same line
+again.
+
+Here is every release, newest first. A **context** is such a name with its settings, a **lane** is one part of it
+(your git identity, one tool), and **Here** is the screen that `coswitch` alone opens. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.3.1] - 2026-12-27
+
+A password that coswitch recognises inside an address now shows as dots. It can miss one. The
+[release notes](https://github.com/loosilo/contextswitch/releases/tag/v0.3.1) say what to do if one was seen.
+
+### Security
+
+- A password that coswitch recognises in an address such as `DATABASE_URL` shows as `••••••`, and so do
+  signatures and tokens in the query, the password in `BUNDLE_<HOST>`, and a token before the `@`, unless it
+  could be a plain user name. The rest of the address is still shown, and programs get the value unchanged. Up
+  to 0.3.0 all of it was printed, unless it came from the keychain. A variable named like a secret, such as `AUTH_TOKEN_URL`, is dots only, as before.
+- While you type an address at a prompt, its password is hidden too. Digits at its start show for as long as they
+  could be a port.
+- It goes by how the address is written. A `/`, `?` or `#` in a password, not written as `%2F`, `%3F` or `%23`,
+  can leave part or all of it shown. [The limits](docs/secrets.md#which-part-of-an-address-is-hidden).
+
+### Changed
+
+- `coswitch show --json`, `list --json` and `history --json` have the same dots. A script that needs the value
+  gets it with `coswitch run NAME -- ./script.sh`.
+- The docs are rewritten, with a page for each thing to do, and say that the `github` setting needs `gh` 2.75 or newer.
 
 ## [0.3.0] - 2026-12-27
 
@@ -195,6 +225,7 @@ The first release, for macOS (Intel, Apple silicon) and Linux (x86-64, ARM64), i
 - A context can also set a namespace, language versions, a virtualenv, a git identity, a Docker
   context, variables, keychain secrets and a folder, and ask why before you switch to it.
 
+[0.3.1]: https://github.com/loosilo/contextswitch/releases/tag/v0.3.1
 [0.3.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.3.0
 [0.2.1]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.1
 [0.2.0]: https://github.com/loosilo/contextswitch/releases/tag/v0.2.0

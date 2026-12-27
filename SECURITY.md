@@ -1,5 +1,15 @@
 # Security
 
+contextswitch keeps what each piece of work needs under a name: addresses, passwords, a git email, tool
+versions. Type `coswitch use bakery`, and one terminal has all of the bakery's. So it handles your passwords and
+changes that terminal, and this page says how to report a hole in that, and
+[which files it reads and writes](#what-coswitch-touches). Passwords stay in your system's keychain. If you're
+new here, [start with a first switch](docs/start.md).
+
+Four words come back below. A **context** is such a name with its settings. A **lane** is one part of it, such as
+your git identity or one tool. **Here** is the screen that `coswitch` alone opens. And `coswitch discover` writes
+contexts for you from the AWS accounts you can sign in to.
+
 ## Report a vulnerability
 
 Report it privately through
@@ -77,12 +87,15 @@ coswitch never writes:
 - the value of a keychain secret to a file: the config names the keychain item
 
 History and output show `••••••` for values from the keychain, for settings named like a secret (`API_TOKEN`,
-`DB_PASSWORD`) or that set a variable named like one, and for any setting that refers to one of these with `${...}`. A setting that is only a
-reference shows that reference; any other is masked whole. An error from your own plugin or another program can
-repeat a value: coswitch masks it there too, but not one of one to three characters. A secret typed in a flag
+`DB_PASSWORD`) or that set a variable named like one, and for any setting that refers to one of these with `${...}`. Of those, a setting that is only a
+reference, such as `${env.API_TOKEN}`, shows the reference when it can be filled in without the keychain; any
+other is masked whole. An error from your own plugin or another program can repeat a value: coswitch masks it there too, and
+the password of an address where it stands as a word of its own, but not one of one to three characters. A secret typed in a flag
 is not masked: the error that refuses the flag can repeat it, and a `--reason` is kept as typed in
-`COSWITCH_STATE` and `~/.local/state/coswitch/history.jsonl`, which `coswitch history` prints. Any other setting
-is shown as written, so a password in a `DATABASE_URL` that refers to no secret is not masked:
+`COSWITCH_STATE` and `~/.local/state/coswitch/history.jsonl`, which `coswitch history` prints. In any other
+value, the password, token or signature of an address is masked and the rest is shown
+([what is hidden](docs/secrets.md#what-is-hidden) says what counts). The value is still plain text in the
+config file, and in `history.jsonl` when you gave it to `set`, `use` or `take`;
 `coswitch secret set DATABASE_URL` puts it in the keychain.
 
 A value under `env:` is different: it is stored in the config as written, including one you change with

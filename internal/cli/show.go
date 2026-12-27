@@ -115,9 +115,9 @@ func (a *app) printRows(p *plan) {
 		}
 		switch {
 		case r.From != "":
-			notes = append(notes, "from "+r.From+", saved: "+a.word(r.Key, r.Saved, p.saved))
+			notes = append(notes, "from "+r.From+", saved: "+beside(a.word(r.Key, r.Saved, p.saved), r.Value))
 		case r.Changed:
-			notes = append(notes, "changed here, saved: "+a.word(r.Key, r.Saved, p.saved))
+			notes = append(notes, "changed here, saved: "+beside(a.word(r.Key, r.Saved, p.saved), r.Value))
 		}
 		cols = append(cols, [2]string{left, strings.Join(notes, ", ")})
 	}
@@ -199,12 +199,12 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		fmt.Fprintln(a.stderr, "\nVariables coswitch sets here:")
 		var rows [][2]string
 		for _, v := range a.varsHere(p) {
-			line := v.Name + "=" + mask
+			var line string
 			switch {
 			case v.Value == nil:
 				line = v.Name + " unset"
-			case !v.Secret:
-				line = v.Name + "=" + a.shortValue(*v.Value)
+			default:
+				line = v.Name + "=" + a.said(v.Name, *v.Value, v.Secret)
 			}
 			rows = append(rows, [2]string{line, a.source(p, v.From)})
 		}
@@ -307,7 +307,14 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 			if c.Internal {
 				continue
 			}
-			v := map[string]any{"name": c.Name, "from": c.From, "value": shownPath(c.New, c.Hidden), "was": shownPath(c.Old, c.Hidden)}
+			hidden := func(value *string) *string {
+				if value = shownPath(value, c.Hidden); value == nil {
+					return nil
+				}
+				shown := plugins.HidePasswords(c.Name, *value)
+				return &shown
+			}
+			v := map[string]any{"name": c.Name, "from": c.From, "value": hidden(c.New), "was": hidden(c.Old)}
 			if sensitiveVar(c.Name, c.Secret) {
 				v["value"], v["was"] = mask, mask
 			}

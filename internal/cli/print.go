@@ -146,6 +146,7 @@ func sameAs(shown []terminal.Change, c terminal.Change) int {
 	for i, s := range shown {
 		if c.From != "" && s.From == c.From && s.Name != "PATH" && c.Name != "PATH" &&
 			sensitiveVar(s.Name, s.Secret) == sensitiveVar(c.Name, c.Secret) &&
+			(c.New == nil || plugins.HidePasswords(s.Name, *c.New) == plugins.HidePasswords(c.Name, *c.New)) &&
 			same(s.Old, c.Old) && same(s.New, c.New) {
 			return i
 		}
@@ -171,19 +172,14 @@ func (a *app) changeLine(c terminal.Change, name string) string {
 		}
 		return a.paint("33", "~") + " PATH " + strings.Join(parts, " ")
 	}
-	show := func(v *string) string {
-		if sensitiveVar(c.Name, c.Secret) {
-			return mask
-		}
-		return a.shortValue(*v)
-	}
+	show := func(v *string) string { return a.said(c.Name, *v, c.Secret) }
 	switch {
 	case c.New == nil:
 		return a.paint("31", "-") + " " + name + " (was " + show(c.Old) + ")"
 	case c.Old == nil:
 		return a.paint("32", "+") + " " + name + "=" + show(c.New)
 	}
-	return a.paint("33", "~") + " " + name + "=" + show(c.New) + " (was " + show(c.Old) + ")"
+	return a.paint("33", "~") + " " + name + "=" + show(c.New) + " (was " + beside(show(c.Old), show(c.New)) + ")"
 }
 
 // source says which setting set a variable: "aws.profile", or "env.X = ${kubernetes.namespace}".
@@ -265,6 +261,7 @@ func (a *app) columns(rows [][2]string) {
 }
 
 func (a *app) reportLine(s string) {
+	s = plugins.HideInText(s) // before it is broken: half a password is not told from a path
 	if a.width > 0 {
 		s = ansi.Hardwrap(s, a.width, true)
 	}

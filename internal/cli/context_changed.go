@@ -25,6 +25,8 @@ type contextChange struct {
 	now  string // what the context says now, as coswitch may show it; "" when it no longer sets it
 	note string // "context now says sunday"
 	gone bool   // the context no longer sets it
+	// hadWhole is what had is a part of, never printed; "" when had is all of it.
+	hadWhole string
 }
 
 // folderKey stands for a context's folder among its settings.
@@ -134,7 +136,7 @@ func (a *app) contextChanges(p *plan) map[string]contextChange {
 			continue
 		}
 		n := contextChange{now: a.saysNow(p, key)}
-		n.had, n.role = a.hasFor(p, key)
+		n.had, n.role, n.hadWhole = a.hasFor(p, key)
 		switch {
 		case keychain:
 			n.note = "keychain now has another"
@@ -142,6 +144,8 @@ func (a *app) contextChanges(p *plan) map[string]contextChange {
 			n.note = "context now has another"
 		case n.now == mask:
 			n.note = "context now sets it"
+		case beside(n.had, n.now) == sameButHidden:
+			n.note = "context now has another"
 		default:
 			n.note = "context now says " + n.now
 		}
@@ -188,7 +192,7 @@ func (a *app) noLongerSet(p *plan, out map[string]contextChange) {
 			}
 		}
 		n := contextChange{gone: true, note: "context no longer sets it"}
-		n.had, n.role = a.hasFor(p, key)
+		n.had, n.role, n.hadWhole = a.hasFor(p, key)
 		out[key] = n
 	}
 }
@@ -209,11 +213,12 @@ func (a *app) saysNow(p *plan, key string) string {
 	case value == "":
 		return a.word(key, value, p.raw)
 	}
-	return a.shortValue(value)
+	return plugins.HidePasswords(key, a.shortValue(value))
 }
 
 // hasFor is what this terminal has for key: the variable where one can be read, else what it was given.
-func (a *app) hasFor(p *plan, key string) (value, role string) {
+// whole is that value when only a part of it may be shown.
+func (a *app) hasFor(p *plan, key string) (value, role, whole string) {
 	plugin, name, _ := strings.Cut(key, ".")
 	g := a.state.Given[key]
 	secret := g.Hashed || p.sensitive(key)
@@ -225,20 +230,27 @@ func (a *app) hasFor(p *plan, key string) (value, role string) {
 		value = reader.Now(a.lookup, name)
 		secret = secret || a.reg.LooksSecret(key)
 	case g.Hashed:
-		return mask, ""
+		return mask, "", ""
 	// An earlier coswitch kept the directory it put on PATH, not the value that chose it.
 	case a.state.Given == nil && len(a.state.Path) > 0 && slices.ContainsFunc(p.effect.Path, func(d plugins.Dir) bool { return d.From == key }):
-		return "an earlier one", ""
+		return "an earlier one", "", ""
 	default:
 		value = g.Value
 	}
 	switch {
 	case value != "" && secret:
-		return mask, ""
+		return mask, "", ""
 	case key == "aws.profile" && value != "":
-		return a.awsShown(value)
+		value, role = a.awsShown(value)
+		return value, role, ""
 	}
-	return a.shortValue(value), ""
+	of := key
+	if plugin == "env" || plugin == "secrets" {
+		of = name
+	}
+	whole = a.shortValue(value)
+	value = plugins.HidePasswords(of, whole)
+	return value, "", partly(value, whole)
 }
 
 // terminalSettings are the settings this terminal has for frame f, as they are written: the frame's, but for

@@ -403,6 +403,7 @@ func (d *editData) Save(draft ui.EditDraft) error {
 		fmt.Fprintln(a.stderr, a.fit("Stored "+name+" with ${...} filled in, so a later change to what it uses does not reach it."))
 	}
 	a.cfg = next // who owns a password is read from what was just saved
+	seeContexts(next)
 	made.typed = nil
 	d.waits = made.sayFormNeeds(after, lines, unfilled)
 	a.pruneChangedSecrets(old, next.Contexts)

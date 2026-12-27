@@ -149,7 +149,7 @@ func (in *Input) secret(key string) bool { return in != nil && in.Secret != nil 
 // Shown is a setting as an error, a note or a question may say it.
 func (in *Input) Shown(key string) string {
 	if v := in.Settings[key]; v == "" || !in.secret(key) {
-		return v
+		return HidePasswords(key, v)
 	}
 	return Mask
 }

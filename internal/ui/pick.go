@@ -20,9 +20,10 @@ type Item struct {
 const rows = 12
 
 // Pick lets the person choose one item, filtering as they type. With custom, what they typed can
-// be chosen even when it matches nothing; a secret one is not drawn. It returns "" when they cancel.
-func Pick(title string, items []Item, custom, secret bool) (string, error) {
-	m := &picker{title: title, items: items, custom: custom, secret: secret}
+// be chosen even when it matches nothing; a secret one is not drawn. name is the setting asked for.
+// It returns "" when they cancel.
+func Pick(title, name string, items []Item, custom, secret bool) (string, error) {
+	m := &picker{title: title, name: name, items: items, custom: custom, secret: secret}
 	m.refilter()
 	if _, err := tea.NewProgram(alone{m}, tea.WithOutput(os.Stderr)).Run(); err != nil {
 		return "", err
@@ -52,6 +53,7 @@ func PickMany(title string, items []Item, ticked []bool) ([]int, error) {
 
 type picker struct {
 	title         string
+	name          string // the setting that is asked for: some values only its name can tell to hide
 	items         []Item
 	custom, multi bool
 	secret        bool // what is typed is not drawn
@@ -82,9 +84,9 @@ func (a alone) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 func (a alone) View() tea.View {
 	if a.p.finished {
-		return tea.NewView("")
+		return view("")
 	}
-	return tea.NewView(a.p.render())
+	return view(a.p.render())
 }
 
 func (m *picker) refilter() {
@@ -178,7 +180,7 @@ func (m *picker) typed() string {
 	if m.secret && m.filter != "" {
 		return plugins.Mask
 	}
-	return m.filter
+	return plugins.HideTyped(m.name, m.filter)
 }
 
 func (m *picker) render() string {
@@ -197,7 +199,7 @@ func (m *picker) render() string {
 	}
 	width := 0
 	for _, i := range m.shown {
-		width = max(width, len(m.items[i].Value))
+		width = max(width, len(plugins.HidePasswords(m.name, m.items[i].Value)))
 	}
 	for row := m.top; row < min(m.top+rows, m.options()); row++ {
 		mark := "  "
@@ -216,8 +218,8 @@ func (m *picker) render() string {
 				box = "[x] "
 			}
 		}
-		row := fmt.Sprintf("%s%s%-*s  ", mark, box, width, it.Value)
-		note := it.Note
+		row := fmt.Sprintf("%s%s%-*s  ", mark, box, width, plugins.HidePasswords(m.name, it.Value))
+		note := plugins.HideInText(it.Note)
 		if m.width > 0 { // the end of a note matters least: cut it there
 			note = ansi.Truncate(note, max(m.width-ansi.StringWidth(row), 0), "…")
 		}

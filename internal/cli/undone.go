@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"os"
 	"slices"
 	"strings"
@@ -114,15 +115,20 @@ func (a *app) saidByLane(r *hereReport, p *plan, c terminal.Change, key string) 
 		}
 	case !secret && l.Was != mask && l.Value != mask:
 		if old, told := a.terminalHad(key, c); told {
-			if l.Was = a.shortValue(old); l.Was == l.Value {
+			whole := a.shortValue(old)
+			if whole == cmp.Or(l.Whole, l.Value) {
 				l.Was = ""
+			} else {
+				l.Was = beside(plugins.HidePasswords(c.Name, whole), l.Value)
 			}
 		}
 	}
 	// A plugin of the person's and a secret are not asked what they would have, so a value that was
 	// there before coswitch is read from what comes back.
 	if _, theirs := a.reg.Get(plugin).(*plugins.External); (theirs || plugin == "secrets") && l.Value == "" && c.New != nil && !secret {
-		l.Value = a.shortValue(*c.New)
+		whole := a.shortValue(*c.New)
+		l.Value = plugins.HidePasswords(c.Name, whole)
+		l.Whole = partly(l.Value, whole)
 	}
 	return true
 }

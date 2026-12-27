@@ -632,7 +632,7 @@ class BoxTest(unittest.TestCase):
                 self.assertEqual(self.contents(), {**dict.fromkeys(before, ""), **empty}, after.text())
 
     def test_rollback_to_0_2_1_loads_the_function_with_prompt_setup(self):
-        self.assertIn(ROLLBACK, (ROOT / "docs/troubleshooting.md").read_text())
+        self.assertIn(ROLLBACK, (ROOT / "docs/update-remove.md").read_text())
         for shell in ["zsh", "bash"]:
             with self.subTest(shell):
                 self.setUp()

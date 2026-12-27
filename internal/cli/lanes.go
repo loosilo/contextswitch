@@ -32,7 +32,12 @@ func (a *app) laneMove(title, lane string, before, after config.Settings) []stri
 	if lane == terminal.Variables {
 		return []string{title}
 	}
-	lines := []string{title, "  " + a.laneValue(lane, before) + " → " + a.laneValue(lane, after)}
+	was := a.laneValue(lane, before)
+	now := a.laneValue(lane, after)
+	if !maps.Equal(before, after) {
+		now = beside(now, was)
+	}
+	lines := []string{title, "  " + was + " → " + now}
 	var gone []string
 	for _, k := range sortedKeys(before) {
 		if terminal.LaneOfSetting(k) == lane && k != a.leading(lane) && !namespaceKey(k) && before[k] != "" && after[k] == "" {

@@ -328,6 +328,7 @@ func (a *app) set(set map[string]string, order []string) error {
 			header = append(header, fmt.Sprintf("%s is already %s in this terminal.", name, shown))
 			continue
 		}
+		shownOld = beside(shownOld, shown)
 		if !a.reg.Same(k, v, before) {
 			next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
 		}
@@ -552,6 +553,7 @@ switch keeps the changes made here.`,
 
 // backLine is what reset prints for each lane and setting it puts back.
 func backLine(what, now, context, was string) string {
+	was = beside(was, now)
 	if context == "" {
 		return fmt.Sprintf("%s is back to %s (was %s).", what, now, was)
 	}
@@ -720,7 +722,7 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		if isNew {
 			lines = append(lines, fmt.Sprintf("  %s: %s", a.reg.Said(k), v))
 		} else {
-			lines = append(lines, fmt.Sprintf("  %s: %s → %s", a.reg.Said(k), was, v))
+			lines = append(lines, fmt.Sprintf("  %s: %s → %s", a.reg.Said(k), was, beside(v, was)))
 		}
 		if name := a.plainSecret(k, raw); name != "" {
 			lines = append(lines, "  "+plainNote(a.reg.Said(k), name))
@@ -734,7 +736,7 @@ func (a *app) save(args []string, dryRun, yes bool) error {
 		if was := a.word(nsKey, a.shown(saved, nsKey), saved); isNew {
 			lines = append(lines, fmt.Sprintf("  %s: %s", nsKey, shown))
 		} else {
-			lines = append(lines, fmt.Sprintf("  %s: %s → %s", nsKey, was, shown))
+			lines = append(lines, fmt.Sprintf("  %s: %s → %s", nsKey, was, beside(shown, was)))
 		}
 	}
 	// A lane taken from a context that asks why must not become a way round it.
@@ -972,7 +974,7 @@ func (a *app) pickValue(key string) (string, error) {
 	if err != nil {
 		return "", a.scrub(p, err)
 	}
-	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw)+")", items, true, a.reg.LooksSecret(full))
+	return ui.Pick(full+" in this terminal (now: "+a.word(full, a.shown(p.raw, full), p.raw)+")", full, items, true, a.reg.LooksSecret(full))
 }
 
 func (a *app) choices(full string, in *plugins.Input) ([]ui.Item, error) {

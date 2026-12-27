@@ -133,8 +133,8 @@ your contexts.
 
 Changing folders never switches anything. If you want that, use direnv, mise or Guise.
 
-It doesn't stand between you and a command. You can have it [ask before a switch](everyday.md#production),
-but a command that names an account or cluster, like `aws --profile live`, still goes there.
+[Hold](everyday.md#hold) can ask before a command runs with another context's settings. It starts off.
+A command's own flags still apply, so `aws --profile live` selects that profile.
 
 It doesn't check that your settings belong together. You can change just one, so you can also end up with
 one client's Git address and another client's server.

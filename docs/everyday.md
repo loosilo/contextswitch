@@ -121,6 +121,58 @@ $ coswitch list
 
 [Every command](commands.md) has the rest.
 
+<a id="hold"></a>
+
+## Before a commit goes out with the wrong email
+
+You open a client's folder in a terminal you were using for another job. You type `git commit`, and only
+then remember which email that client's history carries. With hold on, the line does not run yet. In its
+place you see what it would have used:
+
+```text
+  Not run yet. This folder belongs to bikes, but this terminal has not been switched.
+
+  The commit would be from:
+    1    noor@lindgren-bikes.example   switch to bikes, then run it
+    r    noor@haddadweb.example        run it without switching
+    esc  don't run it
+```
+
+Press `1`. The terminal switches to `bikes` and the commit is made with the client's address. A deploy about
+to use another project's settings is held the same way, and so is a script about to read the wrong data.
+
+Turn it on once, in zsh or Bash:
+
+```sh
+coswitch hold on
+```
+
+It goes by folders, so give each context its `folder:` in [your contexts file](projects.md). On the right
+context it says nothing.
+
+| Press | What happens |
+| --- | --- |
+| a number | this terminal switches to that context, then the line runs. If the switch fails or you cancel it, the line does not run |
+| `r` | the line runs as it is, and this terminal stops asking about these settings in this folder. A commit's email is still asked about once |
+| Esc or Ctrl-C | the line does not run. zsh leaves it for you to edit; in Bash the up arrow brings it back |
+
+Enter is not an answer, and neither is anything you typed before the question appeared.
+
+`coswitch hold off` stops it in every open terminal. If a terminal was open when you updated, `hold on`
+prints the one line that starts it there.
+
+What it does not catch:
+
+- It reads what you type. A commit from your editor's button, what a script or an AI agent runs, and
+  `coswitch run` go ahead.
+- Of git it asks about what makes a commit or an annotated tag. `git push` goes ahead.
+- It goes by the folder the line runs in. `python3 ~/thesis/summary.py` typed at home goes ahead.
+- In Bash, commands in brackets, such as `(cd site && ./deploy)`, go ahead. So do `cd site && ./deploy` and
+  `git -C site commit` typed outside every named folder: go into the folder on a line of its own.
+- If staging and live share a folder, being on either counts as right.
+- For `make`, `npm` and others that read more files than the line names, the setting shown may not be the one
+  they use. A command's own flags still apply, so look at those too.
+
 <a id="when-a-context-changes-under-you"></a>
 
 ## When the context has changed since

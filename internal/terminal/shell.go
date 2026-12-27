@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	_ "embed"
 	"fmt"
 	"strings"
 )
@@ -28,9 +29,9 @@ func Quote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + 
 func Init(shell string) (string, error) {
 	switch shell {
 	case "zsh":
-		return fmt.Sprintf(wrapper, "zsh") + zshHook, nil
+		return fmt.Sprintf(wrapper, "zsh") + zshHook + holdCommon + holdZsh, nil
 	case "bash":
-		return fmt.Sprintf(wrapper, "bash") + bashHook, nil
+		return fmt.Sprintf(wrapper, "bash") + bashHook + holdCommon + holdBash, nil
 	}
 	return "", fmt.Errorf("coswitch works with zsh and bash, not %q", shell)
 }
@@ -60,8 +61,13 @@ esac
 const wrapper = `coswitch() {
   local __cs_code __cs_rc __cs_trace=
   case $- in *x*) __cs_trace=1; set +x ;; esac
-  { __cs_code="$(COSWITCH_SHELL=%s COSWITCH_PID=$$ command coswitch "$@" 3>&1 1>&4 4>&-)"; __cs_rc=$?; } 4>&1
-  [ -n "$__cs_code" ] && eval "$__cs_code"
+  { __cs_code="$(COSWITCH_SHELL=%s COSWITCH_PID=$$ COSWITCH_HOLD_SHELL=${_coswitch_hold_loaded-} command coswitch "$@" 3>&1 1>&4 4>&-)"; __cs_rc=$?; } 4>&1
+  if [ -n "$__cs_code" ]; then
+    case "${1-} ${2-}" in
+      'hold switch') eval "$__cs_code" || __cs_rc=1 ;;
+      *) eval "$__cs_code" ;;
+    esac
+  fi
   [ -n "$__cs_trace" ] && set -x
   return $__cs_rc
 }
@@ -80,5 +86,16 @@ const bashHook = `_coswitch_expire() {
     coswitch back --expired || :
   fi
 }
-case ";${PROMPT_COMMAND:-};" in *";_coswitch_expire;"*) ;; *) PROMPT_COMMAND="_coswitch_expire${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac
+if [ -z "${_coswitch_hold_loaded-}" ]; then
+  case ";${PROMPT_COMMAND:-};" in *";_coswitch_expire;"*) ;; *) PROMPT_COMMAND="_coswitch_expire${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac
+fi
 `
+
+//go:embed hold.sh
+var holdCommon string
+
+//go:embed hold.zsh
+var holdZsh string
+
+//go:embed hold.bash
+var holdBash string

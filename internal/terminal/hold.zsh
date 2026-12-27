@@ -1,0 +1,93 @@
+_coswitch_hold_input() {
+  if [[ $1 == ask ]]; then
+    printf '%s\0' "$_coswitch_hold_line"
+    (( ${#aliases} )) && printf '%s\0%s\0' "${(@kv)aliases}"
+  fi
+}
+
+# The probe writes its process number, then its answer up to a NUL. It has two seconds for all of it,
+# however much it writes on the way.
+_coswitch_hold_zsh_receive() {
+  local chunk data='' nl=$'\n' code=0 pid
+  float end='EPOCHREALTIME + 2' left
+  while [[ $data != *$'\0' ]]; do
+    (( (left = end - EPOCHREALTIME) > 0 )) || { code=4; break }
+    chunk=''
+    sysread -t $left chunk 2>/dev/null || { code=$?; break }
+    data+=$chunk
+  done
+  if [[ $data != *$nl*$'\0' ]]; then
+    pid=${data%%$nl*}
+    # 5 is the end of what it had to say: it has gone already.
+    (( code == 5 )) || [[ $pid != <1-> ]] || _coswitch_hold_stop_probe $pid
+    return 1
+  fi
+  _coswitch_hold_packet=${${data#*$nl}%$'\0'}
+}
+
+_coswitch_hold_query() {
+  _coswitch_hold_zsh_receive < <(
+    print -r -- "$sysparams[pid]"
+    COSWITCH_HOLD_SHELL=1 COSWITCH_HOLD_PROBE=1 COSWITCH_PID=$$ exec coswitch hold "$@" \
+      < <(_coswitch_hold_input "$1") 2>/dev/null
+  )
+}
+
+# Whether the line in the editor is to be held, and the question if it is. It says no by setting
+# _coswitch_hold_refused; whatever goes wrong in here, the line runs.
+_coswitch_hold_zsh_check() {
+  local autocd=''
+  [[ -o autocd ]] && autocd=1
+  emulate -L zsh
+  unsetopt xtrace
+  setopt extendedglob
+  # A command typed over several lines is judged whole, as far as it has got.
+  local _coswitch_hold_line=$BUFFER _coswitch_hold_packet=''
+  [[ $CONTEXT != cont ]] || _coswitch_hold_line=$PREBUFFER$BUFFER
+  local _coswitch_hold_key _coswitch_hold_revision _coswitch_hold_text mode=plain lead dir
+  local -a _coswitch_hold_choices
+  [[ -n $BUFFER && ($CONTEXT == start || $CONTEXT == cont) ]] && _coswitch_hold_locate 1 || return 0
+  # With autocd the name of a folder, alone on the line, only goes there.
+  if [[ -n $autocd && $_coswitch_hold_line != *[[:space:]\;\|\&\<\>\(\)]* ]] &&
+     (( ! $+commands[$_coswitch_hold_line] && ! $+functions[$_coswitch_hold_line] &&
+        ! $+builtins[$_coswitch_hold_line] && ! $+aliases[$_coswitch_hold_line] )); then
+    for dir in '' $cdpath; do
+      [[ ! -d ${dir:+$dir/}${~_coswitch_hold_line} ]] || return 0
+    done
+  fi
+  if [[ $_coswitch_hold_where != wrong ]]; then
+    local first=${_coswitch_hold_line##[[:space:]]#} moves=
+    lead=${first%%[[:space:];\|\&]*}
+    local opened=${aliases[${lead:-_}]-}
+    # Route explicit directory changes to the judge even when we are in the right place.
+    case "${opened:+$opened }$first" in
+      ((cd|pushd)[[:space:]]*('&&'|';')*|(git|/bin/git|/usr/bin/git)[[:space:]]*-C[[:space:]]*) moves=1 ;;
+    esac
+    if [[ -z $moves ]] &&
+       [[ $_coswitch_hold_where == right || $_coswitch_hold_known != true ||
+          "$_coswitch_hold_line $opened" != (*git*|*commit*) ]]; then
+      return 0
+    fi
+  fi
+  [[ -z ${NO_COLOR-} && ${TERM-} != dumb ]] && mode=color
+  if _coswitch_hold_query ask zsh "${COLUMNS:-80}" "$mode" "${_coswitch_hold_quiet[@]}" &&
+     _coswitch_hold_decode && _coswitch_hold_enabled; then
+    zle -I
+    _coswitch_hold_answer_line || _coswitch_hold_refused=1
+    zle reset-prompt
+  fi
+}
+
+_coswitch_hold_zsh_enter() {
+  local _coswitch_hold_refused=''
+  { _coswitch_hold_zsh_check } always { TRY_BLOCK_ERROR=0 }
+  [[ -n $_coswitch_hold_refused ]] || zle _coswitch_hold_accept
+}
+
+if [[ -o interactive && -t 0 && -z ${in_coswitch_plugin-}${in_coswitch_run-} ]] &&
+   zmodload zsh/parameter zsh/system zsh/datetime && (( ! $+widgets[_coswitch_hold_accept] )); then
+  typeset -ga _coswitch_hold_folders _coswitch_hold_contexts _coswitch_hold_quiet
+  zle -A accept-line _coswitch_hold_accept
+  zle -N accept-line _coswitch_hold_zsh_enter
+  _coswitch_hold_loaded=1
+fi

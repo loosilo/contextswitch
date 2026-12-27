@@ -138,6 +138,12 @@ jobs:
         run: |
           bash .github/scripts/retry sudo apt-get -o APT::Update::Error-Mode=any update
           bash .github/scripts/retry sudo apt-get install -y zsh
+      # start.sh and Floci would each try a pull once, so the images are pulled here first. Floci runs its
+      # clusters from rancher/k3s:latest and pulls nothing it already has.
+      - name: Pull the Floci and k3s images
+        run: |
+          bash .github/scripts/retry docker pull -q "$(grep -oE 'floci/floci:[0-9.]+' e2e/floci/setup.sh)"
+          bash .github/scripts/retry docker pull -q rancher/k3s:latest
       # Floci needs Docker, so the end-to-end tests that need AWS run on Linux only.
       - run: e2e/floci/start.sh
       # The scripts that start Floci clusters take 20 to 80 s each, so the whole suite runs from one to four

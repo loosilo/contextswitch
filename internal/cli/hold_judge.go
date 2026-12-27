@@ -91,7 +91,7 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 			} else {
 				a.holdSettings(&message, command, names, dir, line)
 			}
-			if len(message.Rows) > 0 {
+			if len(message.Rows)+len(message.Cannot) > 0 {
 				return &heldLine{key, message}
 			}
 		}
@@ -131,14 +131,54 @@ type holdPlan struct {
 
 // planHold works out a switch without doing any of it: Enter must not run a person's plugin or open
 // the keychain, either of which may ask for something. What those give is compared as written.
-func (a *app) planHold(name string) (holdPlan, bool) {
+func (a *app) planHold(name string) (holdPlan, error) {
 	p, err := a.planQuiet(terminal.Frame{Context: name})
 	if err != nil {
-		return holdPlan{}, false
+		return holdPlan{}, err
 	}
 	changes := a.state.Copy().Apply(p.vars(), p.dirs(), a.lookup)
-	return holdPlan{p, changes}, true
+	return holdPlan{p, changes}, nil
 }
+
+// holdCannot is what the question says of a context that switching to would fail: its name and the
+// first line of the error `use` would give.
+func holdCannot(name string, err error) hold.Cannot {
+	why, _, _ := strings.Cut(strings.TrimPrefix(err.Error(), name+": "), "\n")
+	return hold.Cannot{Name: name, Why: plugins.HideInText(why), Use: "coswitch use " + shellWord(name)}
+}
+
+// holdDiffers says whether a context has a setting the terminal lacks, as written. It is all there is to
+// go by for one that cannot be planned. Who commits is judged by the address, not here.
+func (a *app) holdDiffers(name string) bool {
+	_, raw, err := a.cfg.Resolve(name)
+	if err != nil {
+		return false
+	}
+	cur := a.rawSettings(a.state.Frame)
+	for key, value := range raw {
+		if key != "git.email" && key != "git.name" && key != "git.signing_key" && cur[key] != value {
+			return true
+		}
+	}
+	return false
+}
+
+// holdEmail is the address a context names for commits, as far as it can be read without planning a
+// switch: "" when it names none, or one that is secret or cannot be filled in.
+func (a *app) holdEmail(name string) string {
+	c, raw, err := a.cfg.Resolve(name)
+	if err != nil || raw["git.email"] == "" || a.sensitive(raw, "git.email") {
+		return ""
+	}
+	in, err := a.resolveSettings(terminal.Frame{Context: c.Name}, raw, a.state.BaseLookup(a.lookup), true)
+	if err != nil {
+		return ""
+	}
+	return in.Settings["git.email"]
+}
+
+// holdMostCannot is how many broken contexts of one folder the question explains.
+const holdMostCannot = 3
 
 type holdSetting struct {
 	name, variable, now string
@@ -153,8 +193,11 @@ func (a *app) holdSettings(m *hold.Message, command hold.Command, names []string
 	var order []string
 	var rows []hold.Row
 	for _, name := range names {
-		p, ok := a.planHold(name)
-		if !ok {
+		p, err := a.planHold(name)
+		if err != nil {
+			if a.holdDiffers(name) && len(m.Cannot) < holdMostCannot {
+				m.Cannot = append(m.Cannot, holdCannot(name, err))
+			}
 			continue
 		}
 		changes := a.holdSettingChanges(p, command)
@@ -181,6 +224,9 @@ func (a *app) holdSettings(m *hold.Message, command hold.Command, names []string
 		}
 	}
 	if len(order) == 0 {
+		if len(m.Cannot) > 0 {
+			m.Names = names
+		}
 		return
 	}
 	tool := filepath.Base(command.Words[0])

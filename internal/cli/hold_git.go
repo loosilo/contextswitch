@@ -115,15 +115,8 @@ func (a *app) holdCommit(ctx context.Context, m *hold.Message, command hold.Comm
 			if !holdField(name) {
 				continue
 			}
-			c, raw, err := a.cfg.Resolve(name)
-			if err != nil || raw["git.email"] == "" {
-				continue
-			}
-			in, err := a.resolveSettings(terminal.Frame{Context: c.Name}, raw, a.state.BaseLookup(a.lookup), true)
-			if err == nil && !a.sensitive(raw, "git.email") {
-				if address := in.Settings["git.email"]; address != "" {
-					known[address], addresses[name] = true, address
-				}
+			if address := a.holdEmail(name); address != "" {
+				known[address], addresses[name] = true, address
 			}
 		}
 		address, count, of, ok := hold.Outvoted(strings.Split(out, "\n"), now, known)
@@ -144,8 +137,18 @@ func (a *app) holdCommit(ctx context.Context, m *hold.Message, command hold.Comm
 		if ctx.Err() != nil {
 			return
 		}
-		p, ok := a.planHold(name)
-		if !ok {
+		p, err := a.planHold(name)
+		if err != nil {
+			_, raw, unresolved := a.cfg.Resolve(name)
+			if unresolved != nil || raw["git.email"] == "" {
+				continue // it names no address, so it has no say about this commit
+			}
+			if a.holdEmail(name) == now {
+				return
+			}
+			if len(m.Cannot) < holdMostCannot {
+				m.Cannot = append(m.Cannot, holdCannot(name, err))
+			}
 			continue
 		}
 		next, ok := holdGitAddress(ctx, dir, command, p.changes)

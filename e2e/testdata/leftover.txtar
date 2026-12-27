@@ -1,0 +1,113 @@
+# A variable set outside coswitch stays when the context switched to does not set it. When another
+# context does, `use`, `back` and `show` name it, so that it is not taken for the new context's.
+# Nothing is unset. With nothing of the kind, not a line is added.
+
+# Somebody pasted their old line, then switched to the other customer.
+terminal zsh pasted.sh
+stdout '^! Still set, not by coswitch: LABELS_TRAY=2 \(bikehire sets it, museum doesn''t\)$'
+stdout -count=2 '^! '
+stdout '^== museum 2$'
+stdout '(?s)== show\n.*\n! Still set, not by coswitch: LABELS_TRAY=2 \(bikehire sets it, museum doesn''t\)\n'
+
+# A tool of one's own, a git email and a variable another context keeps in the keychain count too. A
+# value named like a secret or kept as one, and a password in an address, stay dots.
+terminal zsh hidden.sh
+stdout '^! Still set, not by coswitch: GIT_AUTHOR_EMAIL=old@bikehire\.example, HEROKU_APP=bikehire-app, MAIL_TOKEN=•••••• and 2 more \(bikehire and reports set them, museum doesn''t\)$'
+stdout '^! Still set, not by coswitch: SHOP_DB=postgres://app:••••••@db\.example/shop \(bikehire sets it, museum doesn''t\)$'
+# `show` names every one.
+stdout '^! Still set, not by coswitch: GIT_AUTHOR_EMAIL=.*, HEROKU_APP=bikehire-app, MAIL_TOKEN=••••••, REPORTS_DB=•••••• and SHOP_DB=postgres://app:••••••@db\.example/shop '
+! stdout 'zz-'
+
+# Going back names them too.
+terminal bash back.sh
+stdout '^Back to museum \(was bikehire\)\.\n(  .*\n)+! Still set, not by coswitch: LABELS_TRAY=2 \(bikehire sets it, museum doesn''t\)$'
+
+# Two contexts share the leftover: both are named. Past two, they are counted.
+terminal zsh many.sh
+stdout '^! Still set, not by coswitch: LABELS_TRAY=9 \(bikehire and 2 more set it, museum doesn''t\)$'
+
+# Nothing left over, or only what no context sets, or an empty one: nothing is added.
+terminal zsh clean.sh
+! stdout '^!'
+! stdout 'not by coswitch'
+
+# What coswitch itself put there is not from outside, also when the context has stopped setting it since.
+terminal zsh edited.sh
+! stdout 'not by coswitch'
+stdout 'context no longer sets it'
+
+-- pasted.sh --
+set -e
+export LABELS_ACCOUNT=bikehire LABELS_TRAY=2
+coswitch use museum
+echo "== $LABELS_ACCOUNT $LABELS_TRAY"
+echo '== show'
+coswitch show
+
+-- hidden.sh --
+set -e
+export MAIL_TOKEN=zz-mail REPORTS_DB=zz-reports GIT_AUTHOR_EMAIL=old@bikehire.example HEROKU_APP=bikehire-app
+export SHOP_DB=postgres://app:zz-password@db.example/shop
+coswitch use museum
+coswitch show
+unset MAIL_TOKEN REPORTS_DB GIT_AUTHOR_EMAIL HEROKU_APP
+coswitch use museum
+
+-- back.sh --
+set -e
+export LABELS_TRAY=2
+coswitch use museum >/dev/null 2>&1
+coswitch use bikehire >/dev/null 2>&1
+coswitch back
+
+-- many.sh --
+set -e
+cp ~/.config/coswitch/many.yaml ~/.config/coswitch/config.yaml
+export LABELS_TRAY=9
+coswitch use museum
+
+-- edited.sh --
+set -e
+cp ~/.config/coswitch/first.yaml ~/.config/coswitch/config.yaml
+coswitch use school >/dev/null 2>&1
+cp ~/.config/coswitch/edited.yaml ~/.config/coswitch/config.yaml
+coswitch show
+
+-- home/.config/coswitch/first.yaml --
+contexts:
+  school: {LABELS_ACCOUNT: school, LABELS_TRAY: 4}
+  recipes: {LABELS_TRAY: 3}
+-- home/.config/coswitch/edited.yaml --
+contexts:
+  school: {LABELS_ACCOUNT: school}
+  recipes: {LABELS_TRAY: 3}
+-- clean.sh --
+set -e
+export UNRELATED=1 LABELS_TRAY=
+coswitch use museum
+coswitch use bikehire
+coswitch back
+coswitch show
+
+-- home/.config/coswitch/plugins/heroku.yaml --
+sets: HEROKU_APP
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bikehire:
+    git: wen@bikehire.example
+    heroku: bikehire-app
+    LABELS_ACCOUNT: bikehire
+    LABELS_TRAY: 2
+    MAIL_TOKEN: bikehire-mail
+    SHOP_DB: postgres://app@db.example/shop
+  museum:
+    LABELS_ACCOUNT: museum
+  reports:
+    secrets:
+      REPORTS_DB: bikehire/REPORTS_DB
+-- home/.config/coswitch/many.yaml --
+contexts:
+  bikehire: {LABELS_TRAY: 2}
+  museum: {LABELS_ACCOUNT: museum}
+  recipes: {LABELS_TRAY: 3}
+  school: {LABELS_TRAY: 4}

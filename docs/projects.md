@@ -73,12 +73,42 @@ museum.test
 ```
 
 Leave this terminal on the museum and open another for the bakery. Neither notices the other. `coswitch back`
-returns to the client before, folder included.
+returns to the client before. If the switch moved you to another folder and you're still there, it takes you
+back to the one you left. If you have walked somewhere else since, you stay, and when that is the other
+client's folder, the last line says so:
+
+```text
+! This folder belongs to bakery, but this terminal is on museum.
+```
 
 ## What doesn't change
 
 **A context touches only what it names.** Neither of these says anything about Docker, so Docker stays as it
 was. One with no `folder` doesn't move you.
+
+**What you set yourself stays too.** Say you also give the bakery a `PRINTER_TRAY: 2` line and the museum
+none, while this terminal still has a tray you typed by hand. The museum doesn't touch it, so the switch names
+it before you print on the wrong tray:
+
+<!-- run -->
+<!-- setup
+git config --global user.name Ada && git config --global user.email ada@home.example
+eval "$(coswitch init bash)"
+mkdir -p ~/.config/coswitch ~/work/bakery ~/work/museum
+awk '/^```yaml/{n++;f=n==1;next}/^```/{f=0}f' "$DOCS/projects.md" | awk '{print} /^  bakery:$/{print "    PRINTER_TRAY: 2"}' > ~/.config/coswitch/config.yaml; cd ~
+-->
+```console
+$ export PRINTER_TRAY=2
+$ coswitch use museum
+Switched to museum
+  API_HOST   museum.test
+  git        ada@museum.example
+  folder     ~/work/museum  was ~
+! Still set, not by coswitch: PRINTER_TRAY=2 (bakery sets it, museum doesn't)
+```
+
+`coswitch show` says it too. To be rid of it, `unset PRINTER_TRAY`, or give the museum a tray of its own. A
+variable no context sets is never mentioned.
 
 **Walking into a folder switches nothing.** `cd ~/work/bakery` moves you there and that's all. You switch when
 you type a name.

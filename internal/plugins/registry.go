@@ -258,6 +258,26 @@ func (r *Registry) Said(full string) string {
 	return full
 }
 
+// Gives are the variables setting full gives a terminal, as its plugin declares them. None for a script's
+// plugin, which only running it tells, nor for kubectl: KUBECONFIG is a list a context adds its file to.
+func (r *Registry) Gives(full string) []string {
+	plugin, name, _ := strings.Cut(full, ".")
+	switch r.byName[plugin].(type) {
+	case nil, Kubernetes, *External, *Broken:
+		return nil
+	case Env, Secrets:
+		return []string{name}
+	}
+	changes, _, _ := strings.Cut(r.Key(full).Changes, ";")
+	var out []string
+	for _, v := range strings.Split(changes, ", ") {
+		if IsVariable(v) && v != "PATH" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // alone says whether a plugin is a tool with one setting. Nobody wrote the name that setting has.
 func alone(p Plugin) bool {
 	t, ok := p.(*Tool)

@@ -54,14 +54,16 @@ Then switch:
 $ coswitch use bakery
 Switched to bakery
   DB_HOST    db.bakery.test
-  DB_PASS    ••••••
-  DB_URL     ••••••
+  DB_PASS    ••••••  new
+  DB_URL     ••••••  new
 $ echo $DB_URL
 postgres://app:plum-tart@db.bakery.test
 ```
 
-On your screen there are dots. Your program gets the real address, password included. Start it the way you
-always do, from this terminal. One that was already running keeps what it was started with.
+On your screen there are dots. Beside them, `new` means the terminal didn't have that variable, `changed` that
+it had another value, and `same` that nothing moved. Your program gets the real address, password included.
+Start it the way you always do, from this terminal. One that was already running keeps what it was started
+with.
 
 ## If your app reads .env itself
 

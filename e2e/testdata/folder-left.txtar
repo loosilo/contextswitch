@@ -9,7 +9,7 @@ stdout '^  folder stays ~/work/bikes-notes, not back to ~/work/inbox$'
 ! stdout '^  folder  '
 terminal bash already.sh
 stdout '^== back bakery '$WORK'/home/work/bikes$'
-stdout '^  folder stays ~/work/bikes, not bakery''s ~/work/bakery$'
+stdout '^! This folder belongs to bikes, but this terminal is on bakery\.$'
 terminal bash home.sh
 stdout '^== back bakery '$WORK'/home/work/bakery$'
 ! stdout 'folder stays'

@@ -28,6 +28,7 @@ type plan struct {
 	kubeIs     string                   // where kubectl is again, leaving a terminal that had no cluster
 	cd         *folderMove              // set when the terminal changes folder
 	folderNote string                   // set when undoing leaves it where it is
+	folderWhy  bool                     // that note says why the terminal could not go back
 	changed    map[string]contextChange // what the context says something else for than the terminal has
 	hand       map[string]ui.HereLane   // what something else changed in this terminal, as the screen has it
 }

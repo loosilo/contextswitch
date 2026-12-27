@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -373,10 +374,17 @@ func (a *app) printReportLanes(lanes []ui.HereLane, width int, production bool) 
 				value += "  " + role
 			}
 		}
-		line += ansi.Truncate(value, max(1, width-visible(line)), "…")
+		room := width - visible(line)
+		if l.Mark != "" { // it takes its room from the value, so that it never costs a line
+			room -= 2 + len(l.Mark)
+		}
+		line += ansi.Truncate(value, max(1, room), "…")
 		var below string
-		if l.Was != "" {
-			was := a.dim("was " + l.Was)
+		if since := cmp.Or(l.Mark, l.Was); since != "" {
+			if l.Mark == "" {
+				since = "was " + since
+			}
+			was := a.dim(since)
 			if roleBelow == "" && visible(line)+2+visible(was) <= width {
 				line += "  " + was
 			} else {

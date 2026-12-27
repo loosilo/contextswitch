@@ -78,16 +78,17 @@ the `.env` files where they are for now. [When to delete them](secrets.md#then-d
 $ coswitch use bakery
 Switched to bakery
   DB_NAME    bakery
-  DB_PASS    ••••••
+  DB_PASS    ••••••  new
 $ coswitch use museum
 Switched to museum
   DB_NAME    museum  was bakery
   DB_PASS    not set  was ••••••
 ```
 
-Each line says what you have now and what was there before. The museum has no password, so the bakery's was
-taken away. Nothing you start here can use it by mistake. (A program that was already running keeps what it was
-started with.) Your shell agrees:
+Each line says what you have now and what was there before. Dots look alike, so beside a password coswitch
+says `new`, `changed` or `same`. The museum has no password, so the bakery's was taken away. Nothing you start
+here can use it by mistake. (A program that was already running keeps what it was started with.) Your shell
+agrees:
 
 <!-- continue: needs a keychain -->
 ```console
@@ -105,7 +106,7 @@ A switch belongs to the terminal you type it in.
 $ coswitch back
 Back to bakery (was museum).
   DB_NAME    bakery  was museum
-  DB_PASS    ••••••
+  DB_PASS    ••••••  new
 $ coswitch off
 coswitch is off in this terminal; every variable is as it was before.
   DB_NAME    not set  was bakery
@@ -124,7 +125,7 @@ carry. `set` changes this terminal only, and `save` keeps the change in the cont
 $ coswitch use bakery
 Switched to bakery
   DB_NAME    bakery
-  DB_PASS    ••••••
+  DB_PASS    ••••••  new
 $ coswitch set git.email=ada@bakery.example
 Set git.email to ada@bakery.example in this terminal only (was not set).
   + GIT_AUTHOR_EMAIL, GIT_COMMITTER_EMAIL=ada@bakery.example   git.email

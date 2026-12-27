@@ -231,6 +231,9 @@ read](scripts.md#a-server-without-a-keyring).
   Something set it after you switched. `coswitch use NAME` sets it again.
 - `✗ GH_TOKEN can override github.` (or another variable)\
   Something set it after you switched, and the tool listens to it first. The line under it takes it out.
+- `! Still set, not by coswitch:`\
+  You typed the variable, or a startup file sets it, and another context has it while this one doesn't. `unset`
+  it, or add it to this context with `coswitch edit NAME`.
 - `docker has no context bakery`, `gcloud has no configuration bakery`, `is not there yet`\
   The switch is right; what it points at isn't on this machine. Make it with the tool itself, or fix the name
   with `coswitch edit`.

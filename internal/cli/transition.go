@@ -26,6 +26,7 @@ type switchOpts struct {
 	listed  []string    // for it: footer lines that go with the list only
 	again   []string    // for it: what a repeat switch set right
 	repair  bool        // for it: tell the files a repeat switch rewrites
+	warn    bool        // of use and back: say last what is another context's in the terminal
 }
 
 func writeShellChanges(code *os.File, changes []terminal.Change, move *folderMove) error {
@@ -57,7 +58,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 	var undone *hereReport
 	if o.undo {
 		if moved := a.state.Frame.Moved; moved != nil || a.state.Context != f.Context {
-			p.cd, p.folderNote = a.folderBack(moved, p.context, o.expired)
+			p.cd, p.folderNote, p.folderWhy = a.folderBack(moved, p.context, o.expired)
 		}
 		undone = a.undoList(p)
 		undone.title = strings.Join(o.header, "\n")
@@ -117,6 +118,25 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		a.state.Frame = p.frame
 	}
 	changes := a.state.Apply(p.vars(), p.dirs(), a.lookup)
+	var left, whose string
+	if o.warn {
+		after := func(name string) (string, bool) {
+			for _, c := range changes {
+				if c.Name == name {
+					if c.New == nil {
+						return "", false
+					}
+					return *c.New, true
+				}
+			}
+			return a.lookup(name)
+		}
+		left = a.leftoverLine(a.leftovers(p, after), p.frame.Context, 4)
+		whose = a.elsewhere(endsIn(p), p.frame.Context)
+		if whose != "" && !p.folderWhy {
+			p.folderNote = "" // the warning says where the terminal stays, and whose that is
+		}
+	}
 
 	if undone != nil {
 		a.printUndone(undone, p, changes, behind, files)
@@ -141,6 +161,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 				}
 			}
 		}
+		a.markHidden(o.report.lanes, changes, behind)
 		a.printReport(o.report, notes)
 	} else {
 		a.printLines(o.header)
@@ -149,6 +170,8 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		}
 	}
 	a.printLines(o.footer)
+	a.warn(left)
+	a.warn(whose)
 	if err := writeShellChanges(code, changes, p.cd); err != nil {
 		return err
 	}
@@ -163,7 +186,7 @@ func (a *app) off(header string, expired bool) error {
 	}
 	left := &plan{}
 	if a.state.Folder != nil {
-		left.cd, left.folderNote = a.folderBack(a.state.Folder, nil, expired)
+		left.cd, left.folderNote, _ = a.folderBack(a.state.Folder, nil, expired)
 	}
 	// The lanes need the config. Without one, off still works, and names the variables instead.
 	bare, err := a.planQuiet(terminal.Frame{})

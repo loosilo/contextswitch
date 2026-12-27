@@ -154,6 +154,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	update := a.update(p, p.changed)
 	drift := a.state.Drift(a.lookup)
 	outranked := a.outranked(p)
+	left := a.leftovers(p, a.lookup)
 	overrides := a.overridden(p)
 	var fileDrift []string
 	for _, c := range a.fileChanges(terminalID(), p.effect.Files) {
@@ -168,6 +169,13 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		}
 		out := map[string]any{"context": f.Context, "changed_here": changed, "since": time.Unix(f.At, 0),
 			"settings": a.rows(p), "lanes": a.laneRows(p), "drift": append(drift, fileDrift...)}
+		if len(left) > 0 {
+			var names []string
+			for _, l := range left {
+				names = append(names, l.name)
+			}
+			out["left_over"] = names
+		}
 		if all := slices.Concat(outranked, slices.Concat(slices.Collect(maps.Values(overrides))...)); len(all) > 0 {
 			slices.Sort(all)
 			out["outranked"] = all
@@ -246,6 +254,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		}
 		fmt.Fprintln(a.stderr, "  To fix: unset "+strings.Join(overrides[key], " "))
 	}
+	a.warn(a.leftoverLine(left, f.Context, 0))
 	return nil
 }
 

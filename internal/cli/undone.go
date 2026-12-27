@@ -69,6 +69,7 @@ func (a *app) printUndone(r *hereReport, p *plan, changes []terminal.Change, beh
 		notes = append(notes, "unset "+strings.Join(unset, ", "))
 	}
 	a.dropUnmoved(r, p, changes, behind)
+	a.markHidden(r.lanes, changes, behind)
 	a.printReport(r, notes)
 }
 

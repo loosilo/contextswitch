@@ -22,11 +22,12 @@ const holdPrompt = "hold> "
 type holdTerminal struct {
 	home, shell string
 	raw         *bytes.Buffer // what timed read from the terminal, escapes and all, with a mark for each snap
+	size        pty.Winsize   // of the terminal timed opens
 }
 
 func newHoldTerminal(t *testing.T, shell string, startup string) holdTerminal {
 	t.Helper()
-	h := holdTerminal{home: t.TempDir(), shell: shell, raw: &bytes.Buffer{}}
+	h := holdTerminal{home: t.TempDir(), shell: shell, raw: &bytes.Buffer{}, size: pty.Winsize{Rows: 34, Cols: 100}}
 	h.write(t, ".config/coswitch/config.yaml", `contexts:
   bikes:
     folder: ~/lindgren-bikes
@@ -617,7 +618,7 @@ func (h holdTerminal) timed(t *testing.T, steps []at) string {
 	}
 	cmd := exec.Command(h.shell, args...)
 	cmd.Dir, cmd.Env = h.home, h.env()
-	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 34, Cols: 100})
+	tty, err := pty.StartWithSize(cmd, &h.size)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -694,6 +695,26 @@ func eachShell(t *testing.T, test func(t *testing.T, shell string)) {
 			test(t, shell)
 		})
 	}
+}
+
+// A terminal can report no size at all, as one that nobody sized does. zsh then puts its own terminal
+// settings back after each program it runs while Enter is being handled.
+func TestHoldAsksOnATerminalWithNoSize(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		h := newHoldTerminal(t, shell, "")
+		h.size = pty.Winsize{}
+		out := h.timed(t, started(
+			at{after: holdPrompt, send: "./check\r"},
+			at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+			at{after: holdPrompt, send: clearLine(shell) + "./check\r"},
+			at{after: "don't run it", pause: 300 * time.Millisecond, send: "1"},
+			at{after: "check ran with lindgren_bikes_staging", send: "exit\r"},
+		))
+		if strings.Count(out, "check ran with") != 1 {
+			t.Errorf("the refused line ran:\n%s", out)
+		}
+	})
 }
 
 // clearLine takes back the line zsh leaves in the editor after Escape.

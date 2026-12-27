@@ -316,3 +316,54 @@ func TestHoldSaysNothingWhereAContextThatCannotBeSwitchedToChangesNothing(t *tes
 		}
 	}
 }
+
+// Two contexts share the folder and one cannot be switched to. The other decides, whichever the file has
+// first: where it already matches the line runs, and where it does not the question names both.
+func TestHoldWithOneContextOfAFolderThatCannotBeSwitchedTo(t *testing.T) {
+	for _, order := range [][]string{{"live", "mine"}, {"mine", "live"}} {
+		for _, matches := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s first, matches %t", order[0], matches), func(t *testing.T) {
+				w := newHereWorld(t)
+				ownAddress(t, w)
+				where := folderContexts(t, w, "{env: {A: own}}", "")
+				address, value := "noor@own.example", "own"
+				if !matches {
+					address, value = "noor@client.example", "client"
+				}
+				contexts := map[string]string{
+					"live": "git: {email: noor@live.example}\n    kubernetes: {context: live-cluster}",
+					"mine": "git: {email: " + address + "}\n    env: {A: " + value + "}",
+				}
+				cfg := "contexts:\n  old: {env: {A: own}}\n"
+				for _, name := range order {
+					cfg += fmt.Sprintf("  %s:\n    folder: %q\n    %s\n", name, where, contexts[name])
+				}
+				parsed, err := config.Parse(w.a.cfg.Path, []byte(cfg))
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.a.cfg = parsed
+				w.switchTo(terminal.Frame{Context: "old"})
+				for _, line := range []string{"git commit -m bread", "npm test"} {
+					answer := w.a.judgeHold(context.Background(), where, "old", line, true, nil, nil)
+					if matches {
+						if answer != nil {
+							t.Errorf("%q was held:\n%s", line, answer.message.Text(100, false))
+						}
+						continue
+					}
+					if answer == nil {
+						t.Fatalf("%q passed without a word", line)
+					}
+					message := answer.message.Text(200, false)
+					for _, want := range []string{"This folder belongs to " + order[0] + " and " + order[1],
+						"live can't be switched to", "switch to mine, then run it"} {
+						if !strings.Contains(message, want) {
+							t.Errorf("%q: missing %q in:\n%s", line, want, message)
+						}
+					}
+				}
+			})
+		}
+	}
+}

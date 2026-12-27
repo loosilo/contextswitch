@@ -40,7 +40,7 @@ type call struct {
 	By     int                `json:"by"`   // the coswitch that made it
 	Deep   int                `json:"deep"` // how many calls deep it is, with those that are over
 	Plugin string             `json:"plugin"`
-	Asked  string             `json:"asked"`          // describe, apply, choices or check
+	Asked  string             `json:"asked"`          // describe, apply, choices, check or version
 	Was    map[string]*string `json:"was,omitempty"`  // coswitch's own variables that the plugin's settings hide
 	Keys   map[string][]Key   `json:"keys,omitempty"` // of the scripts asked so far, by their paths
 }

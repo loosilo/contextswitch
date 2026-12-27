@@ -1,0 +1,52 @@
+# A reason stands in history on the line of the move it was given for, and on no other.
+terminal bash moves.sh
+cmp stdout history.golden
+
+-- moves.sh --
+{
+  coswitch use shop-test
+  coswitch set terraform=live --reason 'set it'
+  coswitch set terraform=test
+  coswitch set git.email=me@shop.example
+  coswitch lane terraform live --reason 'lane it'
+  coswitch lane terraform test
+  coswitch take terraform shop-live --reason 'take it'
+  coswitch take variables spare
+  coswitch take variables shop-test --reason 'take own'
+  coswitch lane terraform sandbox --reason 'not needed'
+  coswitch set terraform=test --reason 'not needed either'
+  coswitch set API_URL=http://localhost:4000
+  coswitch set API_URL=http://localhost:5000 --reason 'a variable'
+  coswitch use shop-live --reason 'use it'
+  coswitch set terraform=test
+  coswitch lane terraform sandbox
+} >/dev/null 2>&1
+coswitch history | cut -c15-
+
+-- history.golden --
+use  shop-test
+set  shop-test terraform.name=live  reason: set it
+set  shop-test
+set  shop-test git.email=me@shop.example
+lane shop-test git.email=me@shop.example terraform.name=live  reason: lane it
+lane shop-test git.email=me@shop.example
+take shop-test git.email=me@shop.example terraform.name=live  reason: take it
+take shop-test env.API_URL=http://localhost:3999 git.email=me@shop.example terraform.name=live
+take shop-test git.email=me@shop.example terraform.name=live  reason: take own
+lane shop-test git.email=me@shop.example terraform.name=sandbox  reason: not needed
+set  shop-test git.email=me@shop.example  reason: not needed either
+set  shop-test env.API_URL=http://localhost:5000 git.email=me@shop.example  reason: a variable
+use  shop-live  reason: use it
+set  shop-live terraform.name=test
+lane shop-live terraform.name=sandbox
+-- home/.config/coswitch/config.yaml --
+contexts:
+  shop-test:
+    API_URL: http://localhost:3000
+    terraform: test
+  spare:
+    API_URL: http://localhost:3999
+  shop-live:
+    confirm: true
+    API_URL: https://api.shop.example
+    terraform: live

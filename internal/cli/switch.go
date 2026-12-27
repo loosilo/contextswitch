@@ -312,7 +312,7 @@ func (a *app) keyHelp() string {
 func (a *app) set(set map[string]string, order []string, reason string) error {
 	cur := a.state.Frame
 	saved := a.savedSettings(cur.Context)
-	next := terminal.Frame{Context: cur.Context, Set: map[string]string{}, Lanes: maps.Clone(cur.Lanes), Edited: cur.Edited, Reason: cur.Reason, At: cur.At, Expires: cur.Expires}
+	next := terminal.Frame{Context: cur.Context, Set: map[string]string{}, Lanes: maps.Clone(cur.Lanes), Edited: cur.Edited, At: cur.At, Expires: cur.Expires}
 	for k, v := range cur.Set {
 		next.Set[k] = v
 	}
@@ -335,10 +335,9 @@ func (a *app) set(set map[string]string, order []string, reason string) error {
 	if err != nil {
 		return err
 	}
-	if why != "" {
-		next.Reason = why
-	}
-	switches := false // a tool is switched, which history keeps as it does for `lane`
+	next.Reason = why
+	// History keeps a switch of a tool, as it does for `lane`, and any change a reason was given for.
+	var changed, tool bool
 	for _, k := range order {
 		v, old, name := after[k], before[k], a.reg.Said(k)
 		shown, shownOld := a.word(k, a.shown(after, k), after), a.word(k, a.shown(before, k), before)
@@ -354,7 +353,7 @@ func (a *app) set(set map[string]string, order []string, reason string) error {
 			continue
 		}
 		shownOld = beside(shownOld, shown)
-		switches = switches || terminal.LaneOfSetting(k) != terminal.Variables
+		changed, tool = true, tool || terminal.LaneOfSetting(k) != terminal.Variables
 		if !a.reg.Same(k, v, before) {
 			next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
 		}
@@ -380,7 +379,7 @@ func (a *app) set(set map[string]string, order []string, reason string) error {
 	next = next.Settled()
 	move := func(o switchOpts) error {
 		err := a.switchTo(next, o)
-		if switches && switched(err) {
+		if (tool || changed && why != "") && switched(err) {
 			a.logHistory("set", next)
 		}
 		return err

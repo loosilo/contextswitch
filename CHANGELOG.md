@@ -18,8 +18,10 @@ Here is every release, newest first. A **context** is such a name with its setti
   always has, and so do `use` and `run` for a value typed beside the context's name. A script that types such
   a value now needs `--reason`. Several values in one command are asked for once, before anything moves.
   Variables, namespaces and regions don't ask why.
+- A reason in `coswitch history` stands on the line of the move you gave it for. Later `lane` and `take`
+  lines no longer repeat it.
 - `coswitch history` also lists what you switched with `set`, such as a workspace or a namespace. A `set` of
-  variables alone is not listed.
+  variables alone is listed only when you give it a `--reason`.
 
 ## [0.3.1] - 2026-12-27
 

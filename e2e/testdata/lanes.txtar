@@ -64,11 +64,12 @@ stdout -count=2 '^coswitch: this terminal has not loaded coswitch''s shell funct
 stdout -count=9 '^== still aws=dev kube=dev-cluster/orders prompt=acme-dev$'
 cmp home/.config/coswitch/config.yaml errors.before
 
-# a change that changes nothing leaves no step to undo, and a later take keeps the reason given for production
+# a change that changes nothing leaves no step to undo, and a later take has no reason it was not given
 terminal zsh undo.sh
 stdout '^Back to this terminal as it was before coswitch \(was acme-dev\).$'
 stdout '^== undone $'
-grep -count=2 '"command":"take".*"reason":"incident 7"' home/.local/state/coswitch/history.jsonl
+grep -count=1 '"command":"take".*"reason":"incident 7"' home/.local/state/coswitch/history.jsonl
+grep -count=1 '"command":"take".*"aws.profile":"prod","kubernetes.context":[^}]*},"terminal"' home/.local/state/coswitch/history.jsonl
 
 # a production profile or cluster typed by hand asks why like a production context does, shows the mark, and
 # cannot be saved without confirm

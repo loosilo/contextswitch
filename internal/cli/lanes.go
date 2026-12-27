@@ -348,9 +348,7 @@ func (a *app) laneAs(lane, value string, more []string, reason string, report *h
 	if err != nil {
 		return err
 	}
-	if why != "" {
-		next.Reason = why
-	}
+	next.Reason = why
 	head := a.laneMove(fmt.Sprintf("Switched %s alone, in this terminal only.", lane), lane, a.terminalSettings(cur), a.rawSettings(next))
 	return a.changeLane("lane", cur, next, head, report)
 }
@@ -453,13 +451,12 @@ func (a *app) takeAs(lane, from, reason string, report *hereReport) error {
 		return err
 	}
 	cur := a.state.Frame
-	var why string
+	why := reason
 	if from != cur.Context {
 		ctx, _, err := a.cfg.Resolve(from)
 		if err != nil {
 			return err
 		}
-		why = reason
 		if ctx.Confirm {
 			if why, err = a.askWhy(from, "taking its "+lane+" lane", "confirm: true", reason); err != nil {
 				return err
@@ -467,9 +464,7 @@ func (a *app) takeAs(lane, from, reason string, report *hereReport) error {
 		}
 	}
 	next := cur.WithLane(lane, theirs, a.savedSettings(cur.Context), from)
-	if why != "" { // a lane from an ordinary context keeps the reason given for production
-		next.Reason = why
-	}
+	next.Reason = why
 	head := a.laneMove(fmt.Sprintf("Took %s from %s, in this terminal only.", lane, from), lane, a.terminalSettings(cur), a.rawSettings(next))
 	return a.changeLane("take", cur, next, head, report)
 }

@@ -13,4 +13,9 @@ func groupHoldProbe(args []string) {
 	// The shell may stop the probe, including plugin children, without signalling the terminal.
 	// If we already have a process group, the shell's individual PID fallback still works.
 	_ = syscall.Setpgid(0, 0)
+	// Nor may what the probe starts keep a pipe of the shell's. zsh hands one down and, after the answer,
+	// waits for every process that still holds it, such as the child of a git that is a script.
+	for fd := 3; fd < 256; fd++ {
+		syscall.CloseOnExec(fd)
+	}
 }

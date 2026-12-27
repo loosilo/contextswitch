@@ -156,7 +156,8 @@ context it says nothing.
 | `r` | the line runs as it is, and this terminal stops asking about these settings in this folder. A commit's email is still asked about once |
 | Esc or Ctrl-C | the line does not run. zsh leaves it for you to edit; in Bash the up arrow brings it back |
 
-Enter is not an answer, and neither is anything you typed before the question appeared.
+A key counts only when it comes alone. Text you paste, or go on typing, answers nothing, and the question
+waits for your key. Enter is not an answer, and neither is anything typed before the question appeared.
 
 `coswitch hold off` stops it in every open terminal. If a terminal was open when you updated, `hold on`
 prints the one line that starts it there.
@@ -169,6 +170,9 @@ What it does not catch:
 - It goes by the folder the line runs in. `python3 ~/thesis/summary.py` typed at home goes ahead.
 - In Bash, commands in brackets, such as `(cd site && ./deploy)`, go ahead. So do `cd site && ./deploy` and
   `git -C site commit` typed outside every named folder: go into the folder on a line of its own.
+- In Bash, the first line of a new terminal goes ahead in VS Code's terminal, and where
+  [bash-preexec](https://github.com/rcaloras/bash-preexec) is loaded after coswitch. Load it above the coswitch
+  line to have the first line looked at too.
 - If staging and live share a folder, being on either counts as right.
 - For `make`, `npm` and others that read more files than the line names, the setting shown may not be the one
   they use. A command's own flags still apply, so look at those too.

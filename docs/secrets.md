@@ -208,10 +208,7 @@ so the import put all of it in the keychain with the old password in it. Store t
 - **The path of a chat webhook,** when the variable's name says it is one, as `SLACK_WEBHOOK_URL` does. Under
   any other name it looks like any other path, and is shown.
 
-A variable named like a secret, such as `PIP_TOKEN_URL`, can hold an address with a sign-in. Then you see
-`https://••••••@pypi.example/simple`, user hidden too. If something after the host could be a key, all of it is
-dots: a known token, a UUID, 16 or more letters and digits together, or a piece of 12 or more characters that
-isn't words. A shorter key is shown there.
+When the variable is named like a secret, as `PIP_TOKEN_URL` is, all of the address is dots.
 
 Three things to know:
 

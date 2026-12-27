@@ -153,6 +153,8 @@ Or type `coswitch` alone, which opens a screen, and press `l`: there you pick fr
 - **What you type wins over the keychain.** `coswitch set DB_PASS=mine` gives this terminal `mine` and leaves
   the stored password alone. It isn't written to a file. To keep it, use
   `coswitch secret set DB_PASS -c bakery`.
+- **A tool pointed at production asks why first,** whether you type it with `lane`, `set`, `use` or `run`.
+  [Be asked before production](production.md) says what counts, and what doesn't ask.
 - **A context can be marked so that it [asks for a reason](production.md) before you go there.** What you take
   from it goes on asking when you change it, until you put it back, and `coswitch back` asks before it returns
   to it.

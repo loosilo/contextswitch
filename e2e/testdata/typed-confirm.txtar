@@ -1,0 +1,107 @@
+# A value typed beside a context's name, with use or run, asks why as set does.
+
+# use: once for all the values, and a refusal moves nothing.
+terminal -tty zsh use.sh 'Reason (empty to cancel):' '' 'Reason (empty to cancel):' 'refund 1042'
+stdout -count=2 'terraform live and git ops@shop\.example ask why before switching'
+stdout -count=2 'Reason \(empty to cancel\)'
+stdout '^refused: 2, unchanged, notes$'
+stdout '^moved: shop-test live ops@shop\.example$'
+stdout 'use +shop-test git\.email=ops@shop\.example terraform\.name=live +reason: refund 1042'
+
+# A context that asks by itself asks once, its own question, whatever is typed beside it.
+terminal -tty zsh marked.sh 'Reason (empty to cancel):' 'both'
+stdout -count=1 'Reason \(empty to cancel\)'
+stdout 'shop-live asks why before switching \(confirm: true\)'
+! stdout '\(production\)'
+stdout '^marked: shop-live eu-prod$'
+
+# run starts no command before the question is answered, and asks whatever this terminal is on.
+terminal -tty zsh run.sh 'Reason (empty to cancel):' '' 'Reason (empty to cancel):' 'one plan' 'Reason (empty to cancel):' 'already there'
+stdout -count=3 'terraform live asks why before switching \(production\)'
+stdout '^refused: 2$'
+stdout -count=1 '^ran with live$'
+stdout '^ran on live with live$'
+stdout '^terminal: test$'
+stdout 'run +shop-test terraform\.name=live +reason: one plan'
+terminal -tty zsh runmarked.sh 'Reason (empty to cancel):' 'nightly'
+stdout -count=1 'Reason \(empty to cancel\)'
+stdout 'shop-live asks why before switching \(confirm: true\)'
+stdout '^ran with eu-prod$'
+
+# Where nobody can answer, both stop with the line set stops with; --reason answers.
+terminal bash script.sh
+stdout -count=3 '^coswitch: terraform live asks why before switching \(production\); add --reason "\.\.\."$'
+stdout '^use 1: notes$'
+stdout '^run 1$'
+stdout '^use with a reason: live$'
+stdout '^ran with live$'
+! stdout 'Reason \(empty to cancel\)'
+
+# What does not ask: a variable, a value that is not production, one the terminal has already.
+terminal zsh plain.sh
+stdout '^plain: https://api\.shop\.example test$'
+stdout '^again: live$'
+! stdout 'asks why'
+
+-- use.sh --
+rm -f ~/.local/state/coswitch/history.jsonl
+coswitch use notes >/dev/null 2>&1 || exit
+before=$COSWITCH_STATE
+coswitch use shop-test terraform=live git.email=ops@shop.example
+rc=$?
+[ "$COSWITCH_STATE" = "$before" ] && print "refused: $rc, unchanged, $COSWITCH_CONTEXT"
+coswitch use shop-test terraform=live git.email=ops@shop.example >/dev/null || exit
+print "moved: $COSWITCH_CONTEXT $TF_WORKSPACE $GIT_AUTHOR_EMAIL"
+coswitch history
+
+-- marked.sh --
+coswitch use shop-live terraform=eu-prod >/dev/null || exit
+print "marked: $COSWITCH_CONTEXT $TF_WORKSPACE"
+
+-- run.sh --
+rm -f ~/.local/state/coswitch/history.jsonl
+coswitch use shop-test >/dev/null 2>&1 || exit
+coswitch run shop-test terraform=live -- sh -c 'echo ran with $TF_WORKSPACE'
+print "refused: $?"
+coswitch run shop-test terraform=live -- sh -c 'echo ran with $TF_WORKSPACE'
+print "terminal: $TF_WORKSPACE"
+coswitch history
+coswitch use shop-live --reason setup >/dev/null 2>&1 || exit
+coswitch run shop-test terraform=live -- sh -c 'echo ran on live with $TF_WORKSPACE'
+
+-- runmarked.sh --
+coswitch run shop-live terraform=eu-prod -- sh -c 'echo ran with $TF_WORKSPACE'
+
+-- script.sh --
+coswitch use notes >/dev/null 2>&1 || exit
+coswitch use shop-test terraform=live
+echo "use $?: $COSWITCH_CONTEXT"
+coswitch run shop-test terraform=live -- sh -c 'echo ran with $TF_WORKSPACE'
+echo "run $?"
+coswitch set terraform=live
+coswitch use shop-test terraform=live --reason nightly >/dev/null || exit
+echo "use with a reason: $TF_WORKSPACE"
+coswitch off >/dev/null 2>&1
+coswitch run shop-test terraform=live --reason nightly -- sh -c 'echo ran with $TF_WORKSPACE'
+
+-- plain.sh --
+coswitch use shop-test API_URL=https://api.shop.example >/dev/null || exit
+print "plain: $API_URL $TF_WORKSPACE"
+coswitch use shop-test terraform=sandbox >/dev/null || exit
+coswitch use shop-live --reason setup >/dev/null 2>&1 || exit
+coswitch use shop-test terraform=live >/dev/null || exit
+print "again: $TF_WORKSPACE"
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  notes:
+    EDITOR_THEME: light
+  shop-test:
+    API_URL: http://localhost:3000
+    terraform: test
+    git: {email: dev@shop.example}
+  shop-live:
+    confirm: true
+    API_URL: https://api.shop.example
+    terraform: live
+    git: {email: ops@shop.example}

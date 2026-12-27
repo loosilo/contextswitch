@@ -208,8 +208,9 @@ Reason (empty to cancel):
 ```
 
 You're about to go to a context marked as production. Type a reason and press Enter, or press Enter alone to
-stay where you are. [Be asked before production](production.md) has the rest. In a script, give the reason on
-the line, with `--reason`.
+stay where you are. The same question ending in `(production)` means that a tool you typed a value for, as in
+`coswitch set terraform=live`, would go to production. [Be asked before production](production.md) has the
+rest. In a script, give the reason on the line, with `--reason`.
 
 ## secrets need secret-tool
 

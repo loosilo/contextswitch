@@ -21,7 +21,10 @@ func (a *app) runCmd() *cobra.Command {
 		Short: "Run one command in a context, without switching this terminal",
 		Long: `Run one command in a context. The command starts from this terminal as it was
 before coswitch, with the context's variables and secrets; the terminal itself
-is not changed.`,
+is not changed.
+
+A context with confirm: true asks why first, and so does a tool set to
+production beside its name, as in terraform=live.`,
 		Example:           "  coswitch run acme-dev -- npm test",
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -36,12 +39,13 @@ is not changed.`,
 			if err != nil {
 				return err
 			}
-			set, _, err := a.parseAssignments(args[1:dash])
+			set, order, err := a.parseAssignments(args[1:dash])
 			if err != nil {
 				return err
 			}
 			f := terminal.Frame{Context: name, Set: set}
-			if f.Reason, err = a.askReason(name, reason); err != nil {
+			// It starts from none of what this terminal has, so every production value typed here is new to it.
+			if f.Reason, err = a.askNamed(name, reason, nil, a.rawSettings(f), order); err != nil {
 				return err
 			}
 			base := a.state.BaseLookup(a.lookup)
@@ -88,7 +92,7 @@ is not changed.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why, for a context with confirm: true (kept in history)")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, for production (kept in history)")
 	return cmd
 }
 

@@ -14,6 +14,8 @@ import (
 var (
 	fence   = regexp.MustCompile("(?ms)^```(\\w+)\n(.*?)^```")
 	command = regexp.MustCompile("(?m)(?:^|`)coswitch((?: [a-z][a-z-]*| --?[a-z][a-z-]*)*)")
+	added   = regexp.MustCompile(`(?m)^\$ coswitch plugin new ([a-z-]+) --sets ([A-Z_]+)$`)
+	prompt  = regexp.MustCompile(`(?m)^\$ (.*)$`)
 	link    = regexp.MustCompile(`(?:\]\(|(?:src|srcset|href)=")([^)"]+)`)
 )
 
@@ -43,15 +45,35 @@ func TestDocsAreTrue(t *testing.T) {
 					t.Errorf("%s: %v in:\n%s", page, err, m[2])
 					continue
 				}
-				tools = []plugins.Plugin{tool}
+				tools = append(tools, tool)
 			}
+		}
+		// A tool the page adds with one command is one its contexts can name.
+		for _, m := range added.FindAllStringSubmatch(text, -1) {
+			tool, err := plugins.ParseTool(m[1], []byte("sets: "+m[2]+"\n"))
+			if err != nil {
+				t.Errorf("%s: %v in: %s", page, err, m[0])
+				continue
+			}
+			tools = append(tools, tool)
 		}
 		for _, m := range fence.FindAllStringSubmatch(text, -1) {
 			if m[1] == "yaml" && !strings.HasPrefix(m[2], "about:") {
 				docContexts(t, page, m[2], tools...)
 			}
 		}
-		for _, m := range command.FindAllStringSubmatch(text, -1) {
+		// In a console block a command stands after "$ ", and the rest is what it printed.
+		typed := fence.ReplaceAllStringFunc(text, func(block string) string {
+			if !strings.HasPrefix(block, "```console\n") {
+				return block
+			}
+			lines := ""
+			for _, m := range prompt.FindAllStringSubmatch(block, -1) {
+				lines += m[1] + "\n"
+			}
+			return lines
+		})
+		for _, m := range command.FindAllStringSubmatch(typed, -1) {
 			docCommand(t, page, strings.Fields(m[1]))
 		}
 		for _, m := range link.FindAllStringSubmatch(text, -1) {

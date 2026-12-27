@@ -77,7 +77,7 @@ Switched to client-a
 Your other terminals stay where they were.
 
 A context can also say which account `gh` and Claude Code use. Give each account a
-[folder of its own](lanes.md), switch, and sign in as usual. It stays signed in there.
+[folder of its own](tools.md#the-ones-it-knows), switch, and sign in as usual. It stays signed in there.
 
 Guise and ctx switch one shell by name too, with a Git identity and variables of your own. If your day is
 mostly logins, Guise does more of that work for you. contextswitch differs in this:

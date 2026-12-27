@@ -1,6 +1,12 @@
 # Changelog
 
-Every release of coswitch, newest first. The format follows
+contextswitch keeps what each piece of work needs under a name: addresses, passwords, a git email, tool versions.
+Type `coswitch use bakery`, and one terminal has all of the bakery's; `coswitch back` returns.
+[Make your first switch](docs/start.md) installs it, and [updating](docs/update-remove.md#update) is the same line
+again.
+
+Here is every release, newest first. A **context** is such a name with its settings, a **lane** is one part of it
+(your git identity, one tool), and **Here** is the screen that `coswitch` alone opens. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 

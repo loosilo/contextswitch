@@ -1,102 +1,173 @@
-# Everyday use
+# Know which terminal is on what
 
-## Here
+Three terminals open, three clients. Which is which?
 
-`coswitch` alone opens Here: what this terminal has right now, each lane checked live, and where you can go.
-
-| Key | |
-| --- | --- |
-| `1`–`5` | switch to the context with that number |
-| `Tab`, then `a`–`e` | switch to one you used lately that has no number |
-| `/` | find any, from a few letters |
-| `l` | switch one lane alone |
-| `r` | put a changed lane back |
-| `s` | save a mix as a new context |
-| `+` and `e` | make one, change one |
-| `?` | every key |
-
-A number stays with its context. Whatever you switch to, in any terminal, and whatever you add, `1` opens what
-it opened yesterday, and the context you are on keeps its number too.
-
-With five contexts or fewer, each has one. With more, the first ones you switch to get the numbers and keep
-them, even one you open only once. When several are waiting for a number as Here opens, the most used go first.
-`Tab` and `/` reach the rest.
-
-If you remove a context from the file, or rename it there, its number goes to the next context that needs one.
-The first time you press it, Here says whose it was and waits for you to press it again.
-
-Numbers are remembered on this machine, for each config file. To have them handed out afresh, delete
-`~/.local/state/coswitch/here-numbers`.
-
-In the form that `+` and `e` open, type `NAME=value`, press Enter, and type the next one.
-
-## When a context changes under you
-
-A ✓ means a program started in this terminal gets that value. A context can change after you switched: you
-save into it from another terminal, edit it, or store a password again. This terminal keeps what it has, and
-Here and `coswitch show` say so:
-
-```text
-SLOT   saturday   context now says sunday
-DESK   east-wing  ✓
-
-To update: coswitch use hospital
-```
-
-A password is never shown: the line reads `keychain now has another`. Nothing switches until you run the
-command; only `coswitch set` brings the context's other changes along with yours, and says so. What you
-changed in this terminal with `set`, `l` or `take` is still shown as your own change, and the command keeps
-it.
-
-## Commands you'll type
-
-```sh
-coswitch use client-a          # switch
-coswitch show client-a         # see what that would change, first
-coswitch run client-a -- npm test
-coswitch back
-coswitch off
-```
-
-`run` gives one command a context and leaves your terminal alone. `coswitch --help` has the rest.
+With contextswitch each piece of work has a name, and typing `coswitch use bakery` gives that one terminal the
+bakery's settings: its addresses, passwords, git email, versions. The name can stand in your prompt, and
+`coswitch` alone opens a screen that shows what the terminal really has. This page is about living with that all
+day. If you don't have it yet, [make a first switch](start.md).
 
 ## In your prompt
 
-The installer asks whether to show the context's name before your prompt: `[client-a] ~ %`. If you said no,
-or installed before it asked:
+```text
+[bakery] ~ %
+```
+
+If you answered yes when the installer asked, you have this already. If not, this adds it to new terminals:
 
 ```sh
 coswitch init --prompt
 ```
 
-`*` after the name means something changed in this terminal, `!` a context that asks before switching.
+`[bakery*]` means you changed something in this terminal since you switched. `[bakery!]` means the name is one
+that [asks before it switches](production.md).
 
-A prompt of your own stays as it is, and `coswitch doctor` prints what to add to it: a module for Starship,
-a segment for Powerlevel10k or Oh My Posh, or for a `PROMPT` line of yours, this after it in zsh:
+If your prompt comes from Starship, Powerlevel10k, Oh My Posh or a line you wrote, coswitch leaves it alone. Run
+`coswitch doctor`, and it prints what to add. For a line of your own in zsh, put this below it:
 
 ```sh
 setopt PROMPT_SUBST
 PROMPT='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PROMPT
 ```
 
-and this in bash:
+and in bash:
 
 ```sh
 PS1='${COSWITCH_PROMPT:+[$COSWITCH_PROMPT] }'$PS1
 ```
 
-## Production
+<a id="production"></a>
 
-```yaml
-  client-a-live:
-    confirm: true
-    expires: 1h
+## Asked before production
+
+`coswitch edit` opens the file with your names. Give the one for your live system two more lines,
+`confirm: true` and `expires: 1h`. It then asks why before you switch to it, and goes back by itself after an
+hour. [Be asked before production](production.md) shows it.
+
+<a id="here"></a>
+
+## On one screen
+
+Type `coswitch` and nothing else:
+
+```text
+ ━━━ ●                     2 contexts
+     ━━━
+
+  ┃  bakery
+  ┃
+  ┃
+  ┃  API_HOST   bakery.test         ✓
+  ┃  git        ada@bakery.example  ✓
+  ┃  folder     ~/work/bakery       ✓
+
+
+
+
+    1 bakery    2 museum
+
+  / find   + new   e edit   ? keys
 ```
 
-`confirm` asks why before the switch, and before taking one of the context's lanes. `coswitch back` asks
-again when it would bring back the context, a lane taken from it or a production value you switched away
-from. An empty answer cancels, and `coswitch off` never asks. `coswitch history` keeps the answers.
+The upper half is this terminal. A tick means a program you start here gets that value. The lower half is where
+you can go: press `2` and you're on `museum`. Each of these names, with the settings under it, is a **context**.
+(In messages and in the help, this screen is called Here.)
 
-`expires` goes back by itself, to what the terminal had before that context. Nobody is there to be asked
-then, so if going back would need a reason, coswitch turns off in that terminal and says why. The switch
-tells you beforehand which of the two will happen.
+| Key | What it does |
+| --- | --- |
+| `1` to `5` | switch to the one with that number |
+| `/` | find any, from a few letters |
+| `+` | make a new one, in a form |
+| `e` | change this one for good, in the same form |
+| `l` | [change one thing](lanes.md) in this terminal only |
+| `r` | put back what you changed |
+| `s` | save what you changed under a new name |
+| `?` | see every key |
+| `q` | leave |
+
+In the form behind `+` and `e`, type `NAME=value` and press Enter, then type the next one.
+
+<a id="commands-youll-type"></a>
+
+## Without the screen
+
+<!-- run -->
+<!-- ignore: since \d\d:\d\d -->
+<!-- setup
+git config --global user.name Ada && git config --global user.email ada@home.example
+eval "$(coswitch init bash)"
+mkdir -p ~/.config/coswitch ~/work/bakery ~/work/museum
+awk '/^```yaml/{n++;f=n==1;next}/^```/{f=0}f' "$DOCS/projects.md" > ~/.config/coswitch/config.yaml
+coswitch use bakery
+-->
+```console
+$ coswitch show
+Contexts read from ~/.config/coswitch/config.yaml
+This terminal: bakery, since 06:03
+  API_HOST               bakery.test
+  git.email              ada@bakery.example
+```
+
+In a terminal you never switched, it says `This terminal has no context.` To see which names you have, with a
+dot at this terminal's:
+
+<!-- continue -->
+```console
+$ coswitch list
+  ● bakery
+    museum
+  ● this terminal   ! asks why before switching
+```
+
+[Every command](commands.md) has the rest.
+
+<a id="when-a-context-changes-under-you"></a>
+
+## When the context has changed since
+
+The bakery moved its test server, and you changed the address in another terminal. This one still has the old
+address, and it knows:
+
+<!-- run -->
+<!-- ignore: since \d\d:\d\d -->
+<!-- setup
+git config --global user.name Ada && git config --global user.email ada@home.example
+eval "$(coswitch init bash)"
+mkdir -p ~/.config/coswitch && printf 'contexts:\n  bakery:\n    API_HOST: bakery.test\n    git: ada@bakery.example\n' > ~/.config/coswitch/config.yaml
+coswitch use bakery
+(cd ~/.config/coswitch && sed s/bakery.test/new.test/ config.yaml > new && mv new config.yaml)
+-->
+```console
+$ coswitch show
+Contexts read from ~/.config/coswitch/config.yaml
+This terminal: bakery, since 06:03
+  API_HOST               bakery.test   context now says new.test
+  git.email              ada@bakery.example
+  To update: coswitch use bakery
+```
+
+Nothing moves by itself. For a password it says `keychain now has another` and doesn't show either. What you
+changed by hand in this terminal is kept.
+
+[`coswitch set`](lanes.md) changes one value in this terminal. In a terminal that is behind like this one, it
+brings the context's other changes along, and says so.
+
+## Which number is whose
+
+A number on the screen stays with its context, in every terminal and every day, so your fingers can learn it.
+There are five. With more contexts than that, the first ones you switch to get the numbers and keep them, even
+one you open only once. If several are waiting for a number, the ones you use most go first.
+
+For the rest, press `/` and type a few letters. Or press `Tab`: it lists those you used lately with a letter
+each, `a` to `e`, and you press the letter.
+
+If you delete or rename a context, its number goes to the next one that needs one. The first time you press it
+after that, coswitch says whose it was and waits for a second press.
+
+The numbers are remembered on this machine, for each contexts file. To have them handed out afresh, delete
+`~/.local/state/coswitch/here-numbers`.
+
+## Next
+
+There may be passwords lying in your project folders: [Get passwords out of your files](secrets.md). Or
+[be asked before production](production.md), so that you notice when a terminal is about to go there.

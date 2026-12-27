@@ -25,6 +25,20 @@
 [keychain] ! stdout 'type-only-fixture-53'
 [keychain] ! grep 'type-only-fixture-53' home/.config/coswitch/config.yaml
 
+# A $... that no switch fills in is said before the last question, and never drawn.
+[keychain] mkdir home/foundry
+[keychain] cp foundry.env home/foundry/.env
+[keychain] terminal -tty zsh foundry.sh 'Name [foundry]' '' 'Enter on an empty line' '' 'API_URL keeps its $ as written' '' 'Save and switch this terminal' ''
+[keychain] stdout 'KEPT=correct'
+[keychain] stdout 'its \$ not filled in'
+[keychain] ! stdout 'zz-host-fixture'
+
+-- foundry.env --
+API_URL=http://$HOST/zz-host-fixture
+-- foundry.sh --
+cd "$HOME/foundry"
+coswitch new || exit
+[ "$API_URL" = 'http://$HOST/zz-host-fixture' ] && echo KEPT=correct
 -- home/orchard/.env --
 APP_MODE=staging
 DB_PASSWORD=cider-private-fixture-54

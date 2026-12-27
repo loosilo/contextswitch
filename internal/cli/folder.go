@@ -180,6 +180,10 @@ func (a *app) saveFolder(args []string) error {
 	if dir == "" || !holdField(dir) {
 		return fmt.Errorf("%s is not a folder that can be used; give a folder that exists", a.short(folder))
 	}
+	// A new terminal starts at home: hold would take every repository under it for this context's.
+	if len(args) < 2 && sameDir(dir, a.home) {
+		return fmt.Errorf("this is your home folder; go to the folder %s works in, or give it: coswitch folder %s DIR", name, shellWord(name))
+	}
 	ctx, _, err := a.cfg.Resolve(name)
 	if err != nil {
 		return err
@@ -188,10 +192,14 @@ func (a *app) saveFolder(args []string) error {
 		a.say(name + "'s folder is already " + a.short(dir))
 		return nil
 	}
+	was := ""
+	if ctx.Folder != "" {
+		was = " (was " + ctx.Folder + ")"
+	}
 	a.cfg.SetContextKey(name, "folder", a.short(dir))
 	if err := a.cfg.Save(); err != nil {
 		return fmt.Errorf("save the folder for %s: %w", name, err)
 	}
-	a.say("Saved " + a.short(dir) + " as " + name + "'s folder in " + a.short(a.cfg.Path))
+	a.say("Saved " + a.short(dir) + " as " + name + "'s folder in " + a.short(a.cfg.Path) + was)
 	return nil
 }

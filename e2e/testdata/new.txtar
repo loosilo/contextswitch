@@ -11,8 +11,13 @@ stdout 'ACTIVE=bookshop'
 ! stdout 'Git address|Found .env|uses .env'
 grep 'folder: ~/bookshop' home/.config/coswitch/config.yaml
 
+# The folder's own context is said once, not again as a name that is taken.
+terminal -tty zsh again.sh 'Name for this context' '={ctrl-c}'
+stdout 'already belongs to bookshop'
+! stdout 'already the name'
+
 mkdir home/bakery
-terminal -tty bash git.sh 'Name [bakery]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' '2' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+terminal -tty bash git.sh 'Name [bakery]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' 'nia at bakery' 'an address such as you@example.com' '2' 'Enter on an empty line' '' 'Save and switch this terminal' ''
 stdout '2 of your last 3 commits here'
 stdout '1 of your last 3 commits here'
 stdout 'ACTIVE=bakery'
@@ -25,6 +30,13 @@ stdout 'saved-desk'
 grep 'folder: ~/bookshop' home/.config/coswitch/config.yaml
 grep 'env: \{APP_MODE: test\} # keep this' home/.config/coswitch/config.yaml
 
+# A new terminal starts at home, which is nobody's work folder unless it is named. A replaced one is said.
+terminal zsh elsewhere.sh
+stdout 'this is your home folder'
+stdout 'STATUS=1'
+stdout 'as saved-desk.s folder in .* \(was ~/bookshop\)'
+grep 'folder: ~/bakery' home/.config/coswitch/config.yaml
+
 -- here.sh --
 coswitch
 [ "$?" = 2 ]
@@ -32,6 +44,10 @@ coswitch
 cd "$HOME/bookshop"
 coswitch new || exit
 echo "ACTIVE=$COSWITCH_PROMPT"
+-- again.sh --
+cd "$HOME/bookshop"
+coswitch new
+echo "rc=$?"
 -- git.sh --
 cd "$HOME/bakery"
 git init -q
@@ -51,6 +67,11 @@ coswitch folder || exit
 coswitch folder || exit
 coswitch hold on || exit
 grep -A1 -Fx "$(pwd -P)" "$HOME/.local/state/coswitch/places" | grep -Fx saved-desk
+-- elsewhere.sh --
+cd "$HOME"
+coswitch folder saved-desk
+echo "STATUS=$?"
+cd "$HOME/bakery" && coswitch folder saved-desk
 -- folder.yaml --
 contexts:
   saved-desk:

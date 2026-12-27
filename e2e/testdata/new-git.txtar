@@ -1,0 +1,55 @@
+# A git that is slow, or that refuses the folder, is not the same as no git folder.
+mkdir home/bakery
+terminal zsh prepare.sh
+chmod 755 stand/git
+
+# Slow to answer: the address is still asked, and Enter is still no answer.
+terminal -tty zsh slow.sh 'Name [bakery]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' '2' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+stdout 'ADDRESS=nia@elsewhere.example'
+
+# Refusing: said before anything is asked, and nothing is saved.
+rm home/.config/coswitch/config.yaml
+terminal -tty zsh refused.sh
+stdout 'detected dubious ownership'
+stdout 'git status'
+stdout 'rc=1'
+! stdout 'Name \['
+! exists home/.config/coswitch/config.yaml
+
+# A folder that is in no repository runs no git, so somebody without it is not asked to install it.
+mkdir home/notes
+terminal -tty zsh without.sh 'Name [notes]' '' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+stdout 'ACTIVE=notes'
+! stdout 'Git address'
+! exists git-ran
+
+-- prepare.sh --
+cd "$HOME/bakery"
+git init -q
+git config user.name "Nia Patel"
+git config user.email nia@bakery.example
+git -c commit.gpgsign=false commit --allow-empty -qm one
+git -c commit.gpgsign=false commit --allow-empty -qm two
+git -c commit.gpgsign=false -c user.email=nia@elsewhere.example commit --allow-empty -qm three
+-- stand/git --
+#!/bin/sh
+sleep 0.4
+PATH=${PATH#*:}
+exec git "$@"
+-- slow.sh --
+cd "$HOME/bakery"
+export PATH="$WORK/stand:$PATH"
+coswitch new || exit
+echo "ADDRESS=$(git var GIT_AUTHOR_IDENT | sed 's/.*<\(.*\)>.*/\1/')"
+-- refused.sh --
+cd "$HOME/bakery"
+GIT_TEST_ASSUME_DIFFERENT_OWNER=1 coswitch new
+echo "rc=$?"
+-- without.sh --
+mkdir -p "$WORK/none"
+printf '#!/bin/sh\ntouch "%s/git-ran"\nexit 1\n' "$WORK" > "$WORK/none/git"
+chmod 755 "$WORK/none/git"
+cd "$HOME/notes"
+export PATH="$WORK/none:$PATH"
+coswitch new || exit
+echo "ACTIVE=$COSWITCH_PROMPT"

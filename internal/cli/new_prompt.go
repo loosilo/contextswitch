@@ -8,10 +8,12 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/loosilo/contextswitch/internal/ui"
 )
 
-// newPrompt reads in raw mode so the terminal never echoes a typed value. It shows
-// only dots until a variable's name and value have been separated.
+// newPrompt reads in raw mode so the terminal never echoes a typed value. It draws a variable's value
+// only while the form's rule says it is no secret, and dots from the first key that says it may be one.
 type newPrompt struct {
 	in    *bufio.Reader
 	out   io.Writer
@@ -23,7 +25,9 @@ func (p newPrompt) say(line string) {
 }
 
 func (p newPrompt) line(question string, variable bool) (string, error) {
-	showName := variable && strings.TrimSpace(question) == ""
+	// The prompt for a whole line is blank; the one for a value alone is its name.
+	name := strings.TrimSuffix(strings.TrimSpace(question), "=")
+	hidden := false
 	if ansi.StringWidth(question) >= p.width/2 && strings.TrimSpace(question) != "" {
 		p.say(strings.TrimSpace(question))
 		question = "  "
@@ -33,9 +37,16 @@ func (p newPrompt) line(question string, variable bool) (string, error) {
 	draw := func() {
 		shown := string(input)
 		if variable {
-			shown = strings.Repeat("•", len(input))
-			if name, value, ok := assignment(string(input)); ok && showName {
-				shown = name + "=" + strings.Repeat("•", len([]rune(value)))
+			of, value, head := name, shown, ""
+			if name == "" {
+				if left, right, ok := assignment(shown); ok {
+					of, value, head = left, right, left+"="
+				}
+			}
+			// Once dots, dots until the line is empty again: the rule may let a longer value through.
+			hidden = len(input) > 0 && (hidden || of != "PATH" && ui.HoldsSecret(of, strings.Trim(value, `"'`)))
+			if hidden {
+				shown = head + strings.Repeat("•", len([]rune(value)))
 			}
 		}
 		room := max(1, p.width-ansi.StringWidth(question)-1)

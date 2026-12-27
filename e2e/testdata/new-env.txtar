@@ -1,0 +1,78 @@
+# new never switches to a PATH that would take the terminal's programs from it, and what .env needs
+# is asked for before the last question.
+
+# A .env that adds to PATH means the terminal's own, and the terminal keeps its programs.
+mkdir home/shop
+cp shop.env home/shop/.env
+terminal -tty zsh shop.sh 'Name [shop]' '' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+stdout 'ADDED=1'
+stdout 'LS=ok'
+stdout 'OFF=ok'
+stdout 'AFTER=0'
+grep 'PATH: ./node_modules/.bin:\$\{PATH\}' home/.config/coswitch/config.yaml
+cmp shop.env home/shop/.env
+
+# A PATH that cannot be filled is left out, and said to be.
+mkdir home/tools
+cp tools.env home/tools/.env
+terminal -tty zsh tools.sh 'Name [tools]' '' 'Enter on an empty line' '' 'PATH is left out' '' 'Save and switch this terminal' ''
+stdout 'LS=ok'
+stdout 'MODE=dev'
+! grep 'PATH:' home/.config/coswitch/config.yaml.tools
+
+# Typed by hand, the same.
+mkdir home/hand
+terminal -tty bash hand.sh 'Name [hand]' '' 'Enter on an empty line' 'PATH=./bin:$PATH' 'Add another variable' '' 'Save and switch this terminal' ''
+stdout 'LS=ok'
+! stdout 'Keep PATH in your keychain'
+
+# What a .env needs is asked for while the answers can still be given.
+mkdir home/api
+cp api.env home/api/.env
+terminal -tty zsh api.sh 'Name [api]' '' 'Enter on an empty line' '' 'Type DB_HOST=value' 'DB_HOST=db.example' 'Add another variable' '' 'Save and switch this terminal' ''
+stdout 'URL=postgres://db.example/app'
+
+# A plain value is drawn as typed; what may be a secret is dots, and Ctrl-C keeps nothing of it.
+mkdir 'home/my café shop'
+cp tools.env 'home/my café shop/.env'
+chmod 000 'home/my café shop/.env'
+terminal -tty zsh dots.sh 'Name [my-caf-shop]' '' 'could not be read' 'APP_MODE=staging-plain-fixture' 'Add another variable' '=API_TOKEN=zz-typed-fixture' 'API_TOKEN=••' '={ctrl-c}'
+stdout '\.env could not be read: open \.env: permission denied'
+stdout 'APP_MODE=staging-plain-fixture'
+! stdout 'zz-typed-fixture'
+stdout 'rc=2'
+! grep 'my-caf-shop' home/.config/coswitch/config.yaml
+
+-- shop.env --
+PATH=./node_modules/.bin:$PATH
+-- shop.sh --
+cd "$HOME/shop"
+coswitch new || exit
+echo "ADDED=$(echo "$PATH" | tr ':' '\n' | grep -c '^\./node_modules/\.bin$')"
+ls >/dev/null && echo LS=ok
+coswitch off && echo OFF=ok
+echo "AFTER=$(echo "$PATH" | tr ':' '\n' | grep -c '^\./node_modules/\.bin$')"
+-- tools.env --
+PATH=$TOOLBOX/bin:$PATH
+APP_MODE=dev
+-- tools.sh --
+cd "$HOME/tools"
+coswitch new || exit
+ls >/dev/null && echo LS=ok
+echo "MODE=$APP_MODE"
+sed -n '/^  tools:/,$p' "$HOME/.config/coswitch/config.yaml" > "$HOME/.config/coswitch/config.yaml.tools"
+-- hand.sh --
+cd "$HOME/hand"
+coswitch new || exit
+ls >/dev/null && echo LS=ok
+coswitch off
+-- api.env --
+DATABASE_URL=postgres://${DB_HOST}/app
+-- api.sh --
+cd "$HOME/api"
+coswitch new || exit
+echo "URL=$DATABASE_URL"
+-- dots.sh --
+cd "$HOME/my café shop"
+coswitch new
+echo "rc=$?"

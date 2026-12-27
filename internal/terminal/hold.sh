@@ -21,9 +21,27 @@ _coswitch_hold_index() {
   [[ $_coswitch_hold_source == "$2" && $_coswitch_hold_exists == "$3" ]]
 }
 
+# The file holds one word: off, commits or all. Without it nobody has chosen, and nothing is held. It is
+# read for every line, so that `coswitch hold off` reaches the terminals already open.
 _coswitch_hold_enabled() {
-  [[ -z ${in_coswitch_plugin-}${in_coswitch_run-} &&
-     -f ${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled ]]
+  [[ -z ${in_coswitch_plugin-}${in_coswitch_run-} ]] || return 1
+  local file=${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled
+  [[ -f $file && -r $file ]] || return 1
+  _coswitch_hold_mode=
+  { IFS= read -r _coswitch_hold_mode <"$file"; } 2>/dev/null || :
+  [[ $_coswitch_hold_mode != off ]]
+}
+
+# With only commits held, most lines need no asking: those that name no git, and one git command that
+# commits nothing. $1 is the line, its aliases opened up.
+_coswitch_hold_may_commit() {
+  case $1 in *git*) ;; *) return 1 ;; esac
+  case $1 in
+    *';'* | *'&'* | *'|'* | *'('* | *'`'* | *$'\n'*) ;;
+    'git status' | 'git status '* | 'git diff' | 'git diff '* | 'git log' | 'git log '* | 'git show' | \
+      'git show '* | 'git add '* | 'git push' | 'git push '* | 'git fetch' | 'git fetch '* | 'git branch' | \
+      'git branch '* | 'git checkout '* | 'git switch '* | 'git blame '*) return 1 ;;
+  esac
 }
 
 _coswitch_hold_locate() {

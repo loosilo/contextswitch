@@ -12,26 +12,43 @@ import (
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
-func TestHoldIsOffUntilEnabledAndOffRemovesTheMarker(t *testing.T) {
+func TestHoldRemembersWhichWasChosenAndSaysIt(t *testing.T) {
 	a, out, _ := commandApp(t)
 	a.world.StateDir = t.TempDir()
 	t.Setenv("COSWITCH_HOLD_SHELL", "1")
 	t.Setenv("COSWITCH_SHELL", "zsh")
-	run := func(arg string) {
+	run := func(args ...string) string {
 		t.Helper()
+		out.Reset()
 		cmd := a.commands()
-		cmd.SetArgs([]string{"hold", arg})
+		cmd.SetArgs(append([]string{"hold"}, args...))
 		if err := cmd.Execute(); err != nil {
 			t.Fatal(err)
 		}
+		return out.String()
 	}
 	marker := filepath.Join(a.world.StateDir, "hold-enabled")
-	for _, action := range []string{"off", "on", "on", "off", "off"} {
-		run(action)
-		_, err := os.Stat(marker)
-		if action == "on" && err != nil || action == "off" && !os.IsNotExist(err) {
-			t.Fatalf("after hold %s: %v\n%s", action, err, out)
+	if said := run(); !strings.Contains(said, "Hold is off") || contents(t, marker) != "(no file)" {
+		t.Fatalf("before any choice: %q %q", said, contents(t, marker))
+	}
+	for _, c := range []struct{ arg, kept, says string }{
+		{"off", "off", "Hold is off"},
+		{"commits", "commits", "Hold is on for commits"},
+		{"on", "all", "commits, deploys and scripts"},
+		{"off", "off", "Hold is off"},
+	} {
+		run(c.arg)
+		if got := contents(t, marker); got != c.kept+"\n" {
+			t.Errorf("hold %s kept %q", c.arg, got)
 		}
+		if said := run(); !strings.Contains(said, c.says) {
+			t.Errorf("after hold %s, hold says %q", c.arg, said)
+		}
+	}
+	// What hold on wrote before the file had a word in it.
+	putFile(t, marker, "")
+	if said := run(); !strings.Contains(said, "commits, deploys and scripts") {
+		t.Errorf("an earlier hold on reads as %q", said)
 	}
 }
 
@@ -110,7 +127,7 @@ func TestHoldShowsTheClusterWhenTheKubeconfigPathStaysTheSame(t *testing.T) {
 			t.Fatalf("the fixture unexpectedly changes %s", change.Name)
 		}
 	}
-	answer := w.a.judgeHold(context.Background(), where, "staging", "kubectl get deployments", true, nil, nil)
+	answer := w.a.judgeHold(context.Background(), where, "staging", "kubectl get deployments", true, false, nil, nil)
 	if answer == nil {
 		t.Fatal("the command passed with another context's cluster")
 	}
@@ -154,7 +171,7 @@ func TestHoldShowsTheLanguageVersionNotThePath(t *testing.T) {
 	where := folderContexts(t, w, `{versions: {node: "20"}}`, "    versions: {node: \"22\"}\n")
 	w.env["PATH"] = "/usr/bin:/bin"
 	w.switchTo(terminal.Frame{Context: "old"})
-	answer := w.a.judgeHold(context.Background(), where, "old", "npm test", true, nil, nil)
+	answer := w.a.judgeHold(context.Background(), where, "old", "npm test", true, false, nil, nil)
 	if answer == nil {
 		t.Fatal("the command passed with another context's node")
 	}
@@ -205,7 +222,7 @@ func TestHoldCommitIsNotExcusedByAContextWithoutAnAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.a.cfg = cfg
-	answer := w.a.judgeHold(context.Background(), where, "", "git commit -m one", true, nil, nil)
+	answer := w.a.judgeHold(context.Background(), where, "", "git commit -m one", true, false, nil, nil)
 	if answer == nil {
 		t.Fatal("the commit passed with the person's own address")
 	}
@@ -221,7 +238,7 @@ func TestHoldDoesNotAskForAGitNameOnALineThatMakesNoCommit(t *testing.T) {
 	w := newHereWorld(t)
 	where := folderContexts(t, w, "{env: {A: b}}", "    env: {A: b}\n    git: {name: Noor at work}\n")
 	w.switchTo(terminal.Frame{Context: "old"})
-	if answer := w.a.judgeHold(context.Background(), where, "old", "npm test", true, nil, nil); answer != nil {
+	if answer := w.a.judgeHold(context.Background(), where, "old", "npm test", true, false, nil, nil); answer != nil {
 		t.Errorf("held:\n%s", answer.message.Text(100, false))
 	}
 }
@@ -239,7 +256,7 @@ func TestHoldShowsTheSSHKeyAndNotTheCommandMadeOfIt(t *testing.T) {
 		}
 	}
 	w.switchTo(terminal.Frame{Context: "old"})
-	answer := w.a.judgeHold(context.Background(), where, "old", "npm publish", true, nil, nil)
+	answer := w.a.judgeHold(context.Background(), where, "old", "npm publish", true, false, nil, nil)
 	if answer == nil {
 		t.Fatal("the command passed with another context's key")
 	}
@@ -258,7 +275,7 @@ func TestHoldOnSaysThatAFolderIsNeeded(t *testing.T) {
 	a, out, _ := commandApp(t)
 	a.world.StateDir = t.TempDir()
 	t.Setenv("COSWITCH_HOLD_SHELL", "1")
-	if err := a.holdOn(); err != nil {
+	if err := a.holdTurnOn(holdAll); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "no context has a folder yet") || !strings.Contains(out.String(), "coswitch edit") {
@@ -283,7 +300,7 @@ func TestHoldAsksWhenTheFolderContextCannotBeSwitchedTo(t *testing.T) {
 				"    git: {email: noor@bakery.example}\n    "+c.setting+"\n")
 			w.switchTo(terminal.Frame{Context: "old"})
 			for line, now := range map[string]string{"git commit -m bread": "noor@own.example", "npm test": ""} {
-				answer := w.a.judgeHold(context.Background(), where, "old", line, true, nil, nil)
+				answer := w.a.judgeHold(context.Background(), where, "old", line, true, false, nil, nil)
 				if answer == nil {
 					t.Fatalf("%q passed without a word", line)
 				}
@@ -311,7 +328,7 @@ func TestHoldSaysNothingWhereAContextThatCannotBeSwitchedToChangesNothing(t *tes
 	where := folderContexts(t, w, same, "    env: {A: b}\n    venv: {path: /nowhere}\n    git: {email: noor@own.example}\n")
 	w.a.state.Context, w.a.state.Frame.Context = "old", "old" // switched while /nowhere was still there
 	for _, line := range []string{"git commit -m bread", "npm test"} {
-		if answer := w.a.judgeHold(context.Background(), where, "old", line, true, nil, nil); answer != nil {
+		if answer := w.a.judgeHold(context.Background(), where, "old", line, true, false, nil, nil); answer != nil {
 			t.Errorf("%q was held:\n%s", line, answer.message.Text(100, false))
 		}
 	}
@@ -345,7 +362,7 @@ func TestHoldWithOneContextOfAFolderThatCannotBeSwitchedTo(t *testing.T) {
 				w.a.cfg = parsed
 				w.switchTo(terminal.Frame{Context: "old"})
 				for _, line := range []string{"git commit -m bread", "npm test"} {
-					answer := w.a.judgeHold(context.Background(), where, "old", line, true, nil, nil)
+					answer := w.a.judgeHold(context.Background(), where, "old", line, true, false, nil, nil)
 					if matches {
 						if answer != nil {
 							t.Errorf("%q was held:\n%s", line, answer.message.Text(100, false))
@@ -394,7 +411,7 @@ func TestHoldSpeaksOfAnUncheckedCommitOnlyWhereItMightHaveAsked(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin)
-			answer := w.a.judgeHold(context.Background(), where, "old", c.line, true, nil, nil)
+			answer := w.a.judgeHold(context.Background(), where, "old", c.line, true, false, nil, nil)
 			said := answer != nil && answer.unchecked
 			if said != c.said {
 				t.Errorf("said unchecked: %t, want %t", said, c.said)

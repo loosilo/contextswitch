@@ -33,6 +33,14 @@ _coswitch_hold_bash_hook() {
   [[ $all == *"$nl$1$nl"* ]]
 }
 
+# Typed at the prompt, alone on its line: not by a script, a function, a startup file or a longer line.
+_coswitch_hold_typed() {
+  (( ${#FUNCNAME[@]} == 2 )) || return 1
+  local line
+  line=$(HISTTIMEFORMAT= builtin history 1)
+  [[ -n $line && $line != *[\;\&\|$'\n']* ]]
+}
+
 # Returns 0 when the command may run.
 _coswitch_hold_bash_ask() {
   local _coswitch_hold_line=$1 _coswitch_hold_packet=''
@@ -42,6 +50,7 @@ _coswitch_hold_bash_ask() {
   [[ -z ${_coswitch_hold_bash_no-} ]] || return 1
   shopt -q extdebug && _coswitch_hold_enabled || return 0
   [[ -z ${_coswitch_hold_bash_switched-} ]] || return 0
+  [[ $_coswitch_hold_mode != commits ]] || _coswitch_hold_may_commit "$1" || return 0
   ! _coswitch_hold_bash_hook "$1" || return 0
   # A line that has been told a commit was not checked does not wait for git again, over another commit in
   # the same folder.

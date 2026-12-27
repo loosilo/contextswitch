@@ -30,7 +30,7 @@ type heldLine struct {
 // wondering. What needs no git has the rest of the answer's time.
 const holdGitTime = 1400 * time.Millisecond
 
-func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, aliases map[string]string, quiet []string) *heldLine {
+func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commitsOnly bool, aliases map[string]string, quiet []string) *heldLine {
 	if a.load() != nil {
 		return nil
 	}
@@ -71,7 +71,11 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 
 	// Address and other settings each get their own answer. A whole zsh line shows the address first.
 	var unchecked bool
-	for _, commit := range []bool{true, false} {
+	kinds := []bool{true, false}
+	if commitsOnly {
+		kinds = kinds[:1]
+	}
+	for _, commit := range kinds {
 		for _, command := range commands {
 			// A commit is looked at however late it is, so that it can be said that nothing did.
 			if command.Commit != commit || !commit && ctx.Err() != nil || !zsh && len(command.Dirs) != 0 {
@@ -82,7 +86,8 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh bool, a
 				continue
 			}
 			folder, names := hold.At(places, dir)
-			if slices.Contains(names, on) || folder == "" && (!zsh || !holdHistoryCommit(command)) {
+			// Commits alone are held in a context's folder and nowhere else: nothing is guessed from history.
+			if slices.Contains(names, on) || folder == "" && (commitsOnly || !zsh || !holdHistoryCommit(command)) {
 				continue
 			}
 			if folder == "" {

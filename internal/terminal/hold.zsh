@@ -34,6 +34,35 @@ _coswitch_hold_query() {
   )
 }
 
+# The line with its aliases opened up, in REPLY: the first word as far as it goes, and what any other
+# word stands for after it. Bash hands its commands over that way already.
+_coswitch_hold_zsh_open() {
+  local word more
+  local -a seen words
+  REPLY=$1
+  while word=${REPLY%%[[:space:];\|\&]*}
+        [[ -n $word && -n ${aliases[$word]-} ]] && (( ! ${seen[(Ie)$word]} )); do
+    seen+=($word)
+    REPLY=${aliases[$word]}${REPLY#$word}
+  done
+  words=(${(z)REPLY})
+  local i
+  for ((i=2; i<=${#words} && i<100; i++)); do
+    word=$words[i]
+    more=${aliases[$word]-}${galiases[$word]-}
+    [[ -n $more ]] && (( ! ${seen[(Ie)$word]} )) || continue
+    seen+=($word)
+    REPLY+="; $more"
+    words+=(${(z)more})
+  done
+}
+
+# Typed at the prompt, alone on its line: not by a script, a function, a startup file or a longer line.
+_coswitch_hold_typed() {
+  [[ ${ZSH_EVAL_CONTEXT-} == toplevel:shfunc:shfunc && -n ${history[$HISTCMD]-} &&
+     ${history[$HISTCMD]-} != *[\;\&\|$'\n']* ]]
+}
+
 # Whether the line in the editor is to be held, and the question if it is. It says no by setting
 # _coswitch_hold_refused; whatever goes wrong in here, the line runs.
 _coswitch_hold_zsh_check() {
@@ -67,10 +96,15 @@ _coswitch_hold_zsh_check() {
       ((cd|pushd)[[:space:]]*('&&'|';')*|(git|/bin/git|/usr/bin/git)[[:space:]]*-C[[:space:]]*) moves=1 ;;
     esac
     if [[ -z $moves ]] &&
-       [[ $_coswitch_hold_where == right || $_coswitch_hold_known != true ||
+       [[ $_coswitch_hold_mode == commits || $_coswitch_hold_where == right || $_coswitch_hold_known != true ||
           "$_coswitch_hold_line $opened" != (*git*|*commit*) ]]; then
       return 0
     fi
+  fi
+  if [[ $_coswitch_hold_mode == commits ]]; then
+    local REPLY
+    _coswitch_hold_zsh_open "$first"
+    _coswitch_hold_may_commit "$REPLY" || return 0
   fi
   [[ -z ${NO_COLOR-} && ${TERM-} != dumb ]] && mode=color
   if _coswitch_hold_query ask zsh "${COLUMNS:-80}" "$mode" "${_coswitch_hold_quiet[@]}" &&

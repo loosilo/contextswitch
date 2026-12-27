@@ -20,6 +20,7 @@ type Message struct {
 	Now          string   // the value the line would have as the terminal is
 	Also         []string // what else switching changes
 	First        bool     // nobody on this machine has seen one
+	CommitsOnly  bool     // hold waits for commits alone, as a new install has it
 }
 
 // Row is what one context would have the line use.
@@ -218,9 +219,16 @@ func (m Message) Text(width int, color bool) string {
 	}
 	if m.First {
 		out = append(out, "")
-		const off = "coswitch\u00a0hold\u00a0off" // not to be cut: it is there to be typed
-		for _, line := range fold("coswitch asks this when a terminal and its folder disagree. To stop it asking: "+off, width) {
-			out = append(out, strings.ReplaceAll(line, "\u00a0", " "))
+		// not to be cut: they are there to be typed
+		const off, on = "coswitch\u00a0hold\u00a0off", "coswitch\u00a0hold\u00a0on"
+		last := []string{"coswitch asks this when a terminal and its folder disagree. To stop it asking: " + off}
+		if m.CommitsOnly {
+			last = []string{"Stop for good: " + off, "Deploys and scripts too: " + on}
+		}
+		for _, text := range last {
+			for _, line := range fold(text, width) {
+				out = append(out, strings.ReplaceAll(line, "\u00a0", " "))
+			}
 		}
 	}
 	return strings.Join(out, "\n") + "\n"

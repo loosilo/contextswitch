@@ -1,0 +1,29 @@
+# The live shop and the staging one differ in one word, far from either end. A list too narrow for the
+# old value and the new one cuts what they share, so that the word can be read in both.
+env TERMINAL_COLUMNS=80
+terminal -tty zsh pairs.sh
+# Where the line has room, the start and the end of each value show too.
+stdout '\n  DATABASE_URL  postgres://[^\n]*\.live\.[^\n]*/shop\n +was postgres://[^\n]*\.staging\.[^\n]*/shop\n'
+stdout '\n  APP_DIR       /srv/[^\n]*/live/releases/current\n +was /srv/[^\n]*/staging/releases/current\n'
+! stdout 'zz-'
+! stdout '\n[^\n]{81,}'
+
+env TERMINAL_COLUMNS=60
+terminal -tty zsh pairs.sh
+stdout '\n  DATABASE_URL  [^\n]*\.live\.[^\n]*\n +was [^\n]*\.staging\.[^\n]*\n'
+stdout '\n  APP_DIR       [^\n]*/live/[^\n]*\n +was [^\n]*/staging/[^\n]*\n'
+! stdout 'zz-'
+! stdout '\n[^\n]{61,}'
+
+-- pairs.sh --
+set -e
+coswitch use staging >/dev/null 2>&1
+coswitch use live
+-- home/.config/coswitch/config.yaml --
+contexts:
+  live:
+    DATABASE_URL: postgres://app:zz-live@shop-database-cluster.live.internal.example.org:5432/shop
+    APP_DIR: /srv/shop-platform/deployments/customer-facing-website/live/releases/current
+  staging:
+    DATABASE_URL: postgres://app:zz-staging@shop-database-cluster.staging.internal.example.org:5432/shop
+    APP_DIR: /srv/shop-platform/deployments/customer-facing-website/staging/releases/current

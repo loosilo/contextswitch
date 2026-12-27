@@ -297,6 +297,16 @@ func visible(s string) int {
 	return ansi.StringWidth(s)
 }
 
+// clip is cut(s, n), cut a little shorter while the writer that hides passwords would read the cut as one:
+// an address that lost its // to the … is a name, a colon and a password to it, and six dots wider.
+func clip(cut func(string, int) string, s string, n int) string {
+	for ; ; n-- {
+		if out := cut(s, n); n <= 1 || out == s || plugins.HideInText(out) == out {
+			return out
+		}
+	}
+}
+
 // human prints a duration the way people write it: 1h, 1h30m, 45m.
 func human(d time.Duration) string {
 	d = d.Round(time.Minute)
@@ -404,9 +414,19 @@ func (a *app) printReportLanes(lanes []ui.HereLane, width int, production bool) 
 		if l.Mark != "" {
 			room -= 2 + len(l.Mark)
 		}
-		line += cut(value, max(1, room))
+		// An old value and a new one are cut by what they share, so that where they part is read in both.
+		old := l.Was
+		if l.Role == "" && l.Mark == "" && l.Value != "" && old != "" {
+			oldRoom := max(1, width-2-labelW-len("was "))
+			if visible(value) > room || visible(old) > oldRoom {
+				whole := old // the value is cut against the old one as it is, not as it is shown
+				cut = func(s string, n int) string { return ui.ClipAgainst(s, whole, n) }
+				old = clip(func(s string, n int) string { return ui.ClipAgainst(s, value, n) }, whole, oldRoom)
+			}
+		}
+		line += clip(cut, value, max(1, room))
 		var below string
-		if since := cmp.Or(l.Mark, l.Was); since != "" {
+		if since := cmp.Or(l.Mark, old); since != "" {
 			if l.Mark == "" {
 				since = "was " + since
 			}
@@ -414,7 +434,7 @@ func (a *app) printReportLanes(lanes []ui.HereLane, width int, production bool) 
 			if roleBelow == "" && visible(line)+2+visible(was) <= width {
 				line += "  " + was
 			} else {
-				below = strings.Repeat(" ", 2+labelW) + ui.ClipMiddle(was, max(1, width-2-labelW))
+				below = strings.Repeat(" ", 2+labelW) + clip(ui.ClipMiddle, was, max(1, width-2-labelW))
 			}
 		}
 		// How long a sign-in lasts, as the screen shows it beside the lane.

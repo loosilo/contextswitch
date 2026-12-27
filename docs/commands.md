@@ -55,6 +55,8 @@ The start of a name will do, if only one context begins that way: `coswitch use 
 | add a tool of yours | `coswitch plugin new heroku --sets HEROKU_APP` |
 | get a context for every AWS account you sign in to with SSO | `coswitch discover` |
 | set up your shell, if the installer didn't | `coswitch init` |
+| be asked before a command uses the wrong work's settings | [`coswitch hold on`](everyday.md#hold) |
+| stop being asked, in every terminal | `coswitch hold off` |
 | show the name in your prompt | `coswitch init --prompt` |
 | keep your contexts with your dotfiles | `coswitch init --contexts ~/dotfiles/coswitch` |
 | complete names with Tab | `coswitch completion --help` |

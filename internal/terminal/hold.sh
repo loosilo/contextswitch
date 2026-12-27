@@ -1,0 +1,178 @@
+# The index has only folders and context names. A version at the front avoids
+# rereading the whole index for every line, including in an already open shell.
+_coswitch_hold_read_index() {
+  local generation dir name
+  IFS= read -r generation || return 1
+  case $generation in 'coswitch-hold-1 '*) ;; *) return 1 ;; esac
+  [[ $generation == "${_coswitch_hold_generation-}" ]] && return 0
+  IFS= read -r _coswitch_hold_source && IFS= read -r _coswitch_hold_exists &&
+    IFS= read -r _coswitch_hold_known || return 1
+  _coswitch_hold_folders=() _coswitch_hold_contexts=()
+  while IFS= read -r dir && IFS= read -r name; do
+    _coswitch_hold_folders+=("$dir")
+    _coswitch_hold_contexts+=("$name")
+  done
+  _coswitch_hold_generation=$generation
+}
+
+_coswitch_hold_index() {
+  [[ -f $1 && ! $2 -nt $1 ]] || return 1
+  _coswitch_hold_read_index 2>/dev/null <"$1" || return 1
+  [[ $_coswitch_hold_source == "$2" && $_coswitch_hold_exists == "$3" ]]
+}
+
+_coswitch_hold_enabled() {
+  [[ -z ${in_coswitch_plugin-}${in_coswitch_run-} &&
+     -f ${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled ]]
+}
+
+_coswitch_hold_locate() {
+  _coswitch_hold_enabled || return 1
+  local index=${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/places
+  local source=${COSWITCH_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/coswitch/config.yaml}
+  local exists=false
+  [[ $source == /* ]] || source=$PWD/$source
+  [[ -e $source ]] && exists=true
+  if ! _coswitch_hold_index "$index" "$source" "$exists"; then
+    _coswitch_hold_query places && [[ $_coswitch_hold_packet == coswitch-hold-1 ]] || return 1
+    _coswitch_hold_index "$index" "$source" "$exists" || return 1
+  fi
+  if [[ ${_coswitch_hold_pwd-} != "$PWD" ]]; then
+    if [[ -n ${ZSH_VERSION-} ]]; then
+      _coswitch_hold_real=${PWD:A}
+    else
+      _coswitch_hold_real=$(_coswitch_hold_pwd_real) || return 1
+    fi
+    _coswitch_hold_pwd=$PWD
+  fi
+  local on=${COSWITCH_CONTEXT-}
+  if [[ ${_coswitch_hold_checked-} == "$_coswitch_hold_generation" &&
+        ${_coswitch_hold_last_dir-} == "$_coswitch_hold_real" &&
+        ${_coswitch_hold_last_on-} == "$on" ]]; then
+    return 0
+  fi
+  _coswitch_hold_checked=$_coswitch_hold_generation
+  _coswitch_hold_last_dir=$_coswitch_hold_real
+  _coswitch_hold_last_on=$on
+  _coswitch_hold_where=outside
+  local dir deepest='' matched= i=$1
+  for dir in ${_coswitch_hold_folders[@]+"${_coswitch_hold_folders[@]}"}; do
+    case $_coswitch_hold_real/ in
+      "${dir%/}/"*)
+        if (( ${#dir} > ${#deepest} )); then
+          deepest=$dir matched=
+        fi
+        if [[ $dir == "$deepest" && ${_coswitch_hold_contexts[i]} == "$on" ]]; then
+          matched=1
+        fi
+        ;;
+    esac
+    i=$((i + 1))
+  done
+  if [[ -n $deepest ]]; then
+    _coswitch_hold_where=wrong
+    [[ -n $matched ]] && _coswitch_hold_where=right
+  fi
+  return 0
+}
+
+_coswitch_hold_stop_probe() {
+  # Only the probe has this group ID. Older binaries run without a group of their own.
+  kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
+}
+
+_coswitch_hold_decode() {
+  local nl=$'\n' data=$_coswitch_hold_packet count i name
+  [[ $data == coswitch-hold-1"$nl"* ]] || return 1
+  data=${data#*"$nl"}
+  _coswitch_hold_key=${data%%"$nl"*}
+  [[ -n $_coswitch_hold_key && $data == *"$nl"* ]] || return 1
+  data=${data#*"$nl"}
+  _coswitch_hold_revision=${data%%"$nl"*}
+  data=${data#*"$nl"}
+  count=${data%%"$nl"*}
+  case $count in [1-9]) ;; *) return 1 ;; esac
+  data=${data#*"$nl"}
+  _coswitch_hold_choices=()
+  for ((i=1; i<=count; i++)); do
+    [[ $data == *"$nl"* ]] || return 1
+    name=${data%%"$nl"*}
+    [[ -n $name ]] || return 1
+    _coswitch_hold_choices[i]=$name
+    data=${data#*"$nl"}
+  done
+  [[ -n $data ]] || return 1
+  _coswitch_hold_text=$data
+}
+
+_coswitch_hold_byte() {
+  # The trailing dot keeps the shell from removing a newline read from the tty.
+  /bin/dd bs=1 count=1 </dev/tty 2>/dev/null && printf .
+}
+
+# Takes what is waiting to be read, and what follows it within a tenth of a second: the rest of a paste,
+# or of a key that sends more than one byte. None of it is an answer.
+_coswitch_hold_rest() {
+  local chunk i
+  _coswitch_hold_more=
+  /bin/stty min 0 time 1 </dev/tty || return 1
+  for ((i=0; i<64; i++)); do
+    { chunk=$(/bin/dd bs=8192 count=1 </dev/tty 2>/dev/null && printf .); } 2>/dev/null
+    [[ $chunk == ?*. ]] || break
+    _coswitch_hold_more+=${chunk%.}
+  done
+  /bin/stty min 1 time 0 </dev/tty
+}
+
+# Change the tty only after a complete answer arrived from the same wire version.
+# The terminal's input queue is drained before the question is drawn.
+_coswitch_hold_keys() {
+  local saved rc=0 _coswitch_hold_more='' lost='' byte='' nl=$'\n' cr=$'\r'
+  saved=$(/bin/stty -g </dev/tty) || return 2
+  if ! /bin/stty -icanon -echo -isig -ixon -ixoff -iexten </dev/tty || ! _coswitch_hold_rest; then
+    /bin/stty "$saved" </dev/tty
+    return 2
+  fi
+  case $_coswitch_hold_more in *[$cr$nl]*) lost='  What you typed after it was thrown away.'$nl ;; esac
+  if printf '%s%s' "$_coswitch_hold_text" "$lost" >/dev/tty; then
+    while byte=$(_coswitch_hold_byte); do
+      byte=${byte%.}
+      _coswitch_hold_rest || break
+      # ctrl-c, or a read that gave nothing, leaves the line unrun whatever came with it.
+      case $byte in ''|$'\003') break ;; esac
+      # One key on its own is an answer. Enter may follow it, and is none itself.
+      case $_coswitch_hold_more in *[!$cr$nl]*) continue ;; esac
+      case $byte in
+        [1-9]) [[ -n ${_coswitch_hold_choices[byte]-} ]] || continue ;;
+        r|$'\e') ;;
+        *) continue ;;
+      esac
+      _coswitch_hold_answer=$byte
+      break
+    done
+  fi
+  /bin/stty "$saved" </dev/tty || rc=1
+  return "$rc"
+}
+
+_coswitch_hold_answer_line() {
+  local _coswitch_hold_answer=
+  if _coswitch_hold_keys; then
+    case $_coswitch_hold_answer in
+      r)
+        _coswitch_hold_quiet+=("$_coswitch_hold_key")
+        return 0
+        ;;
+      [1-9])
+        local name=${_coswitch_hold_choices[_coswitch_hold_answer]-}
+        [[ -n $name ]] || return 1
+        coswitch hold switch -- "$name" "$_coswitch_hold_revision" </dev/tty >/dev/tty 2>&1 || return 1
+        [[ ${COSWITCH_CONTEXT-} == "$name" ]]
+        return
+        ;;
+    esac
+    return 1
+  else
+    [[ $? == 2 ]]
+  fi
+}

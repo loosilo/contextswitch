@@ -461,7 +461,7 @@ class OlderReleaseTest(unittest.TestCase):
     minutes apart. A stand-in is the program, so only the script is tried."""
 
     PATH = PATH_LINE + " # added by coswitch"
-    ASSETS = ["coswitch_Darwin_x86_64", "coswitch_Linux_x86_64"]
+    ASSETS = ["coswitch_Darwin_x86_64", "coswitch_Darwin_arm64", "coswitch_Linux_x86_64", "coswitch_Linux_aarch64"]
 
     def setUp(self):
         world = tempfile.TemporaryDirectory()

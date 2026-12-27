@@ -71,7 +71,8 @@ If yours isn't there, the switch stops and says where it looked. A virtualenv br
 **A Postgres service** is a name in `~/.pg_service.conf`, with a host, a database and a user under it.
 
 **GitHub, Claude Code and Azure** keep their sign-in in a folder. Write a folder that doesn't exist yet, switch,
-and sign in once with the tool itself. From then on that folder is that account.
+and sign in once with the tool itself. From then on that folder is that account. `gh` has to be 2.75 or newer for
+this: an older one can go on acting as the account you had before.
 
 ## When a name points at nothing
 

@@ -149,8 +149,8 @@ This terminal: bakery, since 06:03
 Nothing moves by itself. For a password it says `keychain now has another` and doesn't show either. What you
 changed by hand in this terminal is kept.
 
-[`coswitch set`](lanes.md) changes one value in this terminal. In a terminal that is behind like this one, it
-brings the context's other changes along, and says so.
+There's one exception. [`coswitch set`](lanes.md) changes one value in this terminal, and if the terminal is behind
+like this one, it brings the context's other changes along. It says so when it does.
 
 ## Which number is whose
 

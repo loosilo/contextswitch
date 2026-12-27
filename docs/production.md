@@ -75,8 +75,8 @@ Back to shop-staging (was shop-live).
 ```
 
 If the place you came from asks for a reason too, coswitch doesn't go there by itself, since nobody may be there
-to answer. Then this terminal gets back what it had before you first switched, and coswitch says why. The switch
-tells you beforehand which it will be.
+to answer. Then this terminal gets back what it had before you first switched, and coswitch says why. When
+you switch to live, it already tells you where the hour will end.
 
 ## When you were on live, and why
 

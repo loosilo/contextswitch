@@ -82,20 +82,21 @@ const bashTab = `_coswitch_tab() {
   case $cur in [\"\']*) quote=${cur:0:1} cur=${cur:1} ;; esac
   words[${#words[@]}-1]=$cur
   if [[ ${words[1]} == run && ${words[${#words[@]}-2]} == -- ]]; then
-    # a command: all of PATH can fit, too many to quote one by one in the loop below
+    # a command: all of PATH can fit, too many to quote one by one in the loop below, so only one
+    # left alone goes through it
     IFS=$'\n' read -r -d '' -a COMPREPLY <<< "$(compgen -c -- "$cur" | command sort -u)" || :
-    [[ ${#COMPREPLY[@]} != 1 || $quote ]] || COMPREPLY=("${COMPREPLY[0]} ")
-    return 0
+    (( ${#COMPREPLY[@]} == 1 )) || return 0
+  else
+    answers=$(command coswitch __complete "${words[@]:1}" 2>/dev/null) || :
+    while IFS= read -r value; do
+      case $value in
+      :[0-9]*) directive=${value#:} ;;
+      ?*) value=${value%%$'\t'*}
+        [[ $cur == -*=* ]] && value=${cur%%=*}=$value # --context=name: the values are names alone
+        [[ $value == "$cur"* ]] && COMPREPLY[${#COMPREPLY[@]}]=$value ;;
+      esac
+    done <<< "$answers"
   fi
-  answers=$(command coswitch __complete "${words[@]:1}" 2>/dev/null) || :
-  while IFS= read -r value; do
-    case $value in
-    :[0-9]*) directive=${value#:} ;;
-    ?*) value=${value%%$'\t'*}
-      [[ $cur == -*=* ]] && value=${cur%%=*}=$value # --context=name: the values are names alone
-      [[ $value == "$cur"* ]] && COMPREPLY[${#COMPREPLY[@]}]=$value ;;
-    esac
-  done <<< "$answers"
   (( directive & 2 )) && space=
   [[ $cur == *[=:]* ]] && keep=${cur%"${cur##*[=:]}"}
   for i in ${!COMPREPLY[@]}; do

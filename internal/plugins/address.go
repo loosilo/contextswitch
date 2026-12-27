@@ -95,7 +95,24 @@ var (
 	personName = regexp.MustCompile(`^_*[A-Z]?[a-z]+(?:[A-Z][a-z]+|[._+-]+[A-Z]?[a-z]+)*[0-9]{0,4}_*$`)
 	knownToken = regexp.MustCompile(`^(?:gh[a-z]_|github_pat_|glpat-|xox[a-z]-|npm_|hf_|pypi-|whsec_|(?:sk|pk|rk)[-_](?:live|test|proj|ant)|AKIA|ASIA|eyJ)`)
 	alnumRun   = regexp.MustCompile(`[A-Za-z0-9]+`)
+	tokenWord  = regexp.MustCompile(`[A-Za-z0-9_-]+`)
 )
+
+// ValueLooksSecret says whether value has in it what only a secret looks like, wherever it stands: a
+// token of a known kind, a long run that a machine made, a private key or a sign-in header. It is for a
+// value coswitch knows nothing of but its variable's name.
+func ValueLooksSecret(value string) bool {
+	lower := strings.ToLower(value)
+	if strings.Contains(lower, "authorization:") || strings.Contains(lower, "bearer ") || strings.Contains(value, "PRIVATE KEY") {
+		return true
+	}
+	known := func(word string) bool { return len(word) >= 12 && knownToken.MatchString(word) }
+	if slices.ContainsFunc(tokenWord.FindAllString(value, -1), known) {
+		return true
+	}
+	// A folder a machine named is no secret, and says where the variable points.
+	return !strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "~/") && holdsKeyRun(value)
+}
 
 // secretParts are the places in value that are not to be read, in order. anyLone takes whatever stands
 // alone before an @ for a token. inText says value is a word of a message, where what was hidden already,

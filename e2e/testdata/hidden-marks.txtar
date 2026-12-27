@@ -1,0 +1,59 @@
+# Dots look alike, so the list a switch prints says of a hidden value whether the terminal has it for
+# the first time, has another than it had, or the same one.
+terminal zsh marks.sh
+stdout '(?s)== first\nSwitched to bikehire\n  MAIL_TOKEN +••••••  new\n  DATABASE_URL +postgres://app:••••••@db\.example/shop  new\n'
+stdout '(?s)== again\nSwitched to bikehire\n  MAIL_TOKEN +••••••  same\n  DATABASE_URL +postgres://app:••••••@db\.example/shop  same\n'
+stdout '(?s)== other\nSwitched to museum\n  MAIL_TOKEN +••••••  changed\n  DATABASE_URL +postgres://app:••••••@db\.example/shop\n +was the same but for ••••••\n  TICKETS_KEY +••••••  new\n'
+stdout '(?s)== back\nBack to bikehire \(was museum\)\.\n  MAIL_TOKEN +••••••  changed\n  DATABASE_URL +postgres://app:••••••@db\.example/shop\n +was the same but for ••••••\n  TICKETS_KEY +not set  was ••••••\n'
+# `off` gives back what somebody had by hand before coswitch, another value than the context's.
+stdout '(?s)== off\ncoswitch is off.*\n  MAIL_TOKEN +••••••  changed\n'
+! stdout 'zz-'
+
+# A long address is told from another customer's by its end. Its middle makes room for the word, so
+# that the list is no longer for it.
+terminal zsh long.sh
+stdout '(?s)== first\nSwitched to greengrocer\n  DATABASE_URL  postgres://app:••••••@db\.green[^ \n]*…[^ \n]*:5432/orders_db  new\n== again\nSwitched to greengrocer\n  DATABASE_URL  postgres://app:••••••@db\.green[^ \n]*…[^ \n]*:5432/orders_db  same\n'
+! stdout 'zz-'
+# Two long addresses that are shown keep both their ends, the one come to and the one left.
+stdout '\n  DATABASE_URL  postgres://app@db\.butcher[^ \n]*…[^ \n]*/orders_butcher\n {16}was postgres://app@db\.bakery[^ \n]*…[^ \n]*/orders_bakery\n'
+
+-- marks.sh --
+set -e
+export MAIL_TOKEN_UNUSED=1
+echo '== first'
+coswitch use bikehire
+echo '== again'
+coswitch use bikehire
+echo '== other'
+coswitch use museum
+echo '== back'
+coswitch back
+coswitch off >/dev/null 2>&1
+export MAIL_TOKEN=zz-one
+coswitch use museum >/dev/null 2>&1
+echo '== off'
+coswitch off
+
+-- long.sh --
+set -e
+echo '== first'
+coswitch use greengrocer
+echo '== again'
+coswitch use greengrocer
+coswitch use bakery
+coswitch use butcher
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bikehire:
+    MAIL_TOKEN: zz-one
+    DATABASE_URL: postgres://app:zz-first@db.example/shop
+  museum:
+    MAIL_TOKEN: zz-two
+    DATABASE_URL: postgres://app:zz-second@db.example/shop
+    TICKETS_KEY: zz-three
+  greengrocer:
+    DATABASE_URL: postgres://app:zz-fourth@db.greengrocer.example.org:5432/orders_db
+  bakery:
+    DATABASE_URL: postgres://app@db.bakery.internal.example.org:5432/orders_bakery
+  butcher:
+    DATABASE_URL: postgres://app@db.butcher.internal.example.org:5432/orders_butcher

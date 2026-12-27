@@ -130,10 +130,11 @@ type Key struct {
 	Then  string // the key the form asks for after this one
 	// With are the keys that mean nothing without this one: they go when it is removed.
 	With    []string
-	Empty   bool   // "" is a value of its own here, not the same as leaving it out
-	Secret  bool   // its value must not be shown: it sets a variable named like a secret
-	Help    string // what it does
-	Changes string // what it changes in the terminal
+	Empty   bool     // "" is a value of its own here, not the same as leaving it out
+	Secret  bool     // its value must not be shown: it sets a variable named like a secret
+	Help    string   // what it does
+	Changes string   // what it changes in the terminal, as help says it
+	Vars    []string // the variables it sets, PATH aside; none when only running the plugin tells
 	Example string
 }
 

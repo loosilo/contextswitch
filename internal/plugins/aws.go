@@ -42,8 +42,8 @@ func (AWS) Part() Part    { return Part{Name: "aws", Label: "AWS", Main: "profil
 func (AWS) Keys() []Key {
 	return []Key{
 		{Name: "profile", Ask: "Which AWS role?", With: []string{"region"}, Help: "profile in ~/.aws/config; signs in to AWS SSO first when its token has expired",
-			Changes: "AWS_PROFILE; unsets " + strings.Join(overridesProfile, ", "), Example: "acme-dev/AdministratorAccess"},
-		{Name: "region", Label: "AWS region", Help: "region for the AWS CLI and SDKs; the profile's own when not set", Changes: "AWS_REGION, AWS_DEFAULT_REGION", Example: "eu-west-1"},
+			Changes: "AWS_PROFILE; unsets " + strings.Join(overridesProfile, ", "), Vars: []string{"AWS_PROFILE"}, Example: "acme-dev/AdministratorAccess"},
+		{Name: "region", Label: "AWS region", Help: "region for the AWS CLI and SDKs; the profile's own when not set", Changes: "AWS_REGION, AWS_DEFAULT_REGION", Vars: []string{"AWS_REGION", "AWS_DEFAULT_REGION"}, Example: "eu-west-1"},
 	}
 }
 

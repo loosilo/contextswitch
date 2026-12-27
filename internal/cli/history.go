@@ -29,6 +29,9 @@ type historyEntry struct {
 func (a *app) historyPath() string { return filepath.Join(a.world.StateDir, "history.jsonl") }
 
 func (a *app) logHistory(command string, f terminal.Frame) {
+	if plugins.InVersionCheck() { // the history is of what the person ran
+		return
+	}
 	set := map[string]string{}
 	raw := a.rawSettings(f)
 	for k := range f.Set {

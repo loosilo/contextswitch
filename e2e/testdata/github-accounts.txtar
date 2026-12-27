@@ -39,6 +39,9 @@ stdout '^== use started gh 1 times$'
 stdout '^== doctor started gh 1 times$'
 # Typed, it starts twice: itself, and once more for the version its own coswitch asks.
 stdout '^== typed, gh started 2 times$'
+# The history has the run their script makes, and none for the coswitch a version check starts.
+stdout '^== checks logged 0 runs$'
+stdout '^== typed gh logged 1 run$'
 
 # One that hangs holds a switch up for a second, not for as long as what it started runs.
 terminal bash slow.sh
@@ -109,9 +112,11 @@ echo "== use started gh $(wc -l <"$WORK/starts" | tr -d ' ') times"
 : >"$WORK/starts"
 coswitch doctor >/dev/null 2>&1
 echo "== doctor started gh $(wc -l <"$WORK/starts" | tr -d ' ') times"
+echo "== checks logged $(coswitch history --json | grep -c '"run"') runs"
 : >"$WORK/starts"
 gh --version >/dev/null 2>&1
 echo "== typed, gh started $(wc -l <"$WORK/starts" | tr -d ' ') times"
+echo "== typed gh logged $(coswitch history --json | grep -c '"run"') run"
 
 -- slow.sh --
 export PATH="$WORK/slow:$PATH"

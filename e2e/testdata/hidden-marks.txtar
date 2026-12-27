@@ -9,11 +9,13 @@ stdout '(?s)== back\nBack to bikehire \(was museum\)\.\n  MAIL_TOKEN +•••�
 stdout '(?s)== off\ncoswitch is off.*\n  MAIL_TOKEN +••••••  changed\n'
 ! stdout 'zz-'
 
-# A long address is told from another customer's by its end. It stays whole, and the word goes under it.
+# A long address is told from another customer's by its end. Its middle makes room for the word, so
+# that the list is no longer for it.
 terminal zsh long.sh
-stdout '(?s)== first\nSwitched to greengrocer\n  DATABASE_URL  postgres://app:••••••@db\.greengrocer\.example\.org:5432/orders_db\n {16}new\n'
-stdout '(?s)== again\nSwitched to greengrocer\n  DATABASE_URL  postgres://app:••••••@db\.greengrocer\.example\.org:5432/orders_db\n {16}same\n'
+stdout '(?s)== first\nSwitched to greengrocer\n  DATABASE_URL  postgres://app:••••••@db\.green[^ \n]*…[^ \n]*:5432/orders_db  new\n== again\nSwitched to greengrocer\n  DATABASE_URL  postgres://app:••••••@db\.green[^ \n]*…[^ \n]*:5432/orders_db  same\n'
 ! stdout 'zz-'
+# Two long addresses that are shown keep both their ends, the one come to and the one left.
+stdout '\n  DATABASE_URL  postgres://app@db\.butcher[^ \n]*…[^ \n]*/orders_butcher\n {16}was postgres://app@db\.bakery[^ \n]*…[^ \n]*/orders_bakery\n'
 
 -- marks.sh --
 set -e
@@ -38,6 +40,8 @@ echo '== first'
 coswitch use greengrocer
 echo '== again'
 coswitch use greengrocer
+coswitch use bakery
+coswitch use butcher
 -- home/.config/coswitch/config.yaml --
 contexts:
   bikehire:
@@ -49,3 +53,7 @@ contexts:
     TICKETS_KEY: zz-three
   greengrocer:
     DATABASE_URL: postgres://app:zz-fourth@db.greengrocer.example.org:5432/orders_db
+  bakery:
+    DATABASE_URL: postgres://app@db.bakery.internal.example.org:5432/orders_bakery
+  butcher:
+    DATABASE_URL: postgres://app@db.butcher.internal.example.org:5432/orders_butcher

@@ -7,8 +7,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/loosilo/contextswitch/internal/hold"
 	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
@@ -80,7 +78,7 @@ func (a *app) leftovers(p *plan, lookup func(string) (string, bool)) []leftover 
 		// given its sign-in headers.
 		hide := secret[name] || a.state.HoldsSecret(name) || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") ||
 			plugins.ValueLooksSecret(plugins.HidePasswords(name, l.shown))
-		l.shown = ansi.Truncate(a.said(name, l.shown, hide), 48, "…")
+		l.shown = ui.ClipMiddle(a.said(name, l.shown, hide), 48)
 		out = append(out, *l)
 	}
 	return out

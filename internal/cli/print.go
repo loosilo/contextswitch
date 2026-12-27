@@ -395,11 +395,7 @@ func (a *app) printReportLanes(lanes []ui.HereLane, width int, production bool) 
 				value += "  " + role
 			}
 		}
-		room := width - visible(line)
-		if l.Mark != "" { // it takes its room from the value, so that it never costs a line
-			room -= 2 + len(l.Mark)
-		}
-		line += ansi.Truncate(value, max(1, room), "…")
+		line += ansi.Truncate(value, max(1, width-visible(line)), "…")
 		var below string
 		if since := cmp.Or(l.Mark, l.Was); since != "" {
 			if l.Mark == "" {

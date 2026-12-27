@@ -631,7 +631,7 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 	}
 	cut := clip
 	if l.Off { // it is compared with what it should be
-		cut = clipMiddle
+		cut = ClipMiddle
 	}
 	avail := inner - labelW
 	check := ""

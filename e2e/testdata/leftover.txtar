@@ -31,6 +31,11 @@ terminal zsh clean.sh
 terminal zsh many.sh
 stdout '^! Still set, not by coswitch: LABELS_TRAY=9 \(bikehire and 2 more set it, museum doesn''t\)$'
 
+# A long address is cut in its middle: its end is the database, which tells two customers apart.
+terminal zsh address.sh
+stdout '^! Still set, not by coswitch: DATABASE_URL=postgres://app:••••••@db\.green[^ ]*…[^ ]*:5432/orders_db \(bikehire sets it, museum doesn''t\)$'
+! stdout 'zz-'
+
 # Variables of different contexts are each said with their own.
 terminal zsh owners.sh
 stdout '^! Still set, not by coswitch: LABELS_TRAY=2 \(bikehire sets it\) and SHOP_URL=http://old\.example \(bakery sets it\); museum sets neither$'
@@ -85,6 +90,16 @@ cp ~/.config/coswitch/many.yaml ~/.config/coswitch/config.yaml
 export LABELS_TRAY=9
 coswitch use museum
 
+-- address.sh --
+set -e
+cp ~/.config/coswitch/address.yaml ~/.config/coswitch/config.yaml
+export DATABASE_URL=postgres://app:zz-password@db.greengrocer.example.org:5432/orders_db
+coswitch use museum
+
+-- home/.config/coswitch/address.yaml --
+contexts:
+  bikehire: {DATABASE_URL: postgres://app@db.example/shop}
+  museum: {LABELS_ACCOUNT: museum}
 -- owners.sh --
 set -e
 cp ~/.config/coswitch/owners.yaml ~/.config/coswitch/config.yaml

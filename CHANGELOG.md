@@ -22,7 +22,7 @@ A password that coswitch recognises inside an address now shows as dots. It can 
 - A password that coswitch recognises in an address such as `DATABASE_URL` shows as `••••••`, and so do
   signatures and tokens in the query, the password in `BUNDLE_<HOST>`, and a token before the `@`, unless it
   could be a plain user name. The rest of the address is still shown, and programs get the value unchanged. Up
-  to 0.3.0 all of it was printed. A variable named like a secret, such as `AUTH_TOKEN_URL`, is dots only, as before.
+  to 0.3.0 all of it was printed, unless it came from the keychain. A variable named like a secret, such as `AUTH_TOKEN_URL`, is dots only, as before.
 - While you type an address at a prompt, its password is hidden too. Digits at its start show for as long as they
   could be a port.
 - It goes by how the address is written. A `/`, `?` or `#` in a password, not written as `%2F`, `%3F` or `%23`,

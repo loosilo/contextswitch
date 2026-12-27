@@ -36,7 +36,7 @@ _coswitch_hold_bash_ask() {
   local _coswitch_hold_line=$1 _coswitch_hold_packet=''
   local _coswitch_hold_key _coswitch_hold_revision _coswitch_hold_text mode=plain
   local -a _coswitch_hold_choices
-  [[ ${PROMPT_COMMAND[*]-} == *'_coswitch_hold_bash_prompt=1 _coswitch_hold_bash_status=$?'* ]] || return 0
+  [[ ${PROMPT_COMMAND[*]-} == *_coswitch_hold_bash_start* ]] || return 0
   [[ -z ${_coswitch_hold_bash_no-} ]] || return 1
   shopt -q extdebug && _coswitch_hold_enabled || return 0
   [[ -z ${_coswitch_hold_bash_switched-}${_coswitch_hold_bash_dead-} ]] || return 0
@@ -59,7 +59,7 @@ _coswitch_hold_bash_ask() {
 
 _coswitch_hold_bash_before() {
   # The first command of PROMPT_COMMAND restores the user's trap before the prompt runs.
-  [[ $1 != '_coswitch_hold_bash_prompt=1 _coswitch_hold_bash_status=$?' &&
+  [[ $1 != 'eval "$_coswitch_hold_bash_start"' && $1 != '_coswitch_hold_bash_prompt=1 _coswitch_hold_bash_status=$?' &&
      -z ${_coswitch_hold_bash_prompt-} && ${#FUNCNAME[@]} == 1 &&
      ${BASH_SUBSHELL:-0} == 0 && -z ${COMP_LINE-}${READLINE_LINE+x} && -z ${BASH_SOURCE[1]-} ]] || return 0
   # In a shell that stops at the first failure, a command that is not run would close the terminal.
@@ -96,11 +96,51 @@ _coswitch_hold_bash_keep() {
   return "$status"
 }
 
+# Never inside a function, where the person's DEBUG trap cannot be read and one set may not last. Nor
+# once the hook that takes the trap away again is gone.
 _coswitch_hold_bash_prepare() {
-  _coswitch_hold_locate 0 && [[ $_coswitch_hold_where == wrong ]]
+  (( ${#FUNCNAME[@]} == 1 )) && [[ ${PROMPT_COMMAND[*]-} == *_coswitch_hold_bash_start* ]] &&
+    _coswitch_hold_locate 0 && [[ $_coswitch_hold_where == wrong ]]
 }
 
-_coswitch_hold_bash_capture() { _coswitch_hold_bash_action=$2; }
+# VS Code runs what it found in PROMPT_COMMAND inside a function of its own. Both hooks move out, in front
+# of that function, from the next prompt on.
+_coswitch_hold_bash_unwrap() {
+  [[ ${PROMPT_COMMAND-} == __vsc_prompt_cmd_original &&
+     ${__vsc_original_prompt_command-} == *_coswitch_hold_bash_start* ]] || return 0
+  local start='eval "$_coswitch_hold_bash_start"' end='eval "$_coswitch_hold_bash_end"' i
+  __vsc_original_prompt_command=${__vsc_original_prompt_command//"$start"/:}
+  __vsc_original_prompt_command=${__vsc_original_prompt_command//"$end"/:}
+  for i in "${!PROMPT_COMMAND[@]}"; do
+    [[ ${PROMPT_COMMAND[i]} != "$end" ]] || unset "PROMPT_COMMAND[$i]"
+  done
+  PROMPT_COMMAND=$start$'\n'$end$'\n'__vsc_prompt_cmd_original
+}
+
+# The last thing at each prompt. bash-preexec and, before Bash 4.4, starship take the first command after
+# their own prompt hook for the typed one, and coswitch's commands have just been that: say again that the
+# next one is. The exit status goes on to whatever hook still follows.
+_coswitch_hold_bash_done() {
+  _coswitch_hold_bash_prompt=
+  ! declare -F __bp_interactive_mode >/dev/null 2>&1 || __bp_preexec_interactive_mode=on
+  case ${PROMPT_COMMAND[*]-} in
+    *starship_precmd[!_]*_coswitch_hold_bash_end* | *starship_precmd_post*_coswitch_hold_bash_end*)
+      STARSHIP_PREEXEC_READY=true
+      ;;
+  esac
+  case $- in *e*) return 0 ;; esac
+  return "${_coswitch_hold_bash_status:-0}"
+}
+
+_coswitch_hold_bash_capture() { _coswitch_hold_bash_action=${2-}; }
+
+# Whether the DEBUG trap is still the one coswitch set. One set since then is the person's, or their
+# tool's, and stays.
+_coswitch_hold_bash_mine() {
+  local _coswitch_hold_bash_action=
+  eval "_coswitch_hold_bash_capture ${1#trap }"
+  [[ $_coswitch_hold_bash_action == "$_coswitch_hold_bash_composed" ]]
+}
 
 _coswitch_hold_bash_install() {
   # The last argument of the trap's last command is what $_ is afterwards: it is given back.
@@ -128,11 +168,12 @@ _coswitch_hold_bash_install() {
 
 case $- in
   *i*)
-    if [[ -t 0 && -z ${in_coswitch_plugin-}${in_coswitch_run-} && -z ${_coswitch_hold_loaded-} ]]; then
+    if [[ -t 0 && -z ${in_coswitch_plugin-}${in_coswitch_run-} ]]; then
       # A DEBUG trap set in a function can be restored on return from that function.
       # Install and remove the composed action at the prompt's top level.
       _coswitch_hold_bash_start='_coswitch_hold_bash_prompt=1 _coswitch_hold_bash_status=$?
-if [[ -n ${_coswitch_hold_bash_armed-} ]]; then
+_coswitch_hold_bash_unwrap
+if [[ -n ${_coswitch_hold_bash_armed-} ]] && _coswitch_hold_bash_mine "$(trap -p DEBUG)"; then
   trap - DEBUG
   if [[ -n $_coswitch_hold_bash_debug ]]; then eval "$_coswitch_hold_bash_debug"; fi
 fi
@@ -141,16 +182,29 @@ _coswitch_hold_bash_reset "$_coswitch_hold_bash_status"'
   _coswitch_hold_bash_install "$(trap -p DEBUG)"
   trap -- "$_coswitch_hold_bash_composed" DEBUG
 fi
-_coswitch_hold_bash_prompt='
-      # Only from 5.1 does Bash run every element of an array; before that, all has to be in the first.
-      case $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)):$(declare -p PROMPT_COMMAND 2>/dev/null) in
-        '1:declare -a '*)
-          PROMPT_COMMAND=("$_coswitch_hold_bash_start" ${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} "$_coswitch_hold_bash_end")
-          ;;
-        *)
-          PROMPT_COMMAND=$_coswitch_hold_bash_start$'\n'${PROMPT_COMMAND:-}$'\n'$_coswitch_hold_bash_end
-          ;;
-      esac
+_coswitch_hold_bash_done'
+      # PROMPT_COMMAND gets two short words and not the code: tools that read it, such as bash-preexec,
+      # take many seconds over a long one. It is asked what it holds, since a startup file read again may
+      # have set it anew.
+      if [[ ${PROMPT_COMMAND[*]-} != *_coswitch_hold_bash_start* ]]; then
+        # In an array the last hook can outlive the first, and must not be there twice.
+        if [[ ${PROMPT_COMMAND[*]-} == *_coswitch_hold_bash_end* ]]; then
+          for _coswitch_hold_i in "${!PROMPT_COMMAND[@]}"; do
+            [[ ${PROMPT_COMMAND[_coswitch_hold_i]} != 'eval "$_coswitch_hold_bash_end"' ]] ||
+              unset "PROMPT_COMMAND[$_coswitch_hold_i]"
+          done
+          unset _coswitch_hold_i
+        fi
+        # Only from 5.1 does Bash run every element of an array; before that, all has to be in the first.
+        case $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)):$(declare -p PROMPT_COMMAND 2>/dev/null) in
+          '1:declare -a '*)
+            PROMPT_COMMAND=('eval "$_coswitch_hold_bash_start"' ${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} 'eval "$_coswitch_hold_bash_end"')
+            ;;
+          *)
+            PROMPT_COMMAND='eval "$_coswitch_hold_bash_start"'$'\n'${PROMPT_COMMAND:-}$'\n''eval "$_coswitch_hold_bash_end"'
+            ;;
+        esac
+      fi
       _coswitch_hold_loaded=1
     fi
     ;;

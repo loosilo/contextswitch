@@ -247,3 +247,15 @@ func TestHoldShowsTheSSHKeyAndNotTheCommandMadeOfIt(t *testing.T) {
 		t.Errorf("the command is shown:\n%s", message)
 	}
 }
+
+func TestHoldOnSaysThatAFolderIsNeeded(t *testing.T) {
+	a, out, _ := commandApp(t)
+	a.world.StateDir = t.TempDir()
+	t.Setenv("COSWITCH_HOLD_SHELL", "1")
+	if err := a.holdOn(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "no context has a folder yet") || !strings.Contains(out.String(), "coswitch edit") {
+		t.Fatalf("hold on does not say what it needs:\n%s", out)
+	}
+}

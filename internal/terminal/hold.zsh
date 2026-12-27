@@ -79,15 +79,26 @@ _coswitch_hold_zsh_check() {
 }
 
 _coswitch_hold_zsh_enter() {
-  local _coswitch_hold_refused=''
+  # A widget that wraps this one, set up again when the startup file is read again, can call back in
+  # here. The line has been looked at already, so it is only taken.
+  if (( ${+_coswitch_hold_inside} )); then
+    zle .accept-line
+    return
+  fi
+  local _coswitch_hold_inside=1 _coswitch_hold_refused=''
   { _coswitch_hold_zsh_check } always { TRY_BLOCK_ERROR=0 }
   [[ -n $_coswitch_hold_refused ]] || zle _coswitch_hold_accept
 }
 
 if [[ -o interactive && -t 0 && -z ${in_coswitch_plugin-}${in_coswitch_run-} ]] &&
-   zmodload zsh/parameter zsh/system zsh/datetime && (( ! $+widgets[_coswitch_hold_accept] )); then
-  typeset -ga _coswitch_hold_folders _coswitch_hold_contexts _coswitch_hold_quiet
-  zle -A accept-line _coswitch_hold_accept
-  zle -N accept-line _coswitch_hold_zsh_enter
+   zmodload zsh/parameter zsh/system zsh/datetime; then
+  # Enter is wrapped once, and again only when something beneath has taken it back: then it holds what
+  # it held before coswitch wrapped it, as when the startup file is read again.
+  if (( ! $+widgets[_coswitch_hold_accept] )) || [[ ${widgets[accept-line]} == "${_coswitch_hold_under-}" ]]; then
+    typeset -ga _coswitch_hold_folders _coswitch_hold_contexts _coswitch_hold_quiet
+    typeset -g _coswitch_hold_under=${widgets[accept-line]}
+    zle -A accept-line _coswitch_hold_accept
+    zle -N accept-line _coswitch_hold_zsh_enter
+  fi
   _coswitch_hold_loaded=1
 fi

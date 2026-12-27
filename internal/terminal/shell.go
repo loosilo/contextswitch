@@ -86,9 +86,10 @@ const bashHook = `_coswitch_expire() {
     coswitch back --expired || :
   fi
 }
-if [ -z "${_coswitch_hold_loaded-}" ]; then
-  case ";${PROMPT_COMMAND:-};" in *";_coswitch_expire;"*) ;; *) PROMPT_COMMAND="_coswitch_expire${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac
-fi
+case "${PROMPT_COMMAND[*]-}" in
+  *_coswitch_expire*) ;;
+  *) PROMPT_COMMAND="_coswitch_expire${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+esac
 `
 
 //go:embed hold.sh

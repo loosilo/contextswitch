@@ -16,6 +16,7 @@ type Message struct {
 	Past         *Past // set when the folder is not named and its commits say whose it is
 	Title        string
 	Rows         []Row    // one for each context that could be meant, up to nine
+	Cannot       []Cannot // contexts that could be meant and cannot be switched to
 	Now          string   // the value the line would have as the terminal is
 	Also         []string // what else switching changes
 	First        bool     // nobody on this machine has seen one
@@ -25,6 +26,12 @@ type Message struct {
 type Row struct {
 	Name, Value string
 	Production  bool
+}
+
+// Cannot is a context the folder belongs to that switching to would fail.
+type Cannot struct {
+	Name, Why string
+	Use       string // the command that says it in full
 }
 
 // Past is what the last commits of a folder say.
@@ -138,8 +145,22 @@ func (m Message) Text(width int, color bool) string {
 	}
 	out := []string{""}
 	out = append(out, fold(m.head(mark), width)...)
+	for _, c := range m.Cannot {
+		out = append(out, "")
+		out = append(out, fold(printable(c.Name)+" can't be switched to:", width)...)
+		for _, line := range fold(printable(c.Why), width-2) {
+			out = append(out, "  "+line)
+		}
+		use := "`" + printable(c.Use) + "`"
+		// not to be cut: it is there to be typed
+		for _, line := range fold(strings.ReplaceAll(use, " ", "\u00a0")+" says what to do about it.", width) {
+			out = append(out, strings.ReplaceAll(line, "\u00a0", " "))
+		}
+	}
 	out = append(out, "")
-	out = append(out, fold(printable(m.Title), width)...)
+	if m.Title != "" {
+		out = append(out, fold(printable(m.Title), width)...)
+	}
 
 	type row struct{ key, value, action, mark string }
 	production := "  " + mark(red, "production")
@@ -164,7 +185,7 @@ func (m Message) Text(width int, color bool) string {
 		after = max(after, ansi.StringWidth(r.action+r.mark))
 	}
 	const left = 9 // four spaces, the key, and room to the value
-	columns := left+values+3+after <= width
+	columns := values > 0 && left+values+3+after <= width
 	under := func(text string) {
 		for _, line := range fold(text, width-left+2) {
 			out = append(out, strings.Repeat(" ", left-2)+line)
@@ -174,6 +195,10 @@ func (m Message) Text(width int, color bool) string {
 		key := "    " + mark(bold, r.key) + strings.Repeat(" ", left-4-len(r.key))
 		if columns {
 			out = append(out, key+r.value+strings.Repeat(" ", values-ansi.StringWidth(r.value)+3)+r.action+r.mark)
+			continue
+		}
+		if values == 0 { // only running it as it is, and no value to tell it by
+			out = append(out, key+r.action+r.mark)
 			continue
 		}
 		out = append(out, key+end(r.value, width-left))

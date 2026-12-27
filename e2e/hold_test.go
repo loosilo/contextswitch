@@ -546,6 +546,30 @@ func TestHoldLeavesWhatItSaidOnTheScreen(t *testing.T) {
 	}
 }
 
+// With nothing of the folder's to switch to, the question offers no number and a number does nothing.
+func TestHoldAsksWhenNoContextCanBeSwitchedTo(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		h := newHoldTerminal(t, shell, "")
+		h.write(t, ".config/coswitch/config.yaml",
+			"contexts:\n  bikes: {folder: ~/lindgren-bikes, DB_NAME: bikes, venv: {path: ~/no-venv}}\n", 0600)
+		asked := func(key string) at { return at{after: "don't run it", pause: 300 * time.Millisecond, send: key} }
+		out := h.timed(t, started(
+			at{after: holdPrompt, send: "./check\r"},
+			asked("1"),
+			at{pause: 900 * time.Millisecond, send: "\x1b"},
+			at{after: holdPrompt, send: clearLine(shell) + "./check\r"},
+			asked("r"),
+			at{after: "check ran with unset"},
+			at{after: holdPrompt, send: "exit 0\r"},
+		))
+		if !strings.Contains(out, "bikes can't be switched to:") || strings.Contains(out, "then run it") ||
+			strings.Count(out, "check ran with") != 1 || strings.Count(out, "Not run yet.") != 2 {
+			t.Fatalf("a context that cannot be switched to was mishandled:\n%s", out)
+		}
+	})
+}
+
 // at is one thing typed: once the terminal shows after, and a pause has passed, send goes in as it is.
 type at struct {
 	after string

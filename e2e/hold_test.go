@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,11 +20,12 @@ const holdPrompt = "hold> "
 
 type holdTerminal struct {
 	home, shell string
+	raw         *bytes.Buffer // what timed read from the terminal, escapes and all, with a mark for each snap
 }
 
 func newHoldTerminal(t *testing.T, shell string, startup string) holdTerminal {
 	t.Helper()
-	h := holdTerminal{t.TempDir(), shell}
+	h := holdTerminal{home: t.TempDir(), shell: shell, raw: &bytes.Buffer{}}
 	h.write(t, ".config/coswitch/config.yaml", `contexts:
   bikes:
     folder: ~/lindgren-bikes
@@ -493,12 +495,92 @@ func TestHoldIgnoresAnArrowKey(t *testing.T) {
 	})
 }
 
+// zsh redraws the prompt after the answer, and must not go up over what has been said by then.
+func TestHoldLeavesWhatItSaidOnTheScreen(t *testing.T) {
+	t.Parallel()
+	for _, shell := range []string{"zsh", "bash"} {
+		for name, prompt := range map[string]string{"one line prompt": holdPrompt, "three line prompt": `\nfirst\nsecond\n` + holdPrompt} {
+			t.Run(shell+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				h := newHoldTerminal(t, shell, "")
+				h.after(t, "PS1=$'"+prompt+"'")
+				const config = `contexts:
+  bikes: {folder: ~/lindgren-bikes, DB_NAME: bikes, docker: {context: bikes-server}}
+  live: {folder: ~/parcels, DB_NAME: live, confirm: true}
+`
+				h.write(t, ".config/coswitch/config.yaml", config, 0600)
+				asked := func(key string) at { return at{after: "don't run it", pause: 300 * time.Millisecond, send: key} }
+				settled := func(snap, send string) at {
+					return at{after: holdPrompt, pause: 500 * time.Millisecond, snap: snap, send: send}
+				}
+				changed := asked("1")
+				changed.do = func() { h.write(t, ".config/coswitch/config.yaml", config+"# changed\n", 0600) }
+				h.timed(t, started(
+					at{after: holdPrompt, send: "./check\r"},
+					asked("1"),
+					at{after: "check ran with bikes"},
+					settled("note", "cd ../parcels\r"),
+					at{after: holdPrompt, send: "python3 -c 1\r"},
+					asked("1"),
+					at{after: "Reason (empty to cancel): ", send: "\r"},
+					at{after: "Cancelled;"},
+					settled("cancel", clearLine(shell)+"python3 -c 2\r"),
+					changed,
+					at{after: "contexts changed"},
+					settled("error", clearLine(shell)+"exit 0\r"),
+				))
+				screens := h.screens(t)
+				for snap, wants := range map[string][]string{
+					"note":   {"switch to bikes, then run it", "note: docker has no context bikes-server", "check ran with bikes"},
+					"cancel": {"Reason (empty to cancel):", "Cancelled; this terminal is unchanged."},
+					"error":  {"contexts changed while the line was waiting; run the command again"},
+				} {
+					for _, want := range wants {
+						if !strings.Contains(screens[snap], want) {
+							t.Errorf("%q is not on the screen after the %s:\n%s", want, snap, screens[snap])
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 // at is one thing typed: once the terminal shows after, and a pause has passed, send goes in as it is.
 type at struct {
 	after string
 	pause time.Duration
 	send  string
 	when  *time.Time // if set, when send went in
+	do    func()     // if set, done before send goes in
+	snap  string     // if set, the screen as it is then is kept under this name, for screens
+}
+
+// screens is what a terminal showed at each snap of timed, by name.
+func (h holdTerminal) screens(t *testing.T) map[string]string {
+	t.Helper()
+	dir := t.TempDir()
+	recording := filepath.Join(dir, "recording")
+	if err := os.WriteFile(recording, h.raw.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "frames")
+	if log, err := exec.Command("go", "run", "./render", recording, out).CombinedOutput(); err != nil {
+		t.Fatalf("render: %v\n%s", err, log)
+	}
+	files, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	screens := map[string]string{}
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(out, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		screens[strings.TrimSuffix(f.Name(), ".txt")] = string(data)
+	}
+	return screens
 }
 
 // timed is run for keys that must arrive apart, or while nothing new is drawn.
@@ -524,6 +606,7 @@ func (h holdTerminal) timed(t *testing.T, steps []at) string {
 		for {
 			n, err := tty.Read(buf)
 			mu.Lock()
+			h.raw.Write(buf[:n])
 			shown = escapes.ReplaceAll(append(shown, buf[:n]...), nil)
 			mu.Unlock()
 			if err != nil {
@@ -547,6 +630,14 @@ func (h holdTerminal) timed(t *testing.T, steps []at) string {
 			}
 		}
 		time.Sleep(step.pause)
+		if step.snap != "" {
+			mu.Lock()
+			fmt.Fprintf(h.raw, "@@FRAME %s@@\n", step.snap)
+			mu.Unlock()
+		}
+		if step.do != nil {
+			step.do()
+		}
 		if _, err := tty.WriteString(step.send); err != nil {
 			t.Fatalf("type %q: %v\n%s", step.send, err, text())
 		}

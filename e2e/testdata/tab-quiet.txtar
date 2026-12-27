@@ -5,22 +5,24 @@ env TERMINAL_TIMEOUT=60s
 chmod 755 bin/record
 chmod 755 bin/mine
 chmod 755 h/.config/coswitch/plugins/mine
-terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mi{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' '=coswitch lane picky {tab}{enter}' 'T> ' '=coswitch lane docker {tab}{enter}' 'T> ' '=coswitch set namespace={tab}{enter}' 'T> ' '=coswitch set {tab}{enter}' 'T> ' '=coswitch use museum {tab}{enter}' 'T> ' '=coswitch take {tab}{enter}' 'T> ' '=coswitch take mine {tab}{enter}' 'T> ' '=coswitch lane {tab}{enter}' 'T> ' '=coswitch secret rm API_KEY -c mu{tab}{enter}' 'T> ' exit
+terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mi{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' '=coswitch lane picky {tab}{enter}' 'T> ' '=coswitch lane docker {tab}{enter}' 'T> ' '=coswitch lane github {tab}{enter}' 'T> ' '=coswitch set namespace={tab}{enter}' 'T> ' '=coswitch set {tab}{enter}' 'T> ' '=coswitch use museum {tab}{enter}' 'T> ' '=coswitch take {tab}{enter}' 'T> ' '=coswitch take mine {tab}{enter}' 'T> ' '=coswitch lane {tab}{enter}' 'T> ' '=coswitch secret rm API_KEY -c mu{tab}{enter}' 'T> ' exit
 ! exists h/ran
 stdout '^LINE:use:museum$'
 stdout '^LINE:lane:mine'
 stdout '^LINE:secret:rm:API_KEY:-c:museum$'
 ! stdout 'coswitch: |hunter2'
-terminal -tty bash start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' '=coswitch lane docker {tab}{enter}' 'T> ' '=coswitch set namespace={tab}{enter}' 'T> ' '=coswitch set {tab}{tab}{enter}' 'T> ' '=coswitch take mine {tab}{enter}' 'T> ' exit
+terminal -tty bash start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' '=coswitch lane docker {tab}{enter}' 'T> ' '=coswitch lane github {tab}{enter}' 'T> ' '=coswitch set namespace={tab}{enter}' 'T> ' '=coswitch set {tab}{tab}{enter}' 'T> ' '=coswitch take mine {tab}{enter}' 'T> ' exit
 ! exists h/ran
 stdout '^LINE:use:museum$'
 ! stdout 'coswitch: |hunter2'
 
 # A mistake in one context leaves every name. A file that cannot be read at all gives none, and says nothing.
 cp mistake.yaml h/.config/coswitch/config.yaml
-terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch take variables mu{tab}{enter}' 'T> ' exit
+terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch take variables mu{tab}{enter}' 'T> ' '=coswitch secret rm -c museum DB_P{tab}{enter}' 'T> ' '=coswitch set API_U{tab}x{enter}' 'T> ' exit
 stdout '^LINE:use:museum$'
 stdout '^LINE:take:variables:museum$'
+stdout '^LINE:secret:rm:-c:museum:DB_PASS$'
+stdout '^LINE:set:API_URL=x$'
 ! stdout 'coswitch: |config.yaml|mistake'
 cp broken.yaml h/.config/coswitch/config.yaml
 terminal -tty zsh start.sh 'T> ' '=/bin/rm -f ~/ran{enter}' 'T> ' '=coswitch use mu{tab}{enter}' 'T> ' '=coswitch lane mine {tab}{enter}' 'T> ' exit
@@ -42,7 +44,7 @@ stdout '^LINE:use:mu$'
 
 -- start.sh --
 export HOME="$WORK/h" ZDOTDIR="$WORK/h" PATH="$WORK/bin:$PATH"
-for name in security secret-tool docker kubectl aws gcloud terraform git node python3; do cp "$WORK/bin/record" "$WORK/bin/$name"; done
+for name in security secret-tool docker kubectl aws gcloud terraform git gh node python3; do cp "$WORK/bin/record" "$WORK/bin/$name"; done
 shell=zsh; [ -n "$BASH_VERSION" ] && shell=bash
 printf 'eval "$(coswitch init %s)"\nPS1="T> "\ncoswitch() { printf LINE; printf ":%%s" "$@"; echo; }\n' "$shell" > "$HOME/.${shell}rc"
 exec "$shell" -i
@@ -63,6 +65,7 @@ check: echo "check" >> "$HOME/ran"
 contexts:
   museum:
     docker: colima
+    github: ~/gh-museum
     kubernetes: {namespace: exhibits}
     mine: gallery
     picky: two
@@ -78,6 +81,7 @@ contexts:
 contexts:
   museum:
     env: {API_URL: https://api.museum.example}
+    secrets: {DB_PASS: museum/DB_PASS}
   bakery:
     kubernets: {namespace: typo}
     expires: soon

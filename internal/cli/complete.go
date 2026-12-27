@@ -14,12 +14,16 @@ import (
 	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
+// readable is what Tab offers from: the file, past any mistake in it.
+func (a *app) readable() *config.Config { return config.Readable(config.DefaultPath(a.home)) }
+
 // contextNames are the contexts of the file, each with its description, but for those in skip.
 func (a *app) contextNames(skip ...string) []string {
 	var out []string
-	for _, c := range config.Listed(config.DefaultPath(a.home)) {
-		if !slices.Contains(skip, c.Name) {
-			out = append(out, c.Name+"\t"+a.shortValue(c.Description))
+	cfg := a.readable()
+	for _, name := range cfg.Order {
+		if !slices.Contains(skip, name) {
+			out = append(out, name+"\t"+a.shortValue(cfg.Contexts[name].Description))
 		}
 	}
 	return out
@@ -149,11 +153,8 @@ func (a *app) completeKeysEq() []string {
 // variableNames are the variables the contexts write under env or secrets, as kinds says: their names
 // alone, never a value or the name of a keychain item.
 func (a *app) variableNames(kinds ...string) []string {
-	if a.load() != nil {
-		return nil
-	}
 	var out []string
-	for _, ctx := range a.cfg.Contexts {
+	for _, ctx := range a.readable().Contexts {
 		for key := range ctx.Settings {
 			kind, name, _ := strings.Cut(key, ".")
 			if slices.Contains(kinds, kind) && plugins.IsVariable(name) {
@@ -166,12 +167,13 @@ func (a *app) variableNames(kinds ...string) []string {
 }
 
 // completeSecret offers the secrets of the context that secret set and rm would change: the one --context
-// names, or this terminal's. It reads the file, not the keychain.
+// names, or this terminal's. With neither, they would change none. It reads the file, not the keychain.
 func (a *app) completeSecret(context *string) cobra.CompletionFunc {
 	return func(_ *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
 		var out []string
-		if len(args) == 0 && a.load() == nil {
-			if name, err := a.findContext(cmp.Or(*context, a.state.Context)); err == nil {
+		if asked := cmp.Or(*context, a.state.Context); len(args) == 0 && asked != "" {
+			a.cfg = a.readable() // findContext reads a part of a name as the command does
+			if name, err := a.findContext(asked); err == nil {
 				for key := range a.cfg.Contexts[name].Settings {
 					if variable, ok := strings.CutPrefix(key, "secrets."); ok && plugins.IsVariable(variable) {
 						out = append(out, variable)
@@ -200,11 +202,12 @@ func (a *app) knownValues(full string) []string {
 			out = a.listed(full)
 		}
 	}
-	if len(out) > 0 || a.reg.LooksSecret(full) || a.load() != nil {
+	if len(out) > 0 || a.reg.LooksSecret(full) {
 		return out
 	}
-	for _, n := range a.cfg.Order {
-		v := a.cfg.Contexts[n].Settings[full]
+	cfg := a.readable()
+	for _, n := range cfg.Order {
+		v := cfg.Contexts[n].Settings[full]
 		if v != "" && !strings.ContainsAny(v, "\t\n") && !strings.Contains(v, "${") &&
 			plugins.HidePasswords(full, v) == v && !slices.Contains(out, v) {
 			out = append(out, v)

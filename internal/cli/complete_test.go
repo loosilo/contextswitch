@@ -123,3 +123,63 @@ func TestTabOffersSecretAndVariableNames(t *testing.T) {
 		t.Errorf("set is offered %q, want %q", got, want)
 	}
 }
+
+// A mistake in one context, of the kind that stops every command, takes no name from the others.
+func TestTabReadsPastAMistakeElsewhere(t *testing.T) {
+	for what, mistake := range map[string]string{
+		"a lane nobody has":   "kubernets: {namespace: typo}",
+		"a duration mistyped": "expires: soon",
+		"a list for a value":  "env: {A: [1]}",
+	} {
+		t.Run(what, func(t *testing.T) {
+			a := appWith(t, `contexts:
+  museum:
+    env: {DB_NAME: hunter2}
+    secrets: {DB_PASS: keychain/item}
+    docker: colima
+  bakery:
+    `+mistake+"\n")
+			museum := "mus"
+			if got, _ := a.completeSecret(&museum)(nil, nil, ""); !slices.Equal(got, []string{"DB_PASS"}) {
+				t.Errorf("secret rm -c mus offers %q, want DB_PASS", got)
+			}
+			if got, want := a.variableNames("env", "secrets"), []string{"DB_NAME", "DB_PASS"}; !slices.Equal(got, want) {
+				t.Errorf("set is offered %q, want %q", got, want)
+			}
+			if got, want := a.knownValues("docker.context"), []string{"colima"}; !slices.Equal(got, want) {
+				t.Errorf("docker offers %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The only context there is is not the terminal's until it is switched to: secret rm would not take it.
+func TestTabOffersNoSecretsWithNoContextSelected(t *testing.T) {
+	a := appWith(t, "contexts:\n  museum:\n    secrets: {DB_PASS: keychain/item}\n")
+	flag := ""
+	if got, _ := a.completeSecret(&flag)(nil, nil, ""); len(got) != 0 {
+		t.Errorf("with no context selected, secret rm offers %q", got)
+	}
+}
+
+// appWith is coswitch in a home whose contexts file is body.
+func appWith(t *testing.T, body string) *app {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("COSWITCH_CONFIG", "")
+	dir := filepath.Join(home, ".config", "coswitch")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.state.Context = ""
+	return a
+}

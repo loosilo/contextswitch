@@ -74,6 +74,9 @@ _coswitch_hold_zsh_check() {
      _coswitch_hold_decode && _coswitch_hold_enabled; then
     zle -I
     _coswitch_hold_answer_line || _coswitch_hold_refused=1
+    # Draw the prompt below what was said before asking for it anew: reset-prompt alone goes up by the
+    # prompt's height from here, and erases that many lines.
+    zle -R
     zle reset-prompt
   fi
 }

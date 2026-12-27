@@ -175,6 +175,9 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		if len(p.effect.Missing) > 0 {
 			out["missing"] = p.effect.Missing
 		}
+		if len(p.effect.Cautions) > 0 {
+			out["cautions"] = p.effect.Cautions
+		}
 		if update != "" {
 			out["to_update"] = update
 		}
@@ -331,7 +334,11 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 		for _, c := range files {
 			fs = append(fs, map[string]any{"path": c.Path, "removed": c.removed, "created": c.created, "about": c.About})
 		}
-		return a.json(map[string]any{"context": f.Context, "settings": a.rows(p), "changes": vs, "files": fs})
+		out := map[string]any{"context": f.Context, "settings": a.rows(p), "changes": vs, "files": fs}
+		if len(p.effect.Cautions) > 0 {
+			out["cautions"] = p.effect.Cautions
+		}
+		return a.json(out)
 	}
 	head := f.Context
 	if p.context.Description != "" {

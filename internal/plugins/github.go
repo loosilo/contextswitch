@@ -25,10 +25,9 @@ const (
 	ghPerAccount = "2.75.0"
 )
 
-// ghCaution is why the gh here may act as another account than the one signed in to folder, "" when it
-// will not or nobody can tell.
-func ghCaution(folder, stateDir string) string {
-	version := ghVersion(stateDir)
+// ghCaution is why the gh here, of version, may act as another account than the one signed in to folder, ""
+// when it will not or nobody can tell.
+func ghCaution(folder, version string) string {
 	if version == "" || newer(ghKeychain, version) || !newer(ghPerAccount, version) || ghKeepsItsOwn(folder) {
 		return ""
 	}
@@ -85,12 +84,21 @@ var ghSaid = regexp.MustCompile(`^gh version (\d+\.\d+\.\d+)\b`)
 // askGhVersion runs `gh --version` on noConfig, a folder that is not there. From 2.40 to 2.74 gh moves the
 // sign-ins of its config folder on any command, this one too, and sends the folder's token to GitHub to
 // learn whose it is: asking must not do that to the person's.
+//
+// The gh on PATH may be a script of theirs that calls coswitch, so it is run as a plugin's call is: the
+// coswitch it calls does not ask again, or the two would start each other without end.
 func askGhVersion(path, noConfig string) string {
+	if inCall() != nil {
+		return ""
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = append(os.Environ(), "GH_CONFIG_DIR="+noConfig, "GH_NO_UPDATE_NOTIFIER=1", "GH_TELEMETRY=false")
-	cmd.WaitDelay = 100 * time.Millisecond // a child of a killed wrapper keeps the output open
+	startCall(cmd, "github", "check", nil)
+	// What a script started holds the shell function's descriptors too, and the shell would wait for it.
+	cmd.Cancel = func() error { stopCall(cmd); return nil }
+	cmd.WaitDelay = 100 * time.Millisecond // for one that stopCall could not end
 	out, err := cmd.Output()
 	if m := ghSaid.FindSubmatch(out); err == nil && m != nil {
 		return string(m[1])

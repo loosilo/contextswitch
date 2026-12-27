@@ -109,16 +109,31 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		// One mistake that other contexts inherit is said once, with all their names.
 		var broken []string
 		where := map[string][]string{}
+		cautions := map[string]bool{}
+		say := func(message, label string) {
+			if where[message] == nil {
+				broken = append(broken, message)
+			}
+			where[message] = append(where[message], label)
+		}
 		checkRefs := func(label string, f terminal.Frame, raw config.Settings) {
 			in, err := read.resolveSettings(f, raw, base, false)
-			if err == nil {
-				err = (plugins.Secrets{}).Apply(in, &plugins.Effect{})
-			}
 			if err != nil {
-				if where[err.Error()] == nil {
-					broken = append(broken, err.Error())
+				say(err.Error(), label)
+				return
+			}
+			if err := (plugins.Secrets{}).Apply(in, &plugins.Effect{}); err != nil {
+				say(err.Error(), label)
+			}
+			// What is there but may not do what it says, with its references filled in.
+			for _, key := range sortedKeys(in.Settings) {
+				plugin, setting, _ := strings.Cut(key, ".")
+				if c, ok := a.reg.Get(plugin).(plugins.Cautioner); ok {
+					if why := c.Caution(in, setting); why != "" {
+						cautions[plugin+": "+why] = true
+						say(plugin+": "+why, label)
+					}
 				}
-				where[err.Error()] = append(where[err.Error()], label)
 			}
 		}
 		for _, name := range contexts.Order {
@@ -159,6 +174,9 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 				line = "contexts " + line
 			default:
 				line = "context " + line
+			}
+			if cautions[message] && a.width > 4 { // a sentence, not to be broken inside a word
+				line = strings.ReplaceAll(wrapWords(line, a.width-4), "\n", "\n    ")
 			}
 			checks = append(checks, func() (bool, string, string) { return false, line, "" })
 		}

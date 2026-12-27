@@ -239,6 +239,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	for _, key := range sortedKeys(p.effect.Missing) {
 		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), p.effect.Missing[key])
 	}
+	a.printCautions(p)
 	a.printOutranked(p, outranked, drift)
 	for _, key := range slices.Sorted(maps.Keys(overrides)) {
 		for _, name := range overrides[key] {
@@ -247,6 +248,12 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		fmt.Fprintln(a.stderr, "  To fix: unset "+strings.Join(overrides[key], " "))
 	}
 	return nil
+}
+
+func (a *app) printCautions(p *plan) {
+	for _, key := range sortedKeys(p.effect.Cautions) {
+		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), p.effect.Cautions[key])
+	}
 }
 
 // printOutranked warns of each variable that can override the profile, then says what to run.
@@ -335,6 +342,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	}
 	fmt.Fprintln(a.stderr, head)
 	a.printRows(p)
+	a.printCautions(p)
 	if p.context.Folder != "" {
 		fmt.Fprintf(a.stderr, "  folder: %s\n", p.context.Folder)
 	}

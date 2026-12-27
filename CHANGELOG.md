@@ -20,6 +20,11 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ### Fixed
 
+- With `gh` older than 2.75, a context's `github` folder does not choose the account by itself: `gh` can go on
+  as whoever signed in last. coswitch now says so at your first switch to such a context, and keeps saying it
+  in `show`, on Here and in `doctor`, where the line also loses its check. Update `gh` from
+  [cli.github.com](https://cli.github.com): the one that Debian 13 and Ubuntu 24.04 and 26.04 ship is older.
+  [The account `gh` uses](docs/git.md#the-github-account-that-gh-uses) says more.
 - `coswitch set terraform=live` asks why before it goes to production, as `coswitch lane terraform live`
   always has, and so do `use` and `run` for a value typed beside the context's name. A script that types such
   a value now needs `--reason`. Several values in one command are asked for once, before anything moves.

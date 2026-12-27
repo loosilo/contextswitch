@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"slices"
@@ -395,7 +396,8 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 		return l
 	}
 	if !a.changedOutside(p, key) {
-		if why := p.effect.Missing[key]; why != "" && !l.Off {
+		// A caution outranks a folder that is not there yet: it is to be read before signing in.
+		if why := cmp.Or(p.effect.Cautions[key], p.effect.Missing[key]); why != "" && !l.Off {
 			l.Missing, l.Note = true, strings.TrimPrefix(why, plugin+": ")
 		}
 		return l

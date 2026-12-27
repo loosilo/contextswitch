@@ -63,7 +63,8 @@ type HereLane struct {
 	Was   string // dim, what the terminal has now, when switching would change it
 	Off   bool   // changed outside coswitch: the value is amber and has no check
 	Check bool   // the terminal is as the context says
-	// Missing says that what the value points at is not on this machine; coswitch has nothing to put back.
+	// Missing says that what the value points at is not on this machine, or may not do what it says there, as
+	// the note tells; coswitch has nothing to put back.
 	Missing bool
 	Note    string // dim, at the right: "should be X", "7h41m left"
 	// Source is where a switched lane's value comes from, dim, before the note: "from acme-prod" or
@@ -657,7 +658,14 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 			right = strings.TrimSpace(check + " " + note)
 		}
 		if !fits(right) {
-			below = append(below, indent+cut(dim(l.Note), avail))
+			// What to do follows a semicolon: a note too long for a row breaks there rather than lose it.
+			said := []string{l.Note}
+			if wrong, todo, ok := strings.Cut(l.Note, "; "); ok && ansi.StringWidth(l.Note) > avail {
+				said = []string{wrong + ";", todo}
+			}
+			for _, line := range said {
+				below = append(below, indent+cut(dim(line), avail))
+			}
 			right, note = check, ""
 		}
 	}

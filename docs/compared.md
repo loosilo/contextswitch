@@ -94,7 +94,8 @@ Your other terminals stay where they were.
 
 A context can also say which account `gh` and Claude Code use. The line `github: ~/.config/gh-work` gives
 `gh` a settings folder with its own account. Switch, sign in as usual, and it's that account next time too. This
-needs `gh` 2.75 or newer: an older one can go on acting as the account you had before.
+needs `gh` 2.75 or newer: an older one can go on acting as the account you had before, and contextswitch tells
+you when yours is older.
 [Claude Code](tools.md#the-ones-it-knows) works the same way.
 
 Guise and ctx switch one shell by name too, with a Git identity and variables of your own. If your day is

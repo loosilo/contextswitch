@@ -117,6 +117,10 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		a.state.Frame = p.frame
 	}
 	changes := a.state.Apply(p.vars(), p.dirs(), a.lookup)
+	var cautions []string
+	if !o.undo { // going back is to where they were told on the way in
+		cautions = a.cautions(p)
+	}
 
 	if undone != nil {
 		a.printUndone(undone, p, changes, behind, files)
@@ -124,7 +128,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		for _, part := range a.parts() {
 			part.switched(p, o.report.lanes)
 		}
-		notes := append(missing(p, changes), p.effect.Conflicts...)
+		notes := append(append(missing(p, changes), cautions...), p.effect.Conflicts...)
 		gone := unsetBySettings(changes)
 		if len(gone) > 0 {
 			notes = append(notes, "unset "+strings.Join(gone, ", "))
@@ -147,6 +151,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 		if !o.quiet || len(files) > 0 || hasVisible(changes) || p.cd != nil {
 			a.printChanges(p, changes, files)
 		}
+		a.sayNotes(cautions)
 	}
 	a.printLines(o.footer)
 	if err := writeShellChanges(code, changes, p.cd); err != nil {

@@ -1,0 +1,117 @@
+# Before 2.75, gh acts as whoever signed in last, whichever folder it is given. A context with a github line
+# says so: once at a switch, and wherever the terminal is looked at. The gh here is a stub that only says its
+# version.
+chmod 755 old/gh
+chmod 755 older/gh
+chmod 755 new/gh
+
+# Nothing is said of a context without the line, on a newer gh, or without gh.
+terminal -tty zsh silent.sh
+! stdout 'mix up'
+stdout '^== done$'
+
+# A person reads it at their first switch to such a context, and not at the next ones. The next command is in
+# time: it has not run yet.
+terminal -tty zsh once.sh
+stdout -count=1 'note: github: gh 2\.45\.0 can mix up accounts; get 2\.75 or newer from\s+cli\.github\.com'
+stdout -count=1 'can mix up'
+stdout -count=4 '^Switched to '
+
+# Looking keeps saying it.
+terminal -tty zsh looks.sh
+stdout '^✗ github: gh 2\.45\.0 can mix up accounts; get 2\.75 or newer from cli\.github\.com$'
+stdout -count=2 '^✗ github: gh'
+stdout '!   contexts work, home: github: gh 2\.45\.0 can mix up accounts'
+stdout '^== doctor exit 1$'
+
+# Here shows the lane without its check, and why. On a newer gh the same folder has its check.
+mkdir home/.config/gh-work home/.config/gh
+terminal -tty zsh here.sh 'from cli.github.com' '=q'
+! stdout '✓'
+stdout '== left rc=2$'
+env GH=new
+terminal -tty zsh here.sh 'edit' '=q'
+stdout '✓'
+! stdout 'mix up'
+env GH=
+
+# Where nobody reads along nothing counts as told: a script's log has it every time, run's too.
+terminal bash script.sh
+stdout -count=3 'github: gh 2\.45\.0 can mix up accounts'
+
+# A sign-in from before gh recorded whose it was needs signing in again after the update.
+terminal bash older.sh
+stdout 'github: gh 2\.39\.2 can mix up accounts; get\s+2\.75\s+or\s+newer,\s+then\s+sign\s+in\s+again'
+
+# A folder that keeps its own token is apart on any gh.
+cp hosts.yml home/.config/gh-work/hosts.yml
+cp hosts.yml home/.config/gh/hosts.yml
+terminal bash script.sh
+! stdout 'mix up'
+
+-- silent.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use plain
+coswitch show
+export PATH="$WORK/new:${PATH#$WORK/old:}"
+coswitch use work
+coswitch show
+coswitch show home
+coswitch off
+(export PATH="$WORLD/bin"; coswitch use work; coswitch show)
+echo '== done'
+
+-- once.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work
+coswitch use home
+coswitch use plain
+coswitch use work
+
+-- looks.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work >/dev/null 2>&1
+coswitch show
+coswitch show home
+coswitch doctor
+echo "== doctor exit $?"
+
+-- here.sh --
+export PATH="$WORK/${GH:-old}:$PATH"
+coswitch use work >/dev/null 2>&1
+coswitch || echo "== left rc=$?"
+
+-- script.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work
+coswitch set github=~/.config/gh
+coswitch run home -- true
+
+-- older.sh --
+export PATH="$WORK/older:$PATH"
+coswitch use work
+
+-- old/gh --
+#!/bin/sh
+echo 'gh version 2.45.0 (2024-03-04)'
+-- older/gh --
+#!/bin/sh
+echo 'gh version 2.39.2 (2023-11-27)'
+-- new/gh --
+#!/bin/sh
+echo 'gh version 2.75.0 (2025-07-09)'
+-- hosts.yml --
+github.com:
+    users:
+        ada-work:
+            oauth_token: made-up
+    oauth_token: made-up
+    user: ada-work
+-- home/.config/coswitch/config.yaml --
+contexts:
+  work:
+    github: ~/.config/gh-work
+  home:
+    github: ~/.config/gh
+  plain:
+    git: ada@home.example

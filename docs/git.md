@@ -94,10 +94,19 @@ contexts:
     github: ~/.config/gh-bakery
 ```
 
-Sign in once per folder: `coswitch use bakery`, then `gh auth login`. This needs `gh` 2.75 or newer
-(`gh --version`): an older one can go on acting as the account you had before. If you have a
-`GH_TOKEN` set, `gh` would listen to that first, so coswitch puts it aside while you're on the bakery and gives
-it back when you leave.
+Sign in once per folder: `coswitch use bakery`, then `gh auth login`. If you have a `GH_TOKEN` set, `gh` would
+listen to that first, so coswitch puts it aside while you're on the bakery and gives it back when you leave.
+
+This needs `gh` 2.75 or newer (`gh --version`). An older one reads one keychain sign-in for every folder, so it
+can act as whoever signed in last, [whatever the folder says](https://github.com/cli/cli/issues/12885). Don't
+trust `gh auth status` there: it can name the folder's account while your commands go out as the other one.
+
+You are told when your `gh` is one of these. The one that Debian 13 and Ubuntu 24.04 and 26.04 ship is, so get
+a newer one from [cli.github.com](https://cli.github.com). A folder whose token `gh` keeps in its own file, as
+on a server without a keychain, is safe on any version.
+
+If you signed in with a `gh` older than 2.40, sign in once more in each folder after updating. Until then the
+new one can still read the old sign-in. `gh api user -q .login` asks GitHub who you are.
 
 ## Your ssh config
 

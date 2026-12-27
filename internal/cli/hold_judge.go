@@ -192,11 +192,12 @@ func (a *app) holdSettings(m *hold.Message, command hold.Command, names []string
 	settings := map[string]*holdSetting{}
 	var order []string
 	var rows []hold.Row
+	var cannot []hold.Cannot // on the message only at the end: a later context can still settle the line
 	for _, name := range names {
 		p, err := a.planHold(name)
 		if err != nil {
-			if a.holdDiffers(name) && len(m.Cannot) < holdMostCannot {
-				m.Cannot = append(m.Cannot, holdCannot(name, err))
+			if a.holdDiffers(name) && len(cannot) < holdMostCannot {
+				cannot = append(cannot, holdCannot(name, err))
 			}
 			continue
 		}
@@ -224,8 +225,8 @@ func (a *app) holdSettings(m *hold.Message, command hold.Command, names []string
 		}
 	}
 	if len(order) == 0 {
-		if len(m.Cannot) > 0 {
-			m.Names = names
+		if len(cannot) > 0 {
+			m.Names, m.Cannot = names, cannot
 		}
 		return
 	}
@@ -257,7 +258,7 @@ func (a *app) holdSettings(m *hold.Message, command hold.Command, names []string
 			rows[i].Value = shown.now
 		}
 	}
-	m.Names, m.Rows = names, rows
+	m.Names, m.Rows, m.Cannot = names, rows, cannot
 	m.Title, m.Now, m.Also = shown.name+" would be:", shown.now, order[1:]
 }
 

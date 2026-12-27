@@ -133,6 +133,7 @@ func (a *app) holdCommit(ctx context.Context, m *hold.Message, command hold.Comm
 
 	names = a.orderHoldNames(names)
 	var rows []hold.Row
+	var cannot []hold.Cannot // on the message only at the end: a later context can have the right address
 	for _, name := range names {
 		if ctx.Err() != nil {
 			return
@@ -146,8 +147,8 @@ func (a *app) holdCommit(ctx context.Context, m *hold.Message, command hold.Comm
 			if a.holdEmail(name) == now {
 				return
 			}
-			if len(m.Cannot) < holdMostCannot {
-				m.Cannot = append(m.Cannot, holdCannot(name, err))
+			if len(cannot) < holdMostCannot {
+				cannot = append(cannot, holdCannot(name, err))
 			}
 			continue
 		}
@@ -171,7 +172,7 @@ func (a *app) holdCommit(ctx context.Context, m *hold.Message, command hold.Comm
 			rows = append(rows, hold.Row{Name: name, Value: nextShown, Production: p.context.Confirm})
 		}
 	}
-	m.Names, m.Rows = names, rows
+	m.Names, m.Rows, m.Cannot = names, rows, cannot
 	m.Title = "The commit would be from:"
 	m.Now = "nobody: git has no address"
 	if now != "" {

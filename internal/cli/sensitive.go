@@ -329,8 +329,12 @@ func (a *app) scrub(p *plan, err error) error {
 	// there only as a word of its own. Whole values go first: one of them may be an address holding it.
 	var foreign *plugins.ForeignError
 	if errors.As(err, &foreign) {
-		said := hideValues(foreign.Said, values)
-		message = strings.Replace(message, said, hideBare(said, bare), 1)
+		// Put together again from its parts: the program's words may stand in coswitch's own too.
+		whole, inner := err.Error(), foreign.Error()
+		if at := strings.LastIndex(whole, inner); at >= 0 {
+			message = hideValues(whole[:at]+foreign.Before, values) + hideBare(hideValues(foreign.Said, values), bare) +
+				hideValues(foreign.After+whole[at+len(inner):], values)
+		}
 	}
 	if message == err.Error() {
 		return err

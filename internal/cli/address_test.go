@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
@@ -263,5 +264,27 @@ func TestAPasswordAloneIsMaskedOnlyAsAWord(t *testing.T) {
 	got := hideBare("python python,cpython python3 (python) 'python'", []string{"python", "abc"})
 	if want := "•••••• ••••••,cpython python3 (••••••) '••••••'"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// What another program said may stand in coswitch's own words too, as in the command it quotes: the password
+// is masked where the program said it.
+func TestAPasswordIsMaskedInTheOtherProgramsWords(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("COSWITCH_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	a, err := newApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := config.Settings{"env.DB": "postgres://app:Barepw77@db.example/app"}
+	p := &plan{raw: settings, settings: settings, reg: a.reg, input: &plugins.Input{}}
+	said := "no Barepw77 here"
+	foreign := &plugins.ForeignError{Before: "t: `echo " + said + "` failed: ", Said: said, After: "\nname one instead"}
+	got := a.scrub(p, fmt.Errorf("client-a: %w", foreign)).Error()
+	if want := "client-a: " + foreign.Before + "no •••••• here" + foreign.After; got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

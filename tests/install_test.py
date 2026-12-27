@@ -1,4 +1,5 @@
 """Exercise the installer against real binaries on a local release server."""
+import contextlib
 import functools
 import hashlib
 import http.server
@@ -8,11 +9,14 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
+import uuid
 
 from terminal import Terminal
 
@@ -21,6 +25,47 @@ ASSET = "coswitch_" + platform.system() + "_" + platform.machine()
 UNCHECKED = "Who built it was not checked."
 NOBODY = "Nobody is here to answer, so no startup file was changed."
 PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"'
+# Keep every rm on the caller's PATH in order. Claude Code's check looks up the
+# next rm on PATH, so wrapping it or putting another rm first can break cleanup.
+HOST_PATH_DIRS = [str(Path(path).absolute()) for path in os.get_exec_path()]
+RM_PATH = os.pathsep.join(path for path in HOST_PATH_DIRS if shutil.which("rm", path=path))
+TERMINAL_PATH = RM_PATH + ":/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def setUpModule():
+    if not RM_PATH:
+        raise RuntimeError("installer tests cannot start: rm is missing from PATH")
+    if shutil.which("coswitch", path=TERMINAL_PATH):
+        raise RuntimeError("installer tests cannot isolate coswitch while keeping the caller's rm on PATH")
+    # Check that rm can find and call its successor without creating a test folder.
+    absent = Path(os.environ.get("TMPDIR") or "/tmp").resolve() / ("coswitch-rm-probe-" + uuid.uuid4().hex)
+    result = subprocess.run(["rm", "-rf", "--", str(absent)], env=dict(os.environ, PATH=RM_PATH),
+                            start_new_session=True, capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        raise RuntimeError("installer tests cannot start: rm could not clean up through the caller's PATH\n"
+                           + result.stderr)
+
+
+def executable(path, script):
+    path.write_text(script)
+    path.chmod(0o755)
+
+
+def isolate_mktemp(tools):
+    # BSD mktemp -d can ignore TMPDIR. Keep its file form for the staged executable.
+    mktemp = shlex.quote(shutil.which("mktemp"))
+    executable(tools / "mktemp", f"""#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = -d ]; then
+    set -- -d "${{TMPDIR:?}}/installer.XXXXXX"
+fi
+exec {mktemp} "$@"
+""")
+
+
+def installer_tmp(home):
+    directory = Path(home) / "installer-tmp"
+    directory.mkdir()
+    return directory
 
 
 class InstallTest(unittest.TestCase):
@@ -53,14 +98,19 @@ class InstallTest(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"HOME": self.home.name})
         env.start()
         self.addCleanup(env.stop)
-        for name in ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "ZDOTDIR", "CURL_HOME", "COSWITCH_CONFIG", "CI"]:
+        for name in ["XDG_CONFIG_HOME", "XDG_STATE_HOME", "ZDOTDIR", "CURL_HOME", "CI",
+                     "COSWITCH_CONFIG", "COSWITCH_INSTALL_DIR", "COSWITCH_VERSION", "COSWITCH_REPO"]:
             os.environ.pop(name, None)
         # A PATH of its own, so a gh installed on the machine running the tests never
         # decides the result. Tests that need a gh put a stub in it.
         self.tools = Path(self.home.name) / "tools"
         self.tools.mkdir()
-        for name in ["sh", "curl", "awk", "mktemp", "shasum", "sha256sum", "cp", "chmod",
-                     "mv", "mkdir", "rm", "sed", "uname", "cat", "fold", "stty"]:
+        self.tmp = installer_tmp(self.home.name)
+        isolate_mktemp(self.tools)
+        if shutil.which("gh", path=RM_PATH):
+            executable(self.tools / "gh", "#!/bin/sh\nexit 127\n")
+        for name in ["sh", "curl", "awk", "shasum", "sha256sum", "cp", "chmod",
+                     "mv", "mkdir", "sed", "uname", "cat", "fold", "stty"]:
             found = shutil.which(name)
             if found:
                 # A wrapper, not a symlink: macOS's shasum is a perl wrapper that checks its own path.
@@ -100,12 +150,85 @@ class InstallTest(unittest.TestCase):
         (self.tools / "gh").chmod(0o755)
 
     def install(self, **extra):
-        env = dict(os.environ, HOME=self.home.name, PATH=str(self.tools),
+        env = dict(os.environ, HOME=self.home.name, PATH=str(self.tools) + ":" + RM_PATH, TMPDIR=str(self.tmp),
                    COSWITCH_RELEASE_URL="http://127.0.0.1:" + str(self.server.server_port))
         env.update(extra)
-        return subprocess.run(
+        result = subprocess.run(
             ["/bin/sh", "-c", 'curl -fsSL "$COSWITCH_RELEASE_URL/install.sh" | sh'], env=env,
             capture_output=True, text=True, timeout=30, start_new_session=True)
+        self.assertEqual(list(self.tmp.iterdir()), [], result.stderr)
+        return result
+
+    FILES = 10000
+
+    def start_installer(self, signum, then, files=FILES):
+        """Start install.sh, to be sent signum, and wait until it is downloading.
+
+        The stand-in curl leaves `files` empty files in the work folder, so that removing it
+        takes a while, and then does `then`. Gives the running installer and its work folder.
+        """
+        ready = Path(self.home.name) / "ready"
+        ready.unlink(missing_ok=True)
+        executable(self.tools / "curl", f"""#!/bin/sh
+while [ "$1" != -o ]; do shift; done
+work=${{2%/*}}
+i=0
+while [ "$i" -lt {files} ]; do : >"$work/filler$i"; i=$((i + 1)); done
+: >{shlex.quote(str(ready))}
+{then}
+""")
+        # A signal the tests were started with ignored, as under nohup, would reach the installer ignored.
+        self.addCleanup(signal.signal, signum, signal.signal(signum, lambda *_: None))
+        env = dict(os.environ, PATH=str(self.tools) + ":" + RM_PATH, TMPDIR=str(self.tmp),
+                   COSWITCH_RELEASE_URL="http://127.0.0.1:1")
+        installer = subprocess.Popen(["/bin/sh", str(ROOT / "install.sh")], env=env, start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def stop():
+            if installer.poll() is None:
+                os.killpg(installer.pid, signal.SIGKILL)
+                installer.wait()
+        self.addCleanup(stop)
+        deadline = time.monotonic() + 60
+        while not ready.exists():
+            self.assertLess(time.monotonic(), deadline, "the download never started")
+            time.sleep(0.01)
+        work, = self.tmp.glob("installer.*")
+        return installer, work
+
+    def signal_the_cleanup(self, signum, installer, work):
+        """Send signum once the work folder's files start to go, and wait for the installer to end."""
+        deadline = time.monotonic() + 60
+        while len(os.listdir(work)) >= self.FILES:
+            self.assertLess(time.monotonic(), deadline, "the cleanup never started")
+        os.killpg(installer.pid, signum)
+        self.assertTrue(os.listdir(work), "the cleanup was over before the signal: nothing was tried")
+        installer.wait(timeout=60)
+
+    def test_a_second_hangup_does_not_stop_the_cleanup(self):
+        # A closing terminal can send a second HUP while the first is being cleaned up after.
+        installer, work = self.start_installer(signal.SIGHUP, "exec sleep 30")
+        os.killpg(installer.pid, signal.SIGHUP)
+        self.signal_the_cleanup(signal.SIGHUP, installer, work)
+        self.assertFalse(work.exists(), "installer left " + str(work))
+
+    def test_hangups_in_quick_succession_do_not_stop_the_cleanup(self):
+        # Here the second can arrive before the cleanup has begun. It is a race, lost about one time
+        # in two or more where the installer is open to it, so it is run many times.
+        for attempt in range(1, 16):
+            installer, work = self.start_installer(signal.SIGHUP, "exec sleep 30", files=0)
+            while installer.poll() is None:
+                with contextlib.suppress(ProcessLookupError, PermissionError):  # it has just ended
+                    os.killpg(installer.pid, signal.SIGHUP)
+            self.assertFalse(work.exists(), f"installer left {work} on attempt {attempt}")
+
+    def test_a_signal_while_a_refused_install_cleans_up_does_not_stop_it(self):
+        for signum in [signal.SIGHUP, signal.SIGINT, signal.SIGTERM]:
+            with self.subTest(signum.name):
+                self.setUp()
+                installer, work = self.start_installer(signum, "exit 22")
+                self.signal_the_cleanup(signum, installer, work)
+                self.assertFalse(work.exists(), "installer left " + str(work))
 
     def assert_no_startup_file(self):
         self.assertEqual([p.name for p in Path(self.home.name).iterdir()
@@ -152,7 +275,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, command + run.stderr)
 
     def test_says_the_path_line_only_where_path_lacks_the_folder(self):
-        result = self.install(PATH=str(self.tools) + ":" + str(self.dest))
+        result = self.install(PATH=f"{self.tools}:{self.dest}:{RM_PATH}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("export PATH=", result.stderr)
 
@@ -200,7 +323,7 @@ class InstallTest(unittest.TestCase):
         self.assertFalse(self.gh_log.exists())
         self.assertTrue((self.dest / "coswitch").exists())
 
-    def test_without_gh_claims_no_more_than_the_checksum(self):
+    def test_without_a_working_gh_claims_no_more_than_the_checksum(self):
         self.assert_unchecked(self.install())
 
     def test_the_command_the_docs_give_to_check_it_yourself_runs(self):
@@ -306,8 +429,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual([p.name for p in self.dest.iterdir()], ["coswitch"])
 
 
-BOX = 'curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"'
-ONE_LINE = BOX.removesuffix(' && exec "$SHELL"')  # the first of the two lines the page had with 0.2.1
+ONE_LINE = 'curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh'
+BOX = ONE_LINE + ' && exec $SHELL'
 ROLLBACK = BOX.replace("| sh", "| COSWITCH_VERSION=0.2.1 sh")
 MAC = platform.system() == "Darwin"
 QUESTION = r"\[Y/n\] $"
@@ -347,6 +470,8 @@ class OlderReleaseTest(unittest.TestCase):
         self.home, release, self.stubs = self.world / "home", self.world / "release", self.world / "stubs"
         for folder in [self.home, release, self.stubs]:
             folder.mkdir()
+        self.tmp = installer_tmp(self.home)
+        isolate_mktemp(self.stubs)
         shutil.copy(ROOT / "install.sh", release)
         program = "#!/bin/sh\ncase $1 in --version) echo 'coswitch v0.2.1' ;; *) echo 'Usage: coswitch init' ;; esac\n"
         sums = ""
@@ -361,7 +486,7 @@ class OlderReleaseTest(unittest.TestCase):
         (self.stubs / name).write_text(script)
         (self.stubs / name).chmod(0o755)
 
-    def paste(self, shell, mac=False, before=None, answers=("",), **extra):
+    def terminal(self, shell, mac, **extra):
         # The system the script thinks it is on, whichever runs the tests.
         system = "Darwin" if mac else "Linux"
         self.stub("uname", "#!/bin/sh\ncase $1 in -m) echo x86_64 ;; *) echo %s ;; esac\n" % system)
@@ -371,13 +496,18 @@ class OlderReleaseTest(unittest.TestCase):
         if not shutil.which("sha256sum"):
             self.stub("sha256sum", '#!/bin/sh\nexec shasum -a 256 "$@"\n')
         env = {"HOME": str(self.home), "SHELL": shutil.which(shell, path="/bin:/usr/bin"), "TERM": "xterm-256color",
-               "PATH": str(self.stubs) + ":/usr/bin:/bin:/usr/sbin:/sbin", "NO_COLOR": "1", "LANG": "en_US.UTF-8",
+               "PATH": str(self.stubs) + ":" + TERMINAL_PATH, "TMPDIR": str(self.tmp),
+               "NO_COLOR": "1", "LANG": "en_US.UTF-8",
                "BASH_SILENCE_DEPRECATION_WARNING": "1", "skip_global_compinit": "1",
                "https_proxy": "http://127.0.0.1:1", **extra}
         # No startup file is read, so a broken one the test laid down stops nothing.
         bare = ["-f"] if shell == "zsh" else ["--norc", "--noprofile"]
         t = Terminal([shutil.which(shell, path="/bin:/usr/bin"), *bare, "-i"], env, str(self.home), 200)
         self.addCleanup(t.close)
+        return t
+
+    def paste(self, shell, mac=False, before=None, answers=("",), **extra):
+        t = self.terminal(shell, mac, **extra)
         if before:
             t.run(before)
         t.type(ONE_LINE)
@@ -385,6 +515,7 @@ class OlderReleaseTest(unittest.TestCase):
             t.expect(QUESTION)
             t.type(answer)
         t.wait_prompt()
+        self.assertEqual(list(self.tmp.iterdir()), [], t.text())
         return t
 
     def read(self, name):
@@ -451,10 +582,30 @@ class OlderReleaseTest(unittest.TestCase):
                       "The program is ~/.local/bin/coswitch.", said)
         self.assertEqual([p.name for p in self.home.iterdir() if p.name.startswith(".")], [".local"])
 
-    def test_without_a_shell_variable_the_command_is_named(self):
-        t = self.paste("zsh", answers=(), SHELL="")
-        self.assertIn("$SHELL is not set, so no startup file was changed. For zsh, run:", " ".join(t.text().split()))
-        self.assertIn("SHELL=/bin/zsh ~/.local/bin/coswitch init", t.text())
+    def test_the_install_line_works_in_other_shells(self):
+        # sh, dash and tcsh read a narrower language than zsh and bash, and the line is pasted into them too.
+        self.assertIn(BOX, (ROOT / "README.md").read_text())
+        restart = self.world / "restart"
+        executable(restart, "#!/bin/sh\necho restarted\n")
+        shells = {name: shutil.which(name, path="/bin:/usr/bin") for name in ["sh", "dash", "tcsh"]}
+        if MAC:  # which has all three; a Linux need not
+            self.assertNotIn(None, shells.values(), shells)
+        for name, shell in shells.items():
+            if not shell:
+                continue
+            # tcsh stops at an empty $SHELL, and coswitch does not set it up.
+            for value in [str(restart)] if name == "tcsh" else [str(restart), ""]:
+                with self.subTest(name, SHELL=value):
+                    shutil.rmtree(self.home / ".local", ignore_errors=True)
+                    env = {"HOME": str(self.home), "PATH": str(self.stubs) + ":" + TERMINAL_PATH,
+                           "TMPDIR": str(self.tmp), "SHELL": value, "https_proxy": "http://127.0.0.1:1"}
+                    flags = ["-f"] if name == "tcsh" else []
+                    run = subprocess.run([shell, *flags, "-c", BOX], env=env, stdin=subprocess.DEVNULL,
+                                         capture_output=True, text=True, timeout=30, start_new_session=True)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    self.assertEqual(run.stdout, "restarted\n" if value else "", run.stderr)
+                    self.assertTrue(os.access(self.home / ".local/bin/coswitch", os.X_OK), run.stderr)
+                    self.assertEqual(list(self.tmp.iterdir()), [], run.stderr)
 
 
 class BoxTest(unittest.TestCase):
@@ -489,6 +640,7 @@ class BoxTest(unittest.TestCase):
                 hashlib.sha256((release / ASSET).read_bytes()).hexdigest() + "  " + ASSET + "\n")
             stubs = world / (name + " stubs")
             stubs.mkdir()
+            isolate_mktemp(stubs)
             (stubs / "curl").write_text(curl_stand_in(release))
             # A gh of the machine running the tests must not decide what is said.
             (stubs / "gh").write_text("#!/bin/sh\nexit 1\n")
@@ -500,10 +652,12 @@ class BoxTest(unittest.TestCase):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.home = Path(home.name).resolve()
+        self.tmp = installer_tmp(self.home)
 
     def terminal(self, shell, release="new", new_window=False, columns=80, **extra):
         env = {"HOME": str(self.home), "SHELL": shutil.which(shell, path="/bin:/usr/bin"), "TERM": "xterm-256color",
-               "PATH": str(self.releases[release]) + ":/usr/bin:/bin:/usr/sbin:/sbin", "NO_COLOR": "1",
+               "PATH": str(self.releases[release]) + ":" + TERMINAL_PATH,
+               "TMPDIR": str(self.tmp), "NO_COLOR": "1",
                "BASH_SILENCE_DEPRECATION_WARNING": "1", "skip_global_compinit": "1", "LANG": "en_US.UTF-8",
                # Nothing here may reach the real release: a curl that is not the stand-in gets nowhere.
                "https_proxy": "http://127.0.0.1:1", **extra}
@@ -512,7 +666,8 @@ class BoxTest(unittest.TestCase):
         terminal = Terminal([env["SHELL"], *flags, "-i"], env, str(self.home), columns)
         self.addCleanup(terminal.close)
         if flags:  # and puts the system's folders first on PATH, ahead of the stand-ins
-            terminal.run('PATH=%s:"$PATH"' % shlex.quote(str(self.releases[release])))
+            prefix = f"{self.releases[release]}:{RM_PATH}"
+            terminal.run("export PATH=" + shlex.quote(prefix) + ':"$PATH"')
         return terminal
 
     def contents(self):
@@ -534,7 +689,73 @@ class BoxTest(unittest.TestCase):
             questions.append(t.expect(QUESTION))
             t.type(answer)
         t.wait_prompt()
+        self.assertEqual(list(self.tmp.glob("installer.*")), [], t.text())
         return t, questions
+
+    def pause_download(self, t):
+        gate = self.tmp / "download-gate"
+        os.mkfifo(gate)
+        # The reader is open when curl prints its marker. Releasing
+        # the writer during teardown also unblocks a failed test.
+        gate_fd = os.open(gate, os.O_RDWR)
+        self.addCleanup(os.close, gate_fd)
+        curl = self.home / "curl"
+        executable(curl, """#!/bin/sh
+case "$*" in
+    *"/$TEST_ASSET "*)
+        exec 3<"$TMPDIR/download-gate"
+        printf 'Download waiting\\n' >/dev/tty
+        exec cat <&3
+        ;;
+esac
+exec "$FIXTURE_CURL" "$@"
+""")
+        t.run("export TEST_ASSET=%s FIXTURE_CURL=%s PATH=%s:\"$PATH\"" % (
+            shlex.quote(ASSET), shlex.quote(str(self.releases["new"] / "curl")), shlex.quote(str(self.home))))
+
+    def test_interrupted_install_removes_its_work_directory(self):
+        for at, shown in [("download", "Download waiting"), ("question", QUESTION)]:
+            for close_window in [False, True]:
+                with self.subTest(at=at, action="close window" if close_window else "ctrl-c"):
+                    self.setUp()
+                    t = self.terminal("zsh")
+                    if at == "download":
+                        self.pause_download(t)
+                    t.type(BOX)
+                    t.expect(shown)
+                    work, = self.tmp.glob("installer.*")
+                    if close_window:
+                        t.hangup()
+                        # The foreground job can finish its EXIT trap after the tty closes.
+                        deadline = time.monotonic() + 3
+                        while work.exists() and time.monotonic() < deadline:
+                            time.sleep(0.02)
+                    else:
+                        t.interrupt()
+                        t.wait_prompt()
+                    self.assertFalse(work.exists(), "installer left " + str(work))
+                    installed = self.home / ".local/bin"
+                    self.assertEqual(list(installed.iterdir()) if installed.exists() else [],
+                                     [installed / "coswitch"] if at == "question" else [])
+                    self.assertEqual(self.contents(), {})
+
+    def test_without_a_shell_variable_the_line_ends_well_and_says_what_to_type(self):
+        for shell in ["zsh", "bash"]:
+            for before in ["unset SHELL", "export SHELL="]:
+                with self.subTest(shell + ": " + before):
+                    self.setUp()
+                    t = self.terminal(shell)
+                    t.run(before)
+                    t.type("(" + BOX + r"""); printf 'install-status=<%s>\n' "$?" """)
+                    said = t.expect(r"install-status=<\d+>\n|" + QUESTION)
+                    words = " ".join(said.split())
+                    self.assertIn("$SHELL is not set, so no startup file was changed. For zsh, run:", words)
+                    self.assertIn("SHELL=/bin/zsh ~/.local/bin/coswitch init", words)
+                    self.assertIn("install-status=<0>", said)
+                    self.assertNotIn("denied", said)
+                    self.assertEqual(list(self.tmp.iterdir()), [], said)
+                    self.assertEqual(self.contents(), {})
+                    self.assertTrue(os.access(self.home / ".local/bin/coswitch", os.X_OK))
 
     def test_the_box_and_two_enters(self):
         for shell in ["zsh", "bash"]:

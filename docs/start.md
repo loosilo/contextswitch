@@ -13,7 +13,7 @@ contextswitch and the command you type is `coswitch`. It works in zsh and bash, 
 ## Install it
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec "$SHELL"
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | sh && exec $SHELL
 ```
 
 It asks whether your prompt should show the name you're on, and whether it may add the lines it shows you to
@@ -174,7 +174,7 @@ Add it? [Y/n]
 ```
 
 `client-a` is only an example of a name. Nothing goes into a startup file that you haven't been shown. The
-`exec "$SHELL"` at the end of the install line starts your shell again in the same window, so that `coswitch` is
+`exec $SHELL` at the end of the install line starts your shell again in the same window, so that `coswitch` is
 there at once.
 
 - **You said no and changed your mind.** `~/.local/bin/coswitch init` asks again.

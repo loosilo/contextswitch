@@ -142,7 +142,7 @@ If a folder is owned by `root`, take it back with `sudo chown "$(id -un)" ~/.loc
 but read-only, `chmod u+w` it. Or install somewhere else:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | COSWITCH_INSTALL_DIR="$HOME/bin" sh && exec "$SHELL"
+curl -fsSL https://raw.githubusercontent.com/loosilo/contextswitch/main/install.sh | COSWITCH_INSTALL_DIR="$HOME/bin" sh && exec $SHELL
 ```
 
 ## Who built it was not checked

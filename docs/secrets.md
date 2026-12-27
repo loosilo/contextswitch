@@ -213,7 +213,7 @@ When the variable is named like a secret, as `PIP_TOKEN_URL` is, all of the addr
 Three things to know:
 
 - **A `/`, `?` or `#` in a password** has to be written `%2F`, `%3F` or `%23`, as programs expect. Written as it
-  is, it can end the address early, and part of the password is shown.
+  is, it can end the address early, and part or all of the password is shown.
 - **A line that isn't an address,** such as `host=db password=…`, is shown as written.
 - **When only the password changed,** coswitch says `was the same but for ••••••`. With `--json` both values are
   the same dots, so a script sees no difference.

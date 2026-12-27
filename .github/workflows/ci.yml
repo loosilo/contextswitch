@@ -114,7 +114,11 @@ jobs:
           bash .github/scripts/retry go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           bash .github/scripts/retry go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
       - run: '"$RUNNER_TEMP/ci-tools/staticcheck" ./...'
-      - run: '"$RUNNER_TEMP/ci-tools/govulncheck" ./...'
+      - name: Download Go vulnerability database
+        run: |
+          curl --retry 3 --retry-all-errors -fsSLo "$RUNNER_TEMP/vulndb.zip" https://vuln.go.dev/vulndb.zip
+          unzip -q "$RUNNER_TEMP/vulndb.zip" -d "$RUNNER_TEMP/vulndb"
+      - run: '"$RUNNER_TEMP/ci-tools/govulncheck" -db "file://$RUNNER_TEMP/vulndb" ./...'
   linux-tests:
     needs: changes
     if: needs.changes.outputs.code == 'true'

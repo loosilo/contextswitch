@@ -15,7 +15,8 @@ Here is every release, newest first. A **context** is such a name with its setti
 ### Added
 
 - `coswitch hold on` can catch a commit, deploy or script about to use another project's settings. It shows
-  the values before the command runs and lets you switch and run it with one key. Hold starts off. See
+  the values before the command runs and lets you switch and run it with one key. If git is too slow to
+  answer, the commit runs and a line says it was not checked. Hold starts off. See
   [Before a commit goes out with the wrong email](docs/everyday.md#hold).
 
 ### Fixed

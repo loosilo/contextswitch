@@ -69,6 +69,7 @@ _coswitch_hold_locate() {
     esac
     i=$((i + 1))
   done
+  _coswitch_hold_in=$deepest
   if [[ -n $deepest ]]; then
     _coswitch_hold_where=wrong
     [[ -n $matched ]] && _coswitch_hold_where=right
@@ -79,6 +80,29 @@ _coswitch_hold_locate() {
 _coswitch_hold_stop_probe() {
   # Only the probe has this group ID. Older binaries run without a group of their own.
   kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
+}
+
+# Whether to say that a commit goes out unchecked: coswitch could not hear from git in time, or could not be
+# heard from itself about a commit in another context's folder. $1 is the command. Once an hour for a folder,
+# so that a git which is always slow is not noise.
+_coswitch_hold_unchecked() {
+  local nl=$'\n' folder
+  case $_coswitch_hold_packet in
+    "coswitch-hold-1 unchecked$nl"*) folder=${_coswitch_hold_packet#*"$nl"} ;;
+    *)
+      [[ -n ${_coswitch_hold_late-} && $_coswitch_hold_where == wrong ]] || return 1
+      case " ${1//[;&|()]/ } " in
+        *[\ /]'git commit '* | *[\ /]'git -'[cC]' '*' commit '*) folder=$_coswitch_hold_in ;;
+        *) return 1 ;;
+      esac
+      ;;
+  esac
+  _coswitch_hold_enabled || return 1
+  local -i hour=SECONDS/3600
+  local mark="$nl$hour $folder$nl"
+  [[ ${_coswitch_hold_said-} != *"$mark"* ]] || return 1
+  _coswitch_hold_said=${_coswitch_hold_said-}$mark
+  _coswitch_hold_notice='hold: this commit was not checked in time. See git log before you push.'
 }
 
 _coswitch_hold_decode() {

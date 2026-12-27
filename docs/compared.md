@@ -33,7 +33,8 @@ If you see another address, check for a local `user.email` in `.git/config` or a
 `GIT_AUTHOR_EMAIL` in your shell. Either can override the folder rule.
 
 This only affects new commits, and you still push with the same account as before. If your last commit has
-the wrong address and you haven't pushed it yet, run this in its repo once the rule is in place:
+the wrong address and you haven't pushed it yet, run this in its repo once the rule is in place. It also takes in
+whatever you have staged:
 
 ```sh
 git commit --amend \
@@ -42,7 +43,7 @@ git commit --amend \
 
 If your work repos aren't in one folder, Git 2.36 and newer can
 [go by the remote](https://git-scm.com/docs/git-config#_conditional_includes) instead. Put your company's
-name in place of `acme`, and start the pattern the way `git remote -v` shows it:
+name in place of `acme`, and start the pattern the way `git config --get remote.origin.url` prints it in such a repo:
 
 ```ini
 [includeIf "hasconfig:remote.*.url:git@github.com:acme/**"]
@@ -92,7 +93,8 @@ Switched to client-a
 Your other terminals stay where they were.
 
 A context can also say which account `gh` and Claude Code use. The line `github: ~/.config/gh-work` gives
-`gh` a settings folder with its own account. Switch, sign in as usual, and it's that account next time too.
+`gh` a settings folder with its own account. Switch, sign in as usual, and it's that account next time too. This
+needs `gh` 2.75 or newer: an older one can go on acting as the account you had before.
 [Claude Code](tools.md#the-ones-it-knows) works the same way.
 
 Guise and ctx switch one shell by name too, with a Git identity and variables of your own. If your day is

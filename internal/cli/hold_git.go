@@ -112,17 +112,17 @@ func (a *app) holdCommit(ctx context.Context, m *hold.Message, command hold.Comm
 		if err != nil || out == "" {
 			return false
 		}
-		known := map[string]bool{}
+		named := map[string]bool{}
 		addresses := map[string]string{}
 		for _, name := range a.cfg.Order {
 			if !holdField(name) {
 				continue
 			}
 			if address := a.holdEmail(name); address != "" {
-				known[address], addresses[name] = true, address
+				named[address], addresses[name] = true, address
 			}
 		}
-		address, count, of, ok := hold.Outvoted(strings.Split(out, "\n"), now, known)
+		address, count, of, ok := hold.Outvoted(strings.Split(out, "\n"), now, named)
 		if !ok {
 			return false
 		}

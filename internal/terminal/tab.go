@@ -30,6 +30,7 @@ _coswitch_tab() {
     list+=("${value//:/\\:}${${line#$value}/$'\t'/:}")
   done
   (( directive & 2 )) && space=(-S '')
+  [[ $PREFIX == -*=* ]] && compset -P '*=' # --context=name: the values are names alone
   _describe -V coswitch list "${space[@]}" && return
   (( directive & 4 )) && return 1
   compset -P '*='
@@ -37,13 +38,20 @@ _coswitch_tab() {
 }
 _coswitch_tab_plain() {
   emulate -L zsh
-  local -a words
-  local n
+  local -a words fit
+  local n directive=0
   read -cA words
   read -cn n
   _coswitch_ask "${(@Q)words[2,n-1]}" "$1"
-  [[ ${reply[-1]} == :<-> ]] && reply[-1]=()
+  [[ ${reply[-1]} == :<-> ]] && directive=${reply[-1]#:} && reply[-1]=()
   reply=(${reply%%$'\t'*})
+  [[ $1 == -*=* ]] && reply=(${1%%=*}=$^reply)
+  # compctl goes on to files when nothing fits. Where only a value does, after a lane's name or a key=, the
+  # word is offered back instead, and stays as it was typed.
+  if (( directive & 4 )) && { [[ ${words[2]} == lane ]] && (( n > 3 )) || [[ $1 == [^-]*=* ]] }; then
+    fit=(${(M)reply:#${(b)1}*})
+    (( $#fit )) || reply=("$1")
+  fi
 }
 _coswitch_tab_setup() {
   emulate -L zsh
@@ -74,14 +82,17 @@ const bashTab = `_coswitch_tab() {
   case $cur in [\"\']*) quote=${cur:0:1} cur=${cur:1} ;; esac
   words[${#words[@]}-1]=$cur
   if [[ ${words[1]} == run && ${words[${#words[@]}-2]} == -- ]]; then
-    answers=$(compgen -c -- "$cur") || :
-  else
-    answers=$(command coswitch __complete "${words[@]:1}" 2>/dev/null) || :
+    # a command: all of PATH can fit, too many to quote one by one in the loop below
+    IFS=$'\n' read -r -d '' -a COMPREPLY <<< "$(compgen -c -- "$cur" | command sort -u)" || :
+    [[ ${#COMPREPLY[@]} != 1 || $quote ]] || COMPREPLY=("${COMPREPLY[0]} ")
+    return 0
   fi
+  answers=$(command coswitch __complete "${words[@]:1}" 2>/dev/null) || :
   while IFS= read -r value; do
     case $value in
     :[0-9]*) directive=${value#:} ;;
     ?*) value=${value%%$'\t'*}
+      [[ $cur == -*=* ]] && value=${cur%%=*}=$value # --context=name: the values are names alone
       [[ $value == "$cur"* ]] && COMPREPLY[${#COMPREPLY[@]}]=$value ;;
     esac
   done <<< "$answers"

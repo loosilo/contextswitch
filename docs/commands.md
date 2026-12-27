@@ -40,8 +40,8 @@ Tab only reads files: your contexts, and the lists your tools keep on disk, such
 versions you have installed. It starts none of those tools and none of your plugins, and asks your keychain
 nothing. Of your variables and secrets it shows the names, never a value.
 
-Where only a context or a stored secret can go, as after `use` or `secret rm`, a name you don't have gets no
-answer. Where a file can go, as in `secret import` or `set API_URL=`, you get file names, and after the `--`
+Where only a name `coswitch` knows can go, as after `use`, `secret rm` or `lane aws`, Tab finds no file for a
+word that fits none of them. Where a file can go, as in `secret import` or `set API_URL=`, you get file names, and after the `--`
 of `run` you get commands and files.
 
 A completion for `coswitch` that you set up yourself stays. To have none from coswitch, put this line in

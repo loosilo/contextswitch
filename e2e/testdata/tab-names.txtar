@@ -2,7 +2,7 @@
 # stored secret fits, a name nobody has gets no answer: show b does not become show bin. Where a file or a
 # command fits, Tab still finds it. In a plain zsh, in one that runs compinit, and in bash.
 env TERMINAL_TIMEOUT=60s
-terminal -tty zsh plain.sh '% ' '. ../stub.sh' 'T> ' '=coswitch set DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_P{tab}x{enter}' 'T> ' '=coswitch set DB_H{tab}x{enter}' 'T> ' '=coswitch use museum DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_{tab}{tab}{enter}' 'T> ' '=coswitch show b{tab}{enter}' 'T> ' '=coswitch use b{tab}{enter}' 'T> ' '=coswitch edit b{tab}{enter}' 'T> ' '=coswitch run b{tab}{enter}' 'T> ' '=coswitch take variables b{tab}{enter}' 'T> ' '=coswitch diff shop b{tab}{enter}' 'T> ' '=coswitch show --json b{tab}{enter}' 'T> ' '=coswitch use shop bi{tab}{enter}' 'T> ' '=coswitch set bi{tab}{enter}' 'T> ' '=coswitch secret set X -c b{tab}{enter}' 'T> ' '=coswitch secret rm b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum b{tab}{enter}' 'T> ' '=coswitch secret set -c museum b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum DB_{tab}{enter}' 'T> ' '=coswitch secret import no{tab}{enter}' 'T> ' '=coswitch set API_URL=no{tab}{enter}' 'T> ' '=coswitch lane venv ven{tab}{enter}' 'T> ' '=coswitch init --contexts ven{tab}{enter}' 'T> ' '=coswitch run shop -- cat no{tab}{enter}' 'T> ' '=coswitch run shop -- whoam{tab}{enter}' 'T> ' '=cd ../one{enter}' 'T> ' '=coswitch secret rm -c shop {tab}x{enter}' 'T> ' exit
+terminal -tty zsh plain.sh '% ' '. ../stub.sh' 'T> ' '=coswitch set DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_P{tab}x{enter}' 'T> ' '=coswitch set DB_H{tab}x{enter}' 'T> ' '=coswitch use museum DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_{tab}{tab}{enter}' 'T> ' '=coswitch show b{tab}{enter}' 'T> ' '=coswitch use b{tab}{enter}' 'T> ' '=coswitch edit b{tab}{enter}' 'T> ' '=coswitch run b{tab}{enter}' 'T> ' '=coswitch take variables b{tab}{enter}' 'T> ' '=coswitch diff shop b{tab}{enter}' 'T> ' '=coswitch show --json b{tab}{enter}' 'T> ' '=coswitch use shop bi{tab}{enter}' 'T> ' '=coswitch set bi{tab}{enter}' 'T> ' '=coswitch secret set X -c b{tab}{enter}' 'T> ' '=coswitch secret rm b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum b{tab}{enter}' 'T> ' '=coswitch secret set -c museum b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum DB_{tab}{enter}' 'T> ' '=coswitch secret rm --context=mu{tab}x{enter}' 'T> ' '=coswitch secret rm -c=mu{tab}x{enter}' 'T> ' '=coswitch lane heroku bi{tab}{enter}' 'T> ' '=coswitch lane heroku pre{tab}x{enter}' 'T> ' '=coswitch set heroku=bi{tab}{enter}' 'T> ' '=coswitch set heroku=pre{tab}x{enter}' 'T> ' '=coswitch secret import no{tab}{enter}' 'T> ' '=coswitch set API_URL=no{tab}{enter}' 'T> ' '=coswitch lane venv ven{tab}{enter}' 'T> ' '=coswitch init --contexts ven{tab}{enter}' 'T> ' '=coswitch run shop -- cat no{tab}{enter}' 'T> ' '=coswitch run shop -- whoam{tab}{enter}' 'T> ' '=cd ../one{enter}' 'T> ' '=coswitch secret rm -c shop {tab}x{enter}' 'T> ' exit
 stdout '^LINE:set:DB_NAME=x$'
 stdout '^LINE:set:DB_PASS=x$'
 stdout '^LINE:set:DB_HOST=x$'
@@ -23,6 +23,12 @@ stdout '^LINE:secret:rm:b$'
 stdout '^LINE:secret:rm:-c:museum:b$'
 stdout '^LINE:secret:set:-c:museum:b$'
 stdout '^LINE:secret:rm:-c:museum:DB_PASS$'
+stdout '^LINE:secret:rm:--context=museum:x$'
+stdout '^LINE:secret:rm:-c=museum:x$'
+stdout '^LINE:lane:heroku:bi$'
+stdout '^LINE:lane:heroku:preview:x$'
+stdout '^LINE:set:heroku=bi$'
+stdout '^LINE:set:heroku=previewx$'
 stdout '^LINE:secret:import:notes.env$'
 stdout '^LINE:set:API_URL=notes.env$'
 stdout '^LINE:lane:venv:venvs/?$'
@@ -32,7 +38,7 @@ stdout '^LINE:run:shop:--:whoami$'
 stdout '^LINE:secret:rm:-c:shop:x$'
 ! stdout 'command not found|coswitch: '
 
-terminal -tty zsh compinit.sh '% ' '. ../stub.sh' 'T> ' '=coswitch set DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_P{tab}x{enter}' 'T> ' '=coswitch set DB_H{tab}x{enter}' 'T> ' '=coswitch use museum DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_{tab}{tab}{enter}' 'T> ' '=coswitch show b{tab}{enter}' 'T> ' '=coswitch use b{tab}{enter}' 'T> ' '=coswitch take variables b{tab}{enter}' 'T> ' '=coswitch set bi{tab}{enter}' 'T> ' '=coswitch secret rm -c museum b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum DB_{tab}{enter}' 'T> ' '=coswitch secret import no{tab}{enter}' 'T> ' '=coswitch set API_URL=no{tab}{enter}' 'T> ' '=coswitch lane venv ven{tab}{enter}' 'T> ' '=coswitch run shop -- cat no{tab}{enter}' 'T> ' '=coswitch run shop -- whoam{tab}{enter}' 'T> ' '=cd ../one{enter}' 'T> ' '=coswitch secret rm -c shop {tab}x{enter}' 'T> ' exit
+terminal -tty zsh compinit.sh '% ' '. ../stub.sh' 'T> ' '=coswitch set DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_P{tab}x{enter}' 'T> ' '=coswitch set DB_H{tab}x{enter}' 'T> ' '=coswitch use museum DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_{tab}{tab}{enter}' 'T> ' '=coswitch show b{tab}{enter}' 'T> ' '=coswitch use b{tab}{enter}' 'T> ' '=coswitch take variables b{tab}{enter}' 'T> ' '=coswitch set bi{tab}{enter}' 'T> ' '=coswitch secret rm -c museum b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum DB_{tab}{enter}' 'T> ' '=coswitch secret rm --context=mu{tab}x{enter}' 'T> ' '=coswitch secret rm -c=mu{tab}x{enter}' 'T> ' '=coswitch lane heroku bi{tab}{enter}' 'T> ' '=coswitch lane heroku pre{tab}x{enter}' 'T> ' '=coswitch set heroku=bi{tab}{enter}' 'T> ' '=coswitch set heroku=pre{tab}x{enter}' 'T> ' '=coswitch secret import no{tab}{enter}' 'T> ' '=coswitch set API_URL=no{tab}{enter}' 'T> ' '=coswitch lane venv ven{tab}{enter}' 'T> ' '=coswitch run shop -- cat no{tab}{enter}' 'T> ' '=coswitch run shop -- whoam{tab}{enter}' 'T> ' '=cd ../one{enter}' 'T> ' '=coswitch secret rm -c shop {tab}x{enter}' 'T> ' exit
 stdout '^LINE:set:DB_NAME=x$'
 stdout '^LINE:set:DB_PASS=x$'
 stdout '^LINE:set:DB_HOST=x$'
@@ -45,6 +51,12 @@ stdout '^LINE:take:variables:b$'
 stdout '^LINE:set:bi$'
 stdout '^LINE:secret:rm:-c:museum:b$'
 stdout '^LINE:secret:rm:-c:museum:DB_PASS$'
+stdout '^LINE:secret:rm:--context=museum:x$'
+stdout '^LINE:secret:rm:-c=museum:x$'
+stdout '^LINE:lane:heroku:bi$'
+stdout '^LINE:lane:heroku:preview:x$'
+stdout '^LINE:set:heroku=bi$'
+stdout '^LINE:set:heroku=preview:x$'
 stdout '^LINE:secret:import:notes.env$'
 stdout '^LINE:set:API_URL=notes.env$'
 stdout '^LINE:lane:venv:venvs/?$'
@@ -54,7 +66,7 @@ stdout '^LINE:secret:rm:-c:shop:x$'
 ! stdout 'command not found|coswitch: '
 
 # bash says nothing for a name nobody has by giving back the word as it was, quoted or escaped as typed.
-terminal -tty bash bash.sh '$ ' '. ../stub.sh' 'T> ' '=coswitch set DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_P{tab}x{enter}' 'T> ' '=coswitch set DB_H{tab}x{enter}' 'T> ' '=coswitch use museum DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_{tab}{tab}{enter}' 'T> ' '=coswitch show b{tab}{enter}' 'T> ' '=coswitch use b{tab}{enter}' 'T> ' '=coswitch take variables b{tab}{enter}' 'T> ' '=coswitch show --json b{tab}{enter}' 'T> ' '=coswitch use shop bi{tab}{enter}' 'T> ' '=coswitch set bi{tab}{enter}' 'T> ' '=coswitch show a\ b{tab}{enter}' 'T> ' '=coswitch show "bi{tab}{enter}' 'T> ' '=coswitch diff shop {tab}{tab}{enter}' 'T> ' '=coswitch secret rm -c museum b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum DB_{tab}{enter}' 'T> ' '=coswitch secret import no{tab}{enter}' 'T> ' '=coswitch set API_URL=no{tab}{enter}' 'T> ' '=coswitch lane venv ven{tab}{enter}' 'T> ' '=coswitch init --contexts ven{tab}{enter}' 'T> ' '=coswitch run shop -- cat no{tab}{enter}' 'T> ' '=coswitch run shop -- whoam{tab}{enter}' 'T> ' '=cd ../one{enter}' 'T> ' '=coswitch secret rm -c shop {tab}x{enter}' 'T> ' exit
+terminal -tty bash bash.sh '$ ' '. ../stub.sh' 'T> ' '=coswitch set DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_P{tab}x{enter}' 'T> ' '=coswitch set DB_H{tab}x{enter}' 'T> ' '=coswitch use museum DB_N{tab}x{enter}' 'T> ' '=coswitch set DB_{tab}{tab}{enter}' 'T> ' '=coswitch show b{tab}{enter}' 'T> ' '=coswitch use b{tab}{enter}' 'T> ' '=coswitch take variables b{tab}{enter}' 'T> ' '=coswitch show --json b{tab}{enter}' 'T> ' '=coswitch use shop bi{tab}{enter}' 'T> ' '=coswitch set bi{tab}{enter}' 'T> ' '=coswitch show a\ b{tab}{enter}' 'T> ' '=coswitch show "bi{tab}{enter}' 'T> ' '=coswitch diff shop {tab}{tab}{enter}' 'T> ' '=coswitch secret rm -c museum b{tab}{enter}' 'T> ' '=coswitch secret rm -c museum DB_{tab}{enter}' 'T> ' '=coswitch secret rm --context=mu{tab}x{enter}' 'T> ' '=coswitch secret rm -c=mu{tab}x{enter}' 'T> ' '=coswitch lane heroku bi{tab}{enter}' 'T> ' '=coswitch lane heroku pre{tab}x{enter}' 'T> ' '=coswitch set heroku=bi{tab}{enter}' 'T> ' '=coswitch set heroku=pre{tab}x{enter}' 'T> ' '=coswitch secret import no{tab}{enter}' 'T> ' '=coswitch set API_URL=no{tab}{enter}' 'T> ' '=coswitch lane venv ven{tab}{enter}' 'T> ' '=coswitch init --contexts ven{tab}{enter}' 'T> ' '=coswitch run shop -- cat no{tab}{enter}' 'T> ' '=coswitch run shop -- whoam{tab}{enter}' 'T> ' '=cd ../one{enter}' 'T> ' '=coswitch secret rm -c shop {tab}x{enter}' 'T> ' exit
 stdout '^LINE:set:DB_NAME=x$'
 stdout '^LINE:set:DB_PASS=x$'
 stdout '^LINE:set:DB_HOST=x$'
@@ -72,6 +84,12 @@ stdout '^LINE:show:bi$'
 stdout '^LINE:diff:shop:museum$'
 stdout '^LINE:secret:rm:-c:museum:b$'
 stdout '^LINE:secret:rm:-c:museum:DB_PASS$'
+stdout '^LINE:secret:rm:--context=museum:x$'
+stdout '^LINE:secret:rm:-c=museum:x$'
+stdout '^LINE:lane:heroku:bi$'
+stdout '^LINE:lane:heroku:preview:x$'
+stdout '^LINE:set:heroku=bi$'
+stdout '^LINE:set:heroku=preview:x$'
 stdout '^LINE:secret:import:notes.env$'
 stdout '^LINE:set:API_URL=notes.env$'
 stdout '^LINE:lane:venv:venvs/?$'
@@ -93,8 +111,9 @@ PS1='T> '
 # a home with coswitch's line in its startup file, in a folder with files in it
 export HOME="$WORK/h-$1" ZDOTDIR="$WORK/h-$1" SHELL="/bin/$2"
 unset COSWITCH_SHELL
-mkdir -p "$HOME/.config/coswitch" "$WORK/cwd/bin" "$WORK/cwd/venvs" "$WORK/one"
+mkdir -p "$HOME/.config/coswitch/plugins" "$WORK/cwd/bin" "$WORK/cwd/venvs" "$WORK/one"
 cp "$WORK/contexts.yaml" "$HOME/.config/coswitch/config.yaml"
+cp "$WORK/heroku.yaml" "$HOME/.config/coswitch/plugins/"
 : > "$WORK/cwd/notes.env"
 : > "$WORK/one/only-file" # a folder where a file, if one were offered, would be typed in at once
 cd "$WORK/cwd"
@@ -118,9 +137,12 @@ line='FOO=1 coswitch use mu'
 COMP_LINE=$line COMP_POINT=${#line}
 _coswitch_tab coswitch mu use
 printf 'reply:%s\n' "${COMPREPLY[@]}"
+-- heroku.yaml --
+sets: HEROKU_APP
 -- contexts.yaml --
 contexts:
   museum:
+    heroku: preview
     env:
       DB_NAME: museum-db
     secrets:

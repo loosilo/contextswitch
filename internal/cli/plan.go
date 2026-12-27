@@ -196,7 +196,9 @@ func (a *app) expandSettings(raw config.Settings, context string, base func(stri
 	written := fillHome(raw, strings.ReplaceAll(a.home, "${", "$${"), nil)
 	settings, err := config.ExpandSecrets(written, context, a.reg.Resolve, base, read, keys...)
 	// A tool's setting may also begin with ~. Bytes from the keychain are literal.
-	return fillHome(settings, a.home, func(key string) bool { return keychainDerived(raw, key, a.reg) }), err
+	filled := fillHome(settings, a.home, func(key string) bool { return keychainDerived(raw, key, a.reg) })
+	see(filled)
+	return filled, err
 }
 
 // fillHome is a copy of s with home for the ~ that begins a variable.

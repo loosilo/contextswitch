@@ -89,7 +89,7 @@ func (a *app) changeRows(p *plan, changes []terminal.Change, files []fileChange)
 	restoringKube := false
 	for i, c := range shown {
 		from := a.source(p, c.From)
-		line := a.changeLine(c, strings.Join(names[i], ", "))
+		line := a.changeLine(p, c, strings.Join(names[i], ", "))
 		if to, ok := a.kubeRestore(p, c); ok {
 			restoringKube = true
 			mark := a.paint("33", "~")
@@ -146,6 +146,7 @@ func sameAs(shown []terminal.Change, c terminal.Change) int {
 	for i, s := range shown {
 		if c.From != "" && s.From == c.From && s.Name != "PATH" && c.Name != "PATH" &&
 			sensitiveVar(s.Name, s.Secret) == sensitiveVar(c.Name, c.Secret) &&
+			(c.New == nil || plugins.HidePasswords(s.Name, *c.New) == plugins.HidePasswords(c.Name, *c.New)) &&
 			same(s.Old, c.Old) && same(s.New, c.New) {
 			return i
 		}
@@ -153,8 +154,8 @@ func sameAs(shown []terminal.Change, c terminal.Change) int {
 	return -1
 }
 
-// changeLine is the line of a variable's change; name is its name, or the names sharing the line.
-func (a *app) changeLine(c terminal.Change, name string) string {
+// changeLine is the line of a variable's change to plan p; name is its name, or the names sharing the line.
+func (a *app) changeLine(p *plan, c terminal.Change, name string) string {
 	if c.Name == "PATH" {
 		var parts []string
 		say := func(d string) string {
@@ -171,19 +172,20 @@ func (a *app) changeLine(c terminal.Change, name string) string {
 		}
 		return a.paint("33", "~") + " PATH " + strings.Join(parts, " ")
 	}
-	show := func(v *string) string {
+	now := func() string { return a.said(p, c.Name, c.From, *c.New, c.Secret) }
+	was := func() string {
 		if sensitiveVar(c.Name, c.Secret) {
 			return mask
 		}
-		return a.shortValue(*v)
+		return plugins.HidePasswords(c.Name, a.shortValue(*c.Old))
 	}
 	switch {
 	case c.New == nil:
-		return a.paint("31", "-") + " " + name + " (was " + show(c.Old) + ")"
+		return a.paint("31", "-") + " " + name + " (was " + was() + ")"
 	case c.Old == nil:
-		return a.paint("32", "+") + " " + name + "=" + show(c.New)
+		return a.paint("32", "+") + " " + name + "=" + now()
 	}
-	return a.paint("33", "~") + " " + name + "=" + show(c.New) + " (was " + show(c.Old) + ")"
+	return a.paint("33", "~") + " " + name + "=" + now() + " (was " + beside(was(), now()) + ")"
 }
 
 // source says which setting set a variable: "aws.profile", or "env.X = ${kubernetes.namespace}".
@@ -265,6 +267,7 @@ func (a *app) columns(rows [][2]string) {
 }
 
 func (a *app) reportLine(s string) {
+	s = plugins.HideInText(s) // before it is broken: half a password is not told from a path
 	if a.width > 0 {
 		s = ansi.Hardwrap(s, a.width, true)
 	}

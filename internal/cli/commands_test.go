@@ -187,7 +187,7 @@ func TestMarkerColorUsesStderrAndNoColor(t *testing.T) {
 			}
 			old, next := "old", "new"
 			for _, c := range []terminal.Change{{Name: "A", New: &next}, {Name: "A", Old: &old}, {Name: "A", Old: &old, New: &next}} {
-				line := a.changeLine(c, "A")
+				line := a.changeLine(&plan{}, c, "A")
 				if strings.Contains(line, "\x1b[") != tt.color {
 					t.Fatalf("unexpected color: %q", line)
 				}

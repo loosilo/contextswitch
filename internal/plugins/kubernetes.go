@@ -234,7 +234,7 @@ func (k Kubernetes) Choices(in *Input, key string) ([]Choice, error) {
 		if shown := in.Shown("kubernetes.context"); shown == Mask {
 			why, name = strings.ReplaceAll(why, name, shown), shown // kubectl repeats the name it was given
 		}
-		return nil, fmt.Errorf("could not list the namespaces of %s: %s\nname one instead, as in `coswitch set namespace=default`", name, why)
+		return nil, &ForeignError{Before: fmt.Sprintf("could not list the namespaces of %s: ", name), Said: why, After: "\nname one instead, as in `coswitch set namespace=default`"}
 	}
 	return lines(b), nil
 }

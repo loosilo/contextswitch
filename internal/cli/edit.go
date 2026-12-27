@@ -177,7 +177,7 @@ func openEditor(path string, line int) error {
 }
 
 func ask(prompt string, yes bool) bool {
-	fmt.Fprint(os.Stderr, prompt)
+	fmt.Fprint(hiding{os.Stderr}, prompt)
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(line)) {
 	case "":
@@ -218,7 +218,8 @@ func (a *app) printConfigChanges(old, next *config.Config, preview bool) {
 			case !nOK:
 				fmt.Fprintf(a.stderr, "  %s: - %s (was %s)\n", name, k, a.shown(before, k))
 			case ov != nv:
-				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, a.reg.Said(k), a.shown(before, k), a.shown(after, k))
+				was := a.shown(before, k)
+				fmt.Fprintf(a.stderr, "  %s: %s %s → %s\n", name, a.reg.Said(k), was, beside(a.shown(after, k), was))
 			default:
 				continue
 			}

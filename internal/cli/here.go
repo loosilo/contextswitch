@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -209,12 +210,20 @@ func (d *hereData) bringPlan(t *ui.HereTerminal, p *plan) {
 		} else if reader, ok := a.reg.Get(plugin).(plugins.Reader); ok {
 			gone.Value = reader.Now(before, name)
 		}
-		gone.Value = a.shortValue(gone.Value)
+		whole := a.shortValue(gone.Value)
+		gone.Value = plugins.HidePasswords(cmp.Or(from, l.Key), whole)
 		if gone.Value != "" && (sensitiveVar(from, false) || l.Value == mask) {
 			gone.Value = mask
 		}
-		if !a.part(plugin).goesTo(p, &gone) || gone.Was == joinShown(gone.DisplayValue(), gone.Role) {
-			continue // it is still what it was, or nobody can say
+		gone.Whole = partly(gone.Value, whole)
+		if !a.part(plugin).goesTo(p, &gone) {
+			continue // nobody can say
+		}
+		if now := joinShown(gone.DisplayValue(), gone.Role); gone.Was == now {
+			if l.Whole == gone.Whole {
+				continue // it is still what it was
+			}
+			gone.Was = beside(gone.Was, now)
 		}
 		t.Lanes = append(t.Lanes, gone)
 	}
@@ -235,11 +244,12 @@ func (d *hereData) markChanges(t *ui.HereTerminal) {
 		now[l.Label] = l
 	}
 	for i, l := range t.Lanes {
-		if old, ok := now[l.Label]; ok && (old.DisplayValue() != l.DisplayValue() || old.Role != l.Role) {
+		if old, ok := now[l.Label]; ok && (old.DisplayValue() != l.DisplayValue() || old.Role != l.Role || old.Whole != l.Whole) {
 			t.Lanes[i].Was = strings.TrimSpace(joinShown(old.Value, old.Role))
 			if old.Value == "" {
 				t.Lanes[i].Was = old.DisplayValue()
 			}
+			t.Lanes[i].Was = beside(t.Lanes[i].Was, strings.TrimSpace(joinShown(l.Value, l.Role)))
 		}
 	}
 }

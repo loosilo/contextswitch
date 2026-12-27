@@ -1,0 +1,57 @@
+exec $WORLD/bin/coswitch help
+stdout 'new +Name and switch to a context for this folder'
+! exec $WORLD/bin/coswitch new
+stderr 'coswitch secret import .env -c NAME'
+
+mkdir home/bookshop
+terminal -tty zsh here.sh 'coswitch new' '=q'
+
+terminal -tty zsh plain.sh 'Name [bookshop]' '' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+stdout 'ACTIVE=bookshop'
+! stdout 'Git address|Found .env|uses .env'
+grep 'folder: ~/bookshop' home/.config/coswitch/config.yaml
+
+mkdir home/bakery
+terminal -tty bash git.sh 'Name [bakery]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' '2' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+stdout '2 of your last 3 commits here'
+stdout '1 of your last 3 commits here'
+stdout 'ACTIVE=bakery'
+stdout 'ADDRESS=nia@elsewhere.example'
+
+cp folder.yaml home/.config/coswitch/config.yaml
+terminal zsh folder.sh
+stdout 'Saved ~/bookshop as saved-desk.s folder'
+stdout 'saved-desk'
+grep 'folder: ~/bookshop' home/.config/coswitch/config.yaml
+grep 'env: \{APP_MODE: test\} # keep this' home/.config/coswitch/config.yaml
+
+-- here.sh --
+coswitch
+[ "$?" = 2 ]
+-- plain.sh --
+cd "$HOME/bookshop"
+coswitch new || exit
+echo "ACTIVE=$COSWITCH_PROMPT"
+-- git.sh --
+cd "$HOME/bakery"
+git init -q
+git config user.name "Nia Patel"
+git config user.email nia@bakery.example
+git -c commit.gpgsign=false commit --allow-empty -qm one
+git -c commit.gpgsign=false commit --allow-empty -qm two
+git -c commit.gpgsign=false -c user.email=nia@elsewhere.example commit --allow-empty -qm three
+coswitch new || exit
+echo "ACTIVE=$COSWITCH_PROMPT"
+echo "ADDRESS=$(git var GIT_AUTHOR_IDENT | sed 's/.*<\(.*\)>.*/\1/')"
+
+-- folder.sh --
+cd "$HOME/bookshop"
+coswitch use saved-desk || exit
+coswitch folder || exit
+coswitch folder || exit
+coswitch hold on || exit
+grep -A1 -Fx "$(pwd -P)" "$HOME/.local/state/coswitch/places" | grep -Fx saved-desk
+-- folder.yaml --
+contexts:
+  saved-desk:
+    env: {APP_MODE: test} # keep this

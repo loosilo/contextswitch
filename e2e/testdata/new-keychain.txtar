@@ -1,0 +1,66 @@
+[keychain] terminal -tty zsh first.sh 'Name [orchard]' '' 'Git address for commits here' '' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+[keychain] stdout 'ACTIVE=orchard'
+[keychain] stdout 'PLAIN=staging'
+[keychain] stdout 'GIT=jo@orchard.example'
+[keychain] stdout 'REFERENCE=correct'
+[keychain] stdout 'SECRET=correct'
+[keychain] stdout 'DB_PASSWORD +in your keychain'
+[keychain] ! stdout 'cider-private-fixture-54'
+[keychain] cmp home/orchard/.env expected.env
+[keychain] grep 'folder: ~/orchard' home/.config/coswitch/config.yaml
+[keychain] grep 'APP_MODE: staging' home/.config/coswitch/config.yaml
+[keychain] grep 'DB_PASSWORD: orchard/DB_PASSWORD' home/.config/coswitch/config.yaml
+[keychain] ! grep 'cider-private-fixture-54' home/.config/coswitch/config.yaml
+
+[keychain] terminal -tty bash second.sh 'Name [grocer]' '' 'Git address for commits here' '' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+[keychain] stdout 'ACTIVE=grocer'
+[keychain] stdout 'SECRET=correct'
+[keychain] ! stdout 'cider-private-fixture-54'
+[keychain] cmp home/grocer/.env expected.env
+
+[keychain] mkdir home/printworks
+[keychain] terminal -tty bash manual.sh 'Name [printworks]' '' 'Enter on an empty line' 'DB_PASSWORD' 'DB_PASSWORD=' 'type-only-fixture-53' 'Keep DB_PASSWORD in your keychain?' '' 'Add another variable' '' 'Save and switch this terminal' ''
+[keychain] stdout 'MANUAL=correct'
+[keychain] stdout 'DB_PASSWORD=•'
+[keychain] ! stdout 'type-only-fixture-53'
+[keychain] ! grep 'type-only-fixture-53' home/.config/coswitch/config.yaml
+
+-- home/orchard/.env --
+APP_MODE=staging
+DB_PASSWORD=cider-private-fixture-54
+DATABASE_URL=postgres://app:${DB_PASSWORD}@db.orchard.example/produce
+GIT_AUTHOR_EMAIL=jo@other.example
+-- home/grocer/.env --
+APP_MODE=staging
+DB_PASSWORD=cider-private-fixture-54
+DATABASE_URL=postgres://app:${DB_PASSWORD}@db.orchard.example/produce
+GIT_AUTHOR_EMAIL=jo@other.example
+-- expected.env --
+APP_MODE=staging
+DB_PASSWORD=cider-private-fixture-54
+DATABASE_URL=postgres://app:${DB_PASSWORD}@db.orchard.example/produce
+GIT_AUTHOR_EMAIL=jo@other.example
+-- first.sh --
+cd "$HOME/orchard"
+git init -q
+git config user.name "Jo Reed"
+git config user.email jo@orchard.example
+coswitch new || exit
+echo "ACTIVE=$COSWITCH_PROMPT"
+echo "PLAIN=$APP_MODE"
+echo "GIT=$GIT_AUTHOR_EMAIL"
+[ "$DATABASE_URL" = "postgres://app:$DB_PASSWORD@db.orchard.example/produce" ] && echo REFERENCE=correct
+[ "$DB_PASSWORD" = cider-private-fixture-54 ] && echo SECRET=correct
+-- second.sh --
+cd "$HOME/grocer"
+git init -q
+git config user.name "Jo Reed"
+git config user.email jo@grocer.example
+coswitch new || exit
+echo "ACTIVE=$COSWITCH_PROMPT"
+[ "$DB_PASSWORD" = cider-private-fixture-54 ] && echo SECRET=correct
+
+-- manual.sh --
+cd "$HOME/printworks"
+coswitch new || exit
+[ "$DB_PASSWORD" = type-only-fixture-53 ] && echo MANUAL=correct

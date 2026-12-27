@@ -265,7 +265,7 @@ func bounded(cmd *exec.Cmd, limit time.Duration) ([]byte, int, error) {
 }
 
 // arrows are the keys a script names in braces in what it types: what a terminal sends for them.
-var arrows = strings.NewReplacer("{up}", "\x1b[A", "{down}", "\x1b[B", "{right}", "\x1b[C", "{left}", "\x1b[D", "{esc}", "\x1b", "{enter}", "\r", "{tab}", "\t")
+var arrows = strings.NewReplacer("{up}", "\x1b[A", "{down}", "\x1b[B", "{right}", "\x1b[C", "{left}", "\x1b[D", "{esc}", "\x1b", "{enter}", "\r", "{tab}", "\t", "{ctrl-c}", "\x03")
 
 var escapes = regexp.MustCompile(`\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]|\r`)
 
@@ -289,6 +289,7 @@ func typed(cmd *exec.Cmd, answers []string, limit time.Duration) ([]byte, int, e
 	late := time.AfterFunc(limit, func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	var mu sync.Mutex
 	var shown []byte
+	closed := false
 	read := make(chan struct{})
 	go func() { // until EOF, or EIO on Linux once the shell has exited
 		defer close(read)
@@ -304,6 +305,11 @@ func typed(cmd *exec.Cmd, answers []string, limit time.Duration) ([]byte, int, e
 					break
 				}
 				from += i + len(answers[0])
+				if answers[1] == "{close}" && len(answers) == 2 {
+					answers = nil
+					closed = tty.Close() == nil
+					break
+				}
 				answer := arrows.Replace(answers[1])
 				if keys, raw := strings.CutPrefix(answers[1], "="); raw { // keys of a screen that stays open: no Enter after them
 					answer = arrows.Replace(keys)
@@ -328,6 +334,8 @@ func typed(cmd *exec.Cmd, answers []string, limit time.Duration) ([]byte, int, e
 		return shown, -1, fmt.Errorf("never showed %q", answers[0])
 	case timedOut:
 		return shown, -1, fmt.Errorf("did not finish in %s", limit)
+	case closed:
+		return shown, 0, nil
 	}
 	return exitCode(shown, err)
 }

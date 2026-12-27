@@ -1,0 +1,398 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/hold"
+	"github.com/loosilo/contextswitch/internal/plugins"
+	"github.com/loosilo/contextswitch/internal/secret"
+	"github.com/loosilo/contextswitch/internal/ui"
+)
+
+func (a *app) newCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "new",
+		Short: "Name and switch to a context for this folder",
+		Long: `Name a context for the current folder and switch this terminal to it. In a git
+folder, choose the address for commits. Use variables from .env and keep any
+possible secrets in the keychain. You can also type your own variables.
+
+Enter takes the offered answers. If recent commits disagree with git's address,
+choose an address yourself. Ctrl-C leaves before saving.
+
+In a script, use coswitch secret import .env -c NAME to make a context and
+coswitch run NAME -- COMMAND to run something with its settings.`,
+		Example: "  coswitch new    # start in a folder you work in",
+		Args:    cobra.NoArgs,
+		RunE:    func(cmd *cobra.Command, _ []string) error { return a.newContext(cmd.Context()) },
+	}
+}
+
+type newVariable struct {
+	value  string
+	secret bool
+}
+
+type newDraft struct {
+	name, folder, email string
+	dotenv              map[string]string
+	quoted              map[string]bool
+	typed               map[string]newVariable
+}
+
+var newName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+var notName = regexp.MustCompile(`[^a-zA-Z0-9._-]`)
+
+func (a *app) newContext(ctx context.Context) error {
+	if !isTerminal() {
+		return errors.New("new needs a terminal to answer its questions\nin a script, use `coswitch secret import .env -c NAME` and `coswitch run NAME -- COMMAND`")
+	}
+	if !inShell() {
+		return a.needShell()
+	}
+	if err := a.load(); err != nil {
+		return err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("read the current folder: %w", err)
+	}
+	dir = hold.Directory("", dir, a.home)
+	if dir == "" || !holdField(dir) {
+		return errors.New("the current folder could not be used; go to a folder you work in and run coswitch new")
+	}
+	if sameDir(dir, a.home) {
+		return errors.New("this is your home folder; go to a folder you work in and run coswitch new there")
+	}
+	draft, err := a.askNew(ctx, dir)
+	if err != nil {
+		return err
+	}
+	// Reload after the questions to keep other contexts added or edited while they were open.
+	revision := a.holdRevision()
+	cfg, err := config.Load(a.cfg.Path)
+	if err != nil {
+		return err
+	}
+	if cfg.Contexts[draft.name] != nil {
+		return fmt.Errorf("%s was saved in another terminal; run coswitch new and choose another name", draft.name)
+	}
+	im, err := a.prepareNew(cfg, draft)
+	if err != nil {
+		return err
+	}
+	if why := unenterable(dir); why != "" {
+		return fmt.Errorf("%s %s; nothing was saved", a.short(dir), why)
+	}
+	if err := im.saveNew(revision); err != nil {
+		return err
+	}
+	a.cfg = im.a.cfg
+	seeContexts(a.cfg)
+	a.say("Saved " + draft.name + " in " + a.short(cfg.Path))
+	if err := a.useIn(draft.name, nil, "", nil, true); !switched(err) {
+		return fmt.Errorf("saved %s; this terminal did not switch: %w", draft.name, err)
+	} else {
+		return err
+	}
+}
+
+func (a *app) askNew(ctx context.Context, dir string) (newDraft, error) {
+	fd := int(os.Stdin.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return newDraft{}, fmt.Errorf("read answers from this terminal: %w", err)
+	}
+	draft, askErr := a.newQuestions(ctx, dir, newPrompt{bufio.NewReader(os.Stdin), a.stderr, max(20, a.width)})
+	if err := term.Restore(fd, state); err != nil && askErr == nil {
+		return newDraft{}, fmt.Errorf("restore this terminal before saving: %w", err)
+	}
+	return draft, askErr
+}
+
+func (a *app) newQuestions(ctx context.Context, dir string, p newPrompt) (newDraft, error) {
+	draft := newDraft{folder: a.short(dir)}
+	p.say("A context for " + cleanPromptText(draft.folder))
+	p.say("")
+	folder, names := hold.At(a.holdPlaces(), dir)
+	if folder == dir {
+		p.say("This folder already belongs to " + cleanPromptText(strings.Join(names, ", ")) + ". It can have several contexts.")
+	} else if folder != "" {
+		p.say("This is inside " + cleanPromptText(a.short(folder)) + ", the folder for " + cleanPromptText(strings.Join(names, ", ")) + ".")
+	}
+	offer := strings.TrimLeft(notName.ReplaceAllString(filepath.Base(dir), "-"), "._-")
+	if a.newNameTaken(p, offer, draft.folder) {
+		offer = ""
+	}
+	question := "Name for this context: "
+	if offer != "" {
+		question = "Name [" + offer + "]: "
+	}
+	for {
+		answer, err := p.line(question, false)
+		if err != nil {
+			return draft, err
+		}
+		name := strings.TrimSpace(answer)
+		if name == "" {
+			name = offer
+		}
+		if newName.MatchString(name) {
+			if !a.newNameTaken(p, name, draft.folder) {
+				draft.name = name
+				break
+			}
+		} else {
+			p.say("Use letters, digits, dots, hyphens or underscores. Start with a letter or digit.")
+		}
+		offer, question = "", "Another name: "
+	}
+	var err error
+	draft.email, err = a.newGit(ctx, p, dir)
+	if err != nil {
+		return draft, err
+	}
+	if err := draft.variables(p, dir); err != nil {
+		return draft, err
+	}
+
+	// Plan in memory with the same import rules as secret import. This touches neither
+	// the contexts file nor the keychain. Names from .env are shown without values.
+	cfg, err := config.Load(a.cfg.Path)
+	if err != nil {
+		return draft, err
+	}
+	if cfg.Contexts[draft.name] != nil {
+		return draft, fmt.Errorf("%s was saved in another terminal; run coswitch new and choose another name", draft.name)
+	}
+	im, err := a.prepareNew(cfg, draft)
+	if err != nil {
+		return draft, err
+	}
+	p.say("")
+	p.say(draft.name + ", ready to save")
+	p.say("  folder  " + cleanPromptText(draft.folder))
+	if draft.email != "" {
+		p.say("  git  " + draft.email)
+	}
+	for _, name := range sortedKeys(draft.dotenv) {
+		if _, typed := draft.typed[name]; !typed {
+			where := "from .env"
+			if im.a.cfg.Contexts[draft.name].Settings["secrets."+name] != "" {
+				where = "in your keychain"
+			}
+			p.say("  " + name + "  " + where)
+		}
+	}
+	for _, name := range sortedKeys(draft.typed) {
+		v := draft.typed[name]
+		shown := v.value
+		switch {
+		case v.secret:
+			shown = "in your keychain"
+		case ui.HoldsSecret(name, v.value):
+			shown = mask + "  in the file, readable"
+		case v.value == "":
+			shown = "(empty)"
+		}
+		p.say("  " + name + "  " + shown)
+	}
+	if len(im.needy) > 0 {
+		return draft, fmt.Errorf(".env needs values for %s before it can switch; fill them in or skip .env", strings.Join(im.needy, ", "))
+	}
+	p.say("File  " + cleanPromptText(a.short(cfg.Path)))
+	save, err := p.yes("Save and switch this terminal?")
+	if err == nil && !save {
+		p.say("Nothing was saved.")
+		err = exitError(2)
+	}
+	return draft, err
+}
+
+func (a *app) newNameTaken(p newPrompt, name, folder string) bool {
+	if a.cfg.Contexts[name] == nil {
+		return false
+	}
+	c, _, err := a.cfg.Resolve(name)
+	if err == nil && c.Folder == "" {
+		p.say(name + " is already a context with no folder. To give it this folder, leave with ctrl-c and run")
+		p.say("  coswitch folder " + name + " " + a.shellPath(a.folderPath(folder)))
+	} else if err == nil {
+		p.say(name + " is already the name for " + cleanPromptText(c.Folder) + ".")
+	} else {
+		p.say(name + " is already a context.")
+	}
+	return true
+}
+
+func (d *newDraft) variables(p newPrompt, dir string) error {
+	p.say("")
+	values, quoted, err := readNewDotenv(dir)
+	_, author := values["GIT_AUTHOR_EMAIL"]
+	_, committer := values["GIT_COMMITTER_EMAIL"]
+	if d.email != "" && (author || committer) {
+		delete(values, "GIT_AUTHOR_EMAIL")
+		delete(values, "GIT_COMMITTER_EMAIL")
+		p.say("The git address above sets GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL.")
+	}
+	switch {
+	case err != nil:
+		p.say(".env could not be read: " + cleanPromptText(err.Error()))
+	case len(values) > 0:
+		p.say("Found .env with " + strings.Join(sortedKeys(values), ", ") + ".")
+		p.say("Enter uses .env. Type skip to leave it out.")
+	}
+	p.say("Add variables one per line, like APP_MODE=staging.")
+	p.say("Enter on an empty line when done.")
+	d.typed = map[string]newVariable{}
+	for {
+		line, err := p.line("  ", true)
+		if err != nil {
+			return err
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			d.dotenv, d.quoted = values, quoted
+			return nil
+		}
+		if line == "skip" && len(values) > 0 {
+			values, quoted = nil, nil
+			p.say("Leaving .env out.")
+			continue
+		}
+		name, written, ok := assignment(line)
+		if !ok {
+			name = strings.TrimSpace(line)
+			if !plugins.IsVariable(name) {
+				p.say("Use NAME=value, like APP_MODE=staging.")
+				continue
+			}
+			written, err = p.line(name+"=", true)
+			if err != nil {
+				return err
+			}
+		}
+		if d.email != "" && (name == "GIT_AUTHOR_EMAIL" || name == "GIT_COMMITTER_EMAIL") {
+			p.say(name + " comes from the git address above.")
+			continue
+		}
+		value := dotenvValue(written)
+		v := newVariable{value: value}
+		if ui.HoldsSecret(name, value) {
+			plugins.Seen("password", value)
+			v.secret, err = p.yes("Keep " + name + " in your keychain?")
+			if err != nil {
+				return err
+			}
+		}
+		d.typed[name] = v
+		p.say("Add another variable, or press Enter.")
+	}
+}
+
+func readNewDotenv(dir string) (map[string]string, map[string]bool, error) {
+	path := filepath.Join(dir, ".env")
+	info, err := os.Stat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil, nil
+	case err != nil:
+		return nil, nil, err
+	case !info.Mode().IsRegular():
+		return nil, nil, errors.New("it is not a regular file")
+	}
+	return readDotenvLines(path)
+}
+
+func (a *app) prepareNew(cfg *config.Config, d newDraft) (*envImport, error) {
+	cfg.SetContextKey(d.name, "folder", d.folder)
+	if d.email != "" {
+		cfg.Set(d.name, "git.email", d.email)
+	}
+	draftApp := *a
+	draftApp.cfg = cfg
+	im := &envImport{a: &draftApp, context: d.name, file: d.dotenv, quoted: d.quoted, draft: true}
+	saved := config.Settings{}
+	for _, name := range sortedKeys(d.typed) {
+		v := d.typed[name]
+		if v.secret {
+			item := im.stageNewSecret(name, v.value)
+			saved["secrets."+name] = item
+			cfg.Set(d.name, "secrets."+name, item)
+		} else {
+			saved["env."+name] = asText(v.value)
+			cfg.Set(d.name, "env."+name, saved["env."+name])
+		}
+	}
+	im.lines = im.fillsItself(saved)
+	for _, name := range sortedKeys(d.dotenv) {
+		if _, typed := d.typed[name]; !typed {
+			if err := im.take(name, d.dotenv[name], saved); err != nil {
+				return nil, err
+			}
+		}
+	}
+	data, err := cfg.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	im.a.cfg, err = config.Parse(cfg.Path, data)
+	if err != nil {
+		return nil, err
+	}
+	return im, nil
+}
+
+func (im *envImport) stageNewSecret(name, value string) string {
+	item := im.context + "/" + name + "/" + rand.Text()
+	im.values = append(im.values, itemValue{name, item, value})
+	return item
+}
+
+func (im *envImport) saveNew(revision string) (err error) {
+	changed := errors.New("the contexts file changed while saving; run coswitch new again")
+	if im.a.holdRevision() != revision {
+		return changed
+	}
+	if len(im.values) > 0 {
+		if _, err := im.open(); err != nil {
+			return fmt.Errorf("nothing was saved: %w", err)
+		}
+	}
+	var stored []string
+	defer func() {
+		if err != nil {
+			for _, item := range stored {
+				if cleanup := im.store.Delete(item); cleanup != nil && !errors.Is(cleanup, secret.ErrNotFound) {
+					err = errors.Join(err, fmt.Errorf("remove the unsaved keychain item with %s", im.store.DeleteCommand(item)))
+				}
+			}
+		}
+	}()
+	for _, v := range im.values {
+		stored = append(stored, v.item)
+		if err := im.store.Set(v.item, v.value); err != nil {
+			return fmt.Errorf("could not keep %s in the keychain; check that it is available and unlocked, then run coswitch new again", v.name)
+		}
+	}
+	if im.a.holdRevision() != revision {
+		return changed
+	}
+	if err := im.a.cfg.Save(); err != nil {
+		return fmt.Errorf("save %s in %s: %w", im.context, im.a.short(im.a.cfg.Path), err)
+	}
+	return nil
+}

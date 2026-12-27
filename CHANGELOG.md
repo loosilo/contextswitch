@@ -14,6 +14,9 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ### Added
 
+- Run `coswitch new` in a work folder to name a context and switch to it. It offers the folder's git address
+  and `.env` variables, with possible secrets going to the keychain. Run `coswitch folder` to give the current
+  context a folder.
 - `coswitch hold on` can catch a commit, deploy or script about to use another project's settings. It shows
   the values before the command runs and lets you switch and run it with one key. Hold starts off. See
   [Before a commit goes out with the wrong email](docs/everyday.md#hold).

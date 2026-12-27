@@ -1,0 +1,60 @@
+cp home/.config/coswitch/config.yaml before.yaml
+terminal bash prepare.sh
+
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '{ctrl-c}'
+stdout 'rc=2 active=idle APP_MODE=before pwd=ciderworks'
+cmp before.yaml home/.config/coswitch/config.yaml
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '{close}'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '{ctrl-c}'
+stdout 'rc=2 active=idle APP_MODE=before pwd=ciderworks'
+cmp before.yaml home/.config/coswitch/config.yaml
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '{close}'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '' 'Enter on an empty line' '{ctrl-c}'
+stdout 'rc=2 active=idle APP_MODE=before pwd=ciderworks'
+cmp before.yaml home/.config/coswitch/config.yaml
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '' 'Enter on an empty line' '{close}'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '' 'Enter on an empty line' 'DB_PASSWORD=fake-cider-secret' 'Keep DB_PASSWORD in your keychain?' '{ctrl-c}'
+stdout 'rc=2 active=idle APP_MODE=before pwd=ciderworks'
+! stdout 'fake-cider-secret'
+cmp before.yaml home/.config/coswitch/config.yaml
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '' 'Enter on an empty line' 'DB_PASSWORD=fake-cider-secret' 'Keep DB_PASSWORD in your keychain?' '{close}'
+! stdout 'fake-cider-secret'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '' 'Enter on an empty line' '' 'Save and switch this terminal' '{ctrl-c}'
+stdout 'rc=2 active=idle APP_MODE=before pwd=ciderworks'
+! stdout 'fake-cider-secret'
+cmp before.yaml home/.config/coswitch/config.yaml
+terminal -tty zsh cancel.sh 'Name [ciderworks]' '' 'Git address for commits here [jo@ciderworks.example]' '' 'Enter on an empty line' '' 'Save and switch this terminal' '{close}'
+! stdout 'fake-cider-secret'
+cmp before.yaml home/.config/coswitch/config.yaml
+
+[keychain] terminal zsh keychain.sh
+[keychain] ! stdout 'ciderworks/'
+
+-- prepare.sh --
+cd "$HOME/ciderworks"
+git init -q
+git config user.name "Jo Reed"
+git config user.email jo@ciderworks.example
+-- cancel.sh --
+coswitch use idle || exit
+cd "$HOME/ciderworks"
+coswitch new
+echo "rc=$? active=$COSWITCH_PROMPT APP_MODE=$APP_MODE pwd=${PWD##*/}"
+-- keychain.sh --
+coswitch secret prune 2>&1 || :
+-- home/ciderworks/.env --
+APP_MODE=after
+DB_PASSWORD=fake-cider-secret
+-- home/.config/coswitch/config.yaml --
+contexts:
+  idle:
+    git: jo@another-project.example
+    env: {APP_MODE: before}

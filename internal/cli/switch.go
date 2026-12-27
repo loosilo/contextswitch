@@ -75,6 +75,10 @@ func (a *app) use(name string, args []string, reason string) error {
 
 // useAs is use, telling what it did as the report when Here asks for it.
 func (a *app) useAs(name string, args []string, reason string, report *hereReport) error {
+	return a.useIn(name, args, reason, report, true)
+}
+
+func (a *app) useIn(name string, args []string, reason string, report *hereReport, enter bool) error {
 	if name != "" {
 		var err error
 		if name, err = a.findContext(name); err != nil {
@@ -115,7 +119,7 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 	// terminal to the context's folder.
 	push := !a.state.Frame.SameSelection(f)
 	footer := a.expiryNote(name, append(slices.Clone(a.state.Back), a.state.Frame))
-	o := switchOpts{push: push, enter: true, header: lines, footer: footer, report: report, warn: true}
+	o := switchOpts{push: push, enter: true, stay: !enter, header: lines, footer: footer, report: report, warn: true}
 	if name != "" {
 		// The same list Here prints; with no context there are only the lines above.
 		o.title = "Switched to " + name

@@ -1,0 +1,18 @@
+# A startup file with `set -eu` keeps its shell: the hook before each prompt reads nothing unset, and in
+# Bash it succeeds when it has nothing to do.
+terminal bash prompt.sh
+stdout alive
+
+terminal zsh prompt.zsh
+stdout alive
+
+-- prompt.sh --
+set -eu
+eval "$(coswitch init bash)"
+_coswitch_expire
+echo alive
+-- prompt.zsh --
+set -u
+eval "$(coswitch init zsh)"
+_coswitch_expire || :
+echo alive

@@ -183,6 +183,9 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 		if len(p.effect.Missing) > 0 {
 			out["missing"] = p.effect.Missing
 		}
+		if len(p.effect.Cautions) > 0 {
+			out["cautions"] = p.effect.Cautions
+		}
 		if update != "" {
 			out["to_update"] = update
 		}
@@ -247,6 +250,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	for _, key := range sortedKeys(p.effect.Missing) {
 		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), p.effect.Missing[key])
 	}
+	a.printCautions(p)
 	a.printOutranked(p, outranked, drift)
 	for _, key := range slices.Sorted(maps.Keys(overrides)) {
 		for _, name := range overrides[key] {
@@ -256,6 +260,12 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 	}
 	a.warn(a.leftoverLine(left, f.Context, 0))
 	return nil
+}
+
+func (a *app) printCautions(p *plan) {
+	for _, key := range sortedKeys(p.effect.Cautions) {
+		fmt.Fprintf(a.stderr, "%s %s\n", a.paint("31", "✗"), p.effect.Cautions[key])
+	}
 }
 
 // printOutranked warns of each variable that can override the profile, then says what to run.
@@ -333,7 +343,11 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 		for _, c := range files {
 			fs = append(fs, map[string]any{"path": c.Path, "removed": c.removed, "created": c.created, "about": c.About})
 		}
-		return a.json(map[string]any{"context": f.Context, "settings": a.rows(p), "changes": vs, "files": fs})
+		out := map[string]any{"context": f.Context, "settings": a.rows(p), "changes": vs, "files": fs}
+		if len(p.effect.Cautions) > 0 {
+			out["cautions"] = p.effect.Cautions
+		}
+		return a.json(out)
 	}
 	head := f.Context
 	if p.context.Description != "" {
@@ -344,6 +358,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	}
 	fmt.Fprintln(a.stderr, head)
 	a.printRows(p)
+	a.printCautions(p)
 	if p.context.Folder != "" {
 		fmt.Fprintf(a.stderr, "  folder: %s\n", p.context.Folder)
 	}

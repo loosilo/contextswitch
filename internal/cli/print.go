@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,6 +31,28 @@ func missing(p *plan, changes []terminal.Change) []string {
 		}
 	}
 	return out
+}
+
+// cautions is what a switch to plan p says of settings that may not do what they say. Each sentence is said at
+// one switch only, the first that somebody reads; show, Here and doctor go on saying it. Where the output is
+// not read in a terminal, it is printed each time and does not count.
+func (a *app) cautions(p *plan) []string {
+	var out []string
+	for _, key := range sortedKeys(p.effect.Cautions) {
+		why := p.effect.Cautions[key]
+		sum := sha256.Sum256([]byte(why))
+		if a.width == 0 || a.firstTime(fmt.Sprintf("caution-%x", sum[:6])) {
+			out = append(out, why)
+		}
+	}
+	return out
+}
+
+// sayNotes prints notes under a switch's list, broken at spaces to fit.
+func (a *app) sayNotes(notes []string) {
+	for _, note := range notes {
+		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, a.reportWidth()-2), "\n", "\n  "))
+	}
 }
 
 func (a *app) dim(s string) string { return a.paint("2", s) }
@@ -346,9 +369,7 @@ func (a *app) printReport(r *hereReport, notes []string) {
 	if r.stays != "" {
 		a.sayStays(r.stays)
 	}
-	for _, note := range notes {
-		fmt.Fprintln(a.stderr, "  "+strings.ReplaceAll(wrapWords("note: "+note, width-2), "\n", "\n  "))
-	}
+	a.sayNotes(notes)
 }
 
 // printReportLanes puts the old value under the new one when both do not fit on the same line.

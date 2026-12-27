@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -35,6 +36,10 @@ type Tool struct {
 	name, path string // path is the file it was read from, "" for one coswitch brings
 	about      string
 	keys       []toolKey
+
+	// The version of the gh here, asked once a run: doctor and Here plan one context after another.
+	ghAsked   sync.Once
+	ghVersion string
 }
 
 type toolKey struct {
@@ -83,6 +88,7 @@ func (t *Tool) Apply(in *Input, out *Effect) error {
 		}
 		unsetOutranking(in, out, slices.DeleteFunc(slices.Clone(k.unsets), own), t.name+"."+k.Name)
 		noteMissing(t, in, out, t.name, k.Name)
+		noteCaution(t, in, out, t.name, k.Name)
 	}
 	return nil
 }
@@ -117,6 +123,15 @@ func (t *Tool) Missing(in *Input, key string) string {
 				return strings.ReplaceAll(cmp.Or(k.missing, "there is no $VALUE"), "$VALUE", in.Shown(t.name+"."+key))
 			}
 		}
+	}
+	return ""
+}
+
+// Caution is what code knows of a tool coswitch brings. One of the person's own says only what its file does.
+func (t *Tool) Caution(in *Input, key string) string {
+	if v := in.Get(t.name, key); t.path == "" && t.name == "github" && key == "config" && v != "" {
+		t.ghAsked.Do(func() { t.ghVersion = ghVersion(in.World.StateDir) })
+		return ghCaution(ExpandHome(v, in.World.Home), t.ghVersion)
 	}
 	return ""
 }

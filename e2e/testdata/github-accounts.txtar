@@ -1,0 +1,169 @@
+# Before 2.75, gh acts as whoever signed in last, whichever folder it is given. A context with a github line
+# says so: once at a switch, and wherever the terminal is looked at. The gh here is a stub that only says its
+# version.
+chmod 755 old/gh
+chmod 755 older/gh
+chmod 755 new/gh
+chmod 755 wrapper/gh
+chmod 755 slow/gh
+
+# Nothing is said of a context without the line, on a newer gh, or without gh.
+terminal -tty zsh silent.sh
+! stdout 'mix up'
+stdout '^== done$'
+
+# A person reads it at their first switch to such a context, and not at the next ones. The next command is in
+# time: it has not run yet.
+terminal -tty zsh once.sh
+stdout -count=1 'note: github: gh 2\.45\.0 can mix up accounts; get 2\.75 or newer from\s+cli\.github\.com'
+stdout -count=1 'can mix up'
+stdout -count=4 '^Switched to '
+
+# Looking keeps saying it.
+terminal -tty zsh looks.sh
+stdout '^✗ github: gh 2\.45\.0 can mix up accounts; get 2\.75 or newer from cli\.github\.com$'
+stdout -count=2 '^✗ github: gh'
+stdout '!   contexts work, home: github: gh 2\.45\.0 can mix up accounts'
+stdout '^== doctor exit 1$'
+
+# A script reads it too, of this terminal and of a context.
+terminal bash json.sh
+stdout -count=2 '"cautions": \{'
+stdout -count=2 '"github.config": "github: gh 2\.45\.0 can mix up accounts'
+
+# A gh of the person's own that runs coswitch: the coswitch it calls does not ask it again, or they would
+# start each other without end. doctor asks once, however many contexts have the line.
+terminal bash wrapped.sh
+stdout 'can mix up accounts'
+stdout '^== use started gh 1 times$'
+stdout '^== doctor started gh 1 times$'
+# Typed, it starts twice: itself, and once more for the version its own coswitch asks.
+stdout '^== typed, gh started 2 times$'
+
+# One that hangs holds a switch up for a second, not for as long as what it started runs.
+terminal bash slow.sh
+stdout '^== quick$'
+
+# Here shows the lane without its check, and why. On a newer gh the same folder has its check.
+mkdir home/.config/gh-work home/.config/gh
+terminal -tty zsh here.sh 'from cli.github.com' '=q'
+! stdout '✓'
+stdout '== left rc=2$'
+env GH=new
+terminal -tty zsh here.sh 'edit' '=q'
+stdout '✓'
+! stdout 'mix up'
+env GH=
+
+# Where nobody reads along nothing counts as told: a script's log has it every time, run's too.
+terminal bash script.sh
+stdout -count=3 'github: gh 2\.45\.0 can mix up accounts'
+
+# A sign-in from before gh recorded whose it was needs signing in again after the update.
+terminal bash older.sh
+stdout 'github: gh 2\.39\.2 can mix up accounts; get\s+2\.75\s+or\s+newer,\s+then\s+sign\s+in\s+again'
+
+# A folder that keeps its own token is apart on any gh.
+cp hosts.yml home/.config/gh-work/hosts.yml
+cp hosts.yml home/.config/gh/hosts.yml
+terminal bash script.sh
+! stdout 'mix up'
+
+-- silent.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use plain
+coswitch show
+export PATH="$WORK/new:${PATH#$WORK/old:}"
+coswitch use work
+coswitch show
+coswitch show home
+coswitch off
+(export PATH="$WORLD/bin"; coswitch use work; coswitch show)
+echo '== done'
+
+-- once.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work
+coswitch use home
+coswitch use plain
+coswitch use work
+
+-- looks.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work >/dev/null 2>&1
+coswitch show
+coswitch show home
+coswitch doctor
+echo "== doctor exit $?"
+
+-- json.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work >/dev/null 2>&1
+coswitch show --json
+coswitch show home --json
+
+-- wrapped.sh --
+export PATH="$WORK/wrapper:$PATH"
+coswitch use work
+echo "== use started gh $(wc -l <"$WORK/starts" | tr -d ' ') times"
+: >"$WORK/starts"
+coswitch doctor >/dev/null 2>&1
+echo "== doctor started gh $(wc -l <"$WORK/starts" | tr -d ' ') times"
+: >"$WORK/starts"
+gh --version >/dev/null 2>&1
+echo "== typed, gh started $(wc -l <"$WORK/starts" | tr -d ' ') times"
+
+-- slow.sh --
+export PATH="$WORK/slow:$PATH"
+SECONDS=0
+coswitch use work
+if [ "$SECONDS" -lt 10 ]; then echo '== quick'; else echo "== took ${SECONDS}s"; fi
+
+-- here.sh --
+export PATH="$WORK/${GH:-old}:$PATH"
+coswitch use work >/dev/null 2>&1
+coswitch || echo "== left rc=$?"
+
+-- script.sh --
+export PATH="$WORK/old:$PATH"
+coswitch use work
+coswitch set github=~/.config/gh
+coswitch run home -- true
+
+-- older.sh --
+export PATH="$WORK/older:$PATH"
+coswitch use work
+
+-- old/gh --
+#!/bin/sh
+echo 'gh version 2.45.0 (2024-03-04)'
+-- older/gh --
+#!/bin/sh
+echo 'gh version 2.39.2 (2023-11-27)'
+-- new/gh --
+#!/bin/sh
+echo 'gh version 2.75.0 (2025-07-09)'
+-- wrapper/gh --
+#!/bin/sh
+echo started >>"$WORK/starts"
+[ "$(wc -l <"$WORK/starts")" -gt 20 ] && exit 1 # so that a chain that does not end is cut off
+exec coswitch run work -- "$WORK/old/gh" "$@"
+-- slow/gh --
+#!/bin/sh
+sleep 30
+echo 'gh version 2.45.0 (2024-03-04)'
+-- hosts.yml --
+github.com:
+    users:
+        ada-work:
+            oauth_token: made-up
+    oauth_token: made-up
+    user: ada-work
+-- home/.config/coswitch/config.yaml --
+contexts:
+  work:
+    github: ~/.config/gh-work
+  home:
+    github: ~/.config/gh
+  plain:
+    git: ada@home.example

@@ -234,6 +234,9 @@ read](scripts.md#a-server-without-a-keyring).
 - `! Still set, not by coswitch:`\
   You typed the variable, or a startup file sets it, and another context has it while this one doesn't. `unset`
   it, or add it to this context with `coswitch edit NAME`.
+- `gh 2.45.0 can mix up accounts` (or another version)\
+  Your `gh` can act as whoever signed in last, whichever folder the context names. Get 2.75 or newer from
+  [cli.github.com](https://cli.github.com): [the account `gh` uses](git.md#the-github-account-that-gh-uses).
 - `docker has no context bakery`, `gcloud has no configuration bakery`, `is not there yet`\
   The switch is right; what it points at isn't on this machine. Make it with the tool itself, or fix the name
   with `coswitch edit`.

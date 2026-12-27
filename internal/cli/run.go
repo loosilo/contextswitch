@@ -77,11 +77,14 @@ production beside its name, as in terraform=live.`,
 				}
 			}()
 			a.logHistory("run", f)
+			for _, why := range a.cautions(p) {
+				fmt.Fprintln(a.stderr, a.fit("coswitch: "+why))
+			}
 
 			c := exec.Command(bin, args[dash+1:]...)
 			c.Args[0] = command // what was typed, as a shell passes it
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-			c.Env = env
+			c.Env = append(env, "in_coswitch_run=1")
 			if err := c.Run(); err != nil {
 				var ee *exec.ExitError
 				if errors.As(err, &ee) {

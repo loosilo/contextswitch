@@ -74,6 +74,25 @@ func noteMissing(c Checker, in *Input, out *Effect, plugin, key string) {
 	}
 }
 
+// Cautioner is a plugin that can say quickly why a value may not do what it says on this machine, "" when it
+// does or nobody can tell. A switch says it once; what shows the terminal keeps saying it.
+type Cautioner interface {
+	Caution(in *Input, key string) string
+}
+
+// noteCaution tells what of a plugin's settings may not do what it says.
+func noteCaution(c Cautioner, in *Input, out *Effect, plugin, key string) {
+	if in.Quiet {
+		return
+	}
+	if why := c.Caution(in, key); why != "" {
+		if out.Cautions == nil {
+			out.Cautions = map[string]string{}
+		}
+		out.Cautions[plugin+"."+key] = plugin + ": " + why
+	}
+}
+
 // Reader is a plugin that can say what a terminal has for a key, from its variables; "" for nothing.
 type Reader interface {
 	Now(lookup func(string) (string, bool), key string) string
@@ -228,6 +247,7 @@ type Effect struct {
 	Logins    []Login
 	Notes     map[string]string // setting -> how it stands: "signed in, 7h59m left"
 	Missing   map[string]string // setting -> what it points at that is not on this machine
+	Cautions  map[string]string // setting -> why it may not do what it says
 	Conflicts []string          // lines told as notes: what one setting replaced, what was left as it was
 }
 

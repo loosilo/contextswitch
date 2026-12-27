@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -151,24 +150,12 @@ func (a *app) leftoverLine(left []leftover, context string, most int) string {
 }
 
 // elsewhere says whose folder dir is, when it is not the terminal's context's, "" when it is, or
-// nobody's. It is the innermost folder of a context that dir is in.
+// nobody's. Folders are told apart as hold tells them.
 func (a *app) elsewhere(dir, context string) string {
 	if dir == "" {
 		return ""
 	}
-	var places []hold.Place
-	for _, name := range a.cfg.Order {
-		c, _, err := a.cfg.Resolve(name)
-		if err != nil || c.Folder == "" {
-			continue
-		}
-		if folder := a.folderPath(c.Folder); filepath.IsAbs(folder) {
-			if real := hold.Directory("", folder, a.home); real != "" {
-				places = append(places, hold.Place{Folder: real, Name: name})
-			}
-		}
-	}
-	_, owners := hold.At(places, hold.Directory("", dir, a.home))
+	_, owners := hold.At(a.holdPlaces(), hold.Directory("", dir, a.home))
 	if len(owners) == 0 || slices.Contains(owners, context) {
 		return ""
 	}

@@ -94,7 +94,8 @@ Your other terminals stay where they were.
 
 A context can also say which account `gh` and Claude Code use. The line `github: ~/.config/gh-work` gives
 `gh` a settings folder with its own account. Switch, sign in as usual, and it's that account next time too. This
-needs `gh` 2.75 or newer: an older one can go on acting as the account you had before.
+needs `gh` 2.75 or newer: an older one can go on acting as the account you had before, and contextswitch tells
+you when yours is older.
 [Claude Code](tools.md#the-ones-it-knows) works the same way.
 
 Guise and ctx switch one shell by name too, with a Git identity and variables of your own. If your day is
@@ -133,8 +134,8 @@ your contexts.
 
 Changing folders never switches anything. If you want that, use direnv, mise or Guise.
 
-It doesn't stand between you and a command. You can have it [ask before a switch](everyday.md#production),
-but a command that names an account or cluster, like `aws --profile live`, still goes there.
+[Hold](everyday.md#hold) can ask before a command runs with another context's settings. It starts off.
+A command's own flags still apply, so `aws --profile live` selects that profile.
 
 It doesn't check that your settings belong together. You can change just one, so you can also end up with
 one client's Git address and another client's server.

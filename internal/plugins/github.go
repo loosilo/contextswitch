@@ -25,6 +25,16 @@ const (
 	ghPerAccount = "2.75.0"
 )
 
+// askedVersion marks the call in which gh is asked its version.
+const askedVersion = "version"
+
+// InVersionCheck says whether a script that answers for gh started this coswitch while another one was asking
+// its version: nobody typed it.
+func InVersionCheck() bool {
+	c := inCall()
+	return c != nil && c.Asked == askedVersion
+}
+
 // ghCaution is why the gh here, of version, may act as another account than the one signed in to folder, ""
 // when it will not or nobody can tell.
 func ghCaution(folder, version string) string {
@@ -95,7 +105,7 @@ func askGhVersion(path, noConfig string) string {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = append(os.Environ(), "GH_CONFIG_DIR="+noConfig, "GH_NO_UPDATE_NOTIFIER=1", "GH_TELEMETRY=false")
-	startCall(cmd, "github", "check", nil)
+	startCall(cmd, "github", askedVersion, nil)
 	// What a script started holds the shell function's descriptors too, and the shell would wait for it.
 	cmd.Cancel = func() error { stopCall(cmd); return nil }
 	cmd.WaitDelay = 100 * time.Millisecond // for one that stopCall could not end

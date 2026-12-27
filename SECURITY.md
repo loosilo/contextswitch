@@ -1,5 +1,15 @@
 # Security
 
+contextswitch keeps what each piece of work needs under a name: addresses, passwords, a git email, tool
+versions. Type `coswitch use bakery`, and one terminal has all of the bakery's. So it handles your passwords and
+changes that terminal, and this page says how to report a hole in that, and
+[which files it reads and writes](#what-coswitch-touches). Passwords stay in your system's keychain. If you're
+new here, [start with a first switch](docs/start.md).
+
+Four words come back below. A **context** is such a name with its settings. A **lane** is one part of it, such as
+your git identity or one tool. **Here** is the screen that `coswitch` alone opens. And `coswitch discover` writes
+contexts for you from the AWS accounts you can sign in to.
+
 ## Report a vulnerability
 
 Report it privately through

@@ -1,5 +1,11 @@
 # Contributing
 
+contextswitch is a command, `coswitch`, for people who work on more than one thing in a terminal. It keeps what
+each one needs, such as addresses, passwords, a git email and tool versions, under a name. Type `coswitch use`
+and the name, and one terminal has it all, while the others stay as they were.
+[Make your first switch](docs/start.md) shows it. This page is for changing the tool itself. The quickest way to
+help is to [add a tool](#adding-a-tool) it doesn't know, which is mostly one small file.
+
 Found a bug? [Open a bug report](https://github.com/loosilo/contextswitch/issues/new?template=bug_report.yml).
 Have a question? [Ask it](https://github.com/loosilo/contextswitch/issues/new?template=question.yml).
 A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md) describes.
@@ -16,7 +22,7 @@ A security vulnerability goes to a private report, as [SECURITY.md](SECURITY.md)
 | `internal/aws/`, `internal/kube/` | The AWS CLI's files and SSO discovery; kubeconfig files |
 | `internal/process/` | Finds what a process has started, and ends it all |
 | `internal/secret/` | The macOS Keychain and Secret Service |
-| `docs/`, `examples/` | What people read. `TestDocsAreTrue` runs over them and the README: every context has to load, and every command and link has to exist |
+| `docs/`, `examples/` | What people read. `TestDocsAreTrue` runs over them and the README: every context has to load, and every command and link has to exist. The comments above an example, `<!-- run -->` and `<!-- setup -->`, say that what it shows came from a run, and from what state |
 | `internal/ui/` | Here (`here.go`, `here_lane.go`), its form for a context (`edit.go`) and the list you pick from (`pick.go`) |
 
 A plugin never changes anything itself. `Apply` says which variables, `PATH` entries and files a terminal

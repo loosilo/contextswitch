@@ -1,99 +1,172 @@
-# Contexts
+# Every setting
 
-A context is a name for everything a piece of work needs. They live in one file,
-`~/.config/coswitch/config.yaml`. `coswitch edit` opens it, and won't save an edit that doesn't parse.
+contextswitch keeps what each piece of work needs under a name. Type `coswitch use bakery`, and the terminal
+you're in has all of the bakery's settings, while your others stay as they were. This page is for looking up
+what you can write under such a name. If you haven't got that far, [make your first switch](start.md), and if
+you'd rather learn by doing, [keep two clients apart](projects.md) builds one of these up.
+
+A name with the lines under it is a **context**. They are in one file, `~/.config/coswitch/config.yaml`, and
+`coswitch edit` opens it. If a change can't be read, it tells you the line and keeps the old file.
 
 ```yaml
 contexts:
-  client-a:
-    description: the shop we run for client A
-    folder: ~/work/client-a
-    API_URL: https://staging.client-a.test
-    secrets: {DB_PASSWORD: client-a/DB_PASSWORD}
-    git: ada@client-a.example
-    node: "22"
-    terraform: staging
+  bakery:
+    description: order site
+    folder: ~/work/bakery
+    API_HOST: bakery.test
+    secrets:
+      API_KEY: bakery/API_KEY
+    git: ada@bakery.example
+    node: 22
 
-  client-a-live:
-    extends: client-a
-    API_URL: https://api.client-a.test
-    terraform: live
+  bakery-live:
+    extends: bakery
+    API_HOST: api.bakery.test
     confirm: true
     expires: 1h
 ```
 
-Anything in capitals is a variable. You can group them under `variables:`. Other settings belong to a
-[lane](lanes.md).
+`bakery-live` asks why before you switch to it, and goes back by itself after an hour.
 
-To make a context by hand, run `coswitch` and press `+`. If you already have a .env file, use
-[`coswitch secret import .env -c client-a`](secrets.md#bring-your-env).
+A context touches only what it names. If it says nothing about Docker, Docker stays as it was. And changing
+folder never switches anything.
 
-**A context touches only what it names.** If it says nothing about Docker, Docker stays as it was.
+<a id="what-a-context-does-when-you-switch"></a>
 
-## Building on another
+## The context itself
 
-`extends` starts from another context and changes what differs. To leave something out that the parent has,
-say `null`:
+| Setting | What it does |
+| --- | --- |
+| `description` | is shown beside the name |
+| `folder` | `coswitch use` takes you there. When you leave the context you're returned, unless you've moved on since |
+| `extends` | starts from another context. You write [only what differs](environments.md) |
+| `confirm: true` | [asks why](production.md) before you switch to it, go back to it or [borrow from it](lanes.md), and keeps the answer in `coswitch history` |
+| `expires: 1h` | goes back by itself, at [the first prompt](production.md#it-goes-back-by-itself) after that time: `10m`, `8h` |
+
+## Variables and secrets
+
+Any name in capitals is a variable: `API_HOST: bakery.test`. You can also group them under `variables:`.
+
+`secrets:` has a variable's name, and what its value is called in your keychain.
+`coswitch secret set API_KEY -c bakery` [asks for the value and writes that line](secrets.md) for you.
+
+<a id="one-value-or-several"></a>
+
+## Tools
+
+Most tools need one value, on one line: `git: ada@bakery.example`. When you want more, open the line up:
 
 ```yaml
-  client-a-offline:
-    extends: client-a
-    API_URL: null
-    git: null
-```
-
-On a lane, `null` leaves out all the parent says about it. `git: {ssh_key: null}` leaves out one key.
-
-`coswitch diff client-a client-a-live` shows what differs between any two.
-
-## One value or several
-
-Most lanes need one value, and one line: `docker: colima`. When a lane has more, open it up:
-
-```yaml
+contexts:
+  bakery:
     git:
       name: Ada Lovelace
-      email: ada@client-a.example
-      ssh_key: ~/.ssh/client-a
+      email: ada@bakery.example
+      ssh_key: ~/.ssh/bakery
 ```
 
-With an `ssh_key`, git signs in with that key and no other, whatever keys your `~/.ssh/config` names. The rest
-of that file still holds, and the file itself isn't touched. A machine it jumps through is still signed in to
-with the key you have for it. Some `Include` lines only ssh can work out, such as one with `${...}` or `%` in
-its path, or `[^x]` in its pattern. Those are left as written, so keys named in the files they read are still
-offered, and the switch names the line. `git config user.email` goes on showing what is in your files, because
-the switch is in the terminal. `git var GIT_AUTHOR_IDENT` shows who a commit will be from.
+These have more than one setting. The first is what a single line means:
 
-`coswitch set` with nothing after it lists every key there is.
+| Tool | Its settings |
+| --- | --- |
+| `git` | `email`, `name`, `ssh_key`, `signing_key` |
+| `github` | `config` (a folder), `host` |
+| `aws` | `profile`, `region` |
+| `gcloud` | `config`, `project` |
+| `pulumi` | `stack`, `backend` |
+| `kubernetes` | `context`, `namespace`, and [two for rare cases](kubernetes.md#when-a-variable-of-yours-needs-the-namespace) |
 
-## Paths in variables
+And this is what each tool's line changes in your terminal:
 
-Write `SURVEY_DATA: ~/data/estuary` and your program gets the full path under your home directory.
-A value of just `~` gives your home directory, and a value that refers to such a variable, like
-`sqlite:///${env.SURVEY_DATA}/survey.db`, gets the full path too. This works when you switch, run a command
-in the context, or take its variables. `~someone`, a tilde you write later in a value, and values from the
-keychain stay as written.
+| Tool | What changes |
+| --- | --- |
+| `git` | who commits, and [the keys](git.md) |
+| `node`, `python`, `go` | `PATH`, to a version you have |
+| `venv` | `VIRTUAL_ENV` and `PATH` |
+| `docker` | `DOCKER_CONTEXT` |
+| `terraform` | `TF_WORKSPACE`, for OpenTofu too |
+| `pulumi` | `PULUMI_STACK` and `PULUMI_BACKEND_URL` |
+| `postgres` | `PGSERVICE` |
+| `github` | `GH_CONFIG_DIR` and `GH_HOST` |
+| `claude` | `CLAUDE_CONFIG_DIR` |
+| `gcloud` | the configuration, and the project |
+| `azure` | `AZURE_CONFIG_DIR` |
+| `aws` | `AWS_PROFILE`, and the region if you name one |
+| `kubernetes` | `KUBECONFIG`, for [this terminal](kubernetes.md) |
 
-## Values from other values
+[Switch Node, Docker, Terraform and more](tools.md) has a line to copy for each. A tool that isn't here takes
+[one command](your-own-tools.md). `coswitch set` with nothing after it lists every setting there is, with its
+value in this terminal.
 
-`${...}` refers to another setting and `${context}` to the context's name. A name in capitals reads
-a [secret of the context](secrets.md#use-a-password-inside-an-address) if the context has one with that name,
-or a variable from before coswitch switched this terminal:
+<a id="building-on-another"></a>
+
+## Leaving something out
+
+A context that `extends` another has all of its settings. To be without one, write `null`. `git: null` leaves
+out all the other says about git, and `git: {ssh_key: null}` only the key:
 
 ```yaml
-    LOG_FILE: ${HOME}/logs/${context}.log
-    APP_NAMESPACE: ${kubernetes.namespace}
+contexts:
+  bakery:
+    API_HOST: bakery.test
+    git: ada@bakery.example
+
+  bakery-offline:
+    extends: bakery
+    API_HOST: null
 ```
 
-An unset reference stops the switch and names the setting that uses it. Write `$${` for a literal `${`.
+`bakery-offline` has no `API_HOST`. It says nothing about git, so it has the bakery's email.
+`coswitch diff bakery bakery-offline` shows what differs between the two.
 
-## What a context does when you switch
+<a id="values-from-other-values"></a>
 
-| Key | What happens |
+## A value made from another
+
+```yaml
+contexts:
+  bakery:
+    folder: ~/work/bakery
+    API_HOST: bakery.test
+    API_URL: https://${env.API_HOST}/v1
+    LOG: ${HOME}/logs/${context}.log
+```
+
+<!-- run -->
+<!-- setup
+eval "$(coswitch init bash)"
+mkdir -p ~/work/bakery ~/.config/coswitch && awk '/^```yaml/{n++;f=n==4;next}/^```/{f=0}f' "$DOCS/contexts.md" > ~/.config/coswitch/config.yaml
+-->
+```console
+$ coswitch use bakery
+Switched to bakery
+  API_HOST   bakery.test
+  API_URL    https://bakery.test/v1
+  LOG        ~/logs/bakery.log
+  folder     ~/work/bakery  was ~
+```
+
+| You write | You get |
 | --- | --- |
-| `description` | Shown beside the name |
-| `folder` | `use` takes you there. `back` and `off` return you, unless you have since moved elsewhere |
-| `confirm: true` | Asks why before you switch to it, take a lane of it or go `back` to it, and keeps the answer in `coswitch history` |
-| `expires: 1h` | Goes back at the first prompt after that time, without moving you. If going back would need a reason, coswitch turns off |
+| `${env.API_HOST}` | another variable you wrote in this context |
+| `${API_KEY}` | a [secret of this context](secrets.md#a-password-inside-an-address), or else the variable this terminal had before coswitch |
+| `${context}` | the context's name |
+| `${git.email}` | any other setting, by its tool and name |
+| `$${` | the two characters `${` themselves |
 
-Changing folder never switches anything.
+If a name leads nowhere, the switch stops and tells you which setting asked for it.
+
+<a id="paths-in-variables"></a>
+
+## Your home folder
+
+`DATA: ~/data/estuary` reaches your program as the full path, and `~` alone is your home folder. A value made
+from that variable, such as `sqlite:///${env.DATA}/survey.db`, gets the full path too. `coswitch run` and
+`coswitch take` do the same.
+
+It's only for a `~` at the start. `~someone`, a `~` further on, and values from the keychain stay as you wrote
+them.
+
+## Next
+
+[Every command](commands.md), or [add a tool that isn't listed](your-own-tools.md).

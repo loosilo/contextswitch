@@ -4,13 +4,13 @@ for delay in 2 4 8; do
   if "$@"; then
     exit 0
   fi
-  printf '%s failed, retrying in %s seconds\n' "$1" "$delay" >&2
+  printf '%s: failed, retrying in %s seconds\n' "$*" "$delay" >&2
   sleep "$delay"
 done
 if "$@"; then
   exit 0
 else
   status=$?
-  printf '%s failed after 4 attempts\n' "$1" >&2
+  printf '%s: failed after 4 attempts\n' "$*" >&2
   exit "$status"
 fi

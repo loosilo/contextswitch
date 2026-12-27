@@ -162,6 +162,16 @@ waits for your key. Enter is not an answer, and neither is anything typed before
 The folder's context may need something this machine does not have yet, such as a Kubernetes context or a
 Node version. The line still waits. The question says what is missing, and offers `r` and Esc.
 
+Git can be slow to answer, on a busy machine or a slow disk. `hold` gives it about a second and a half. If
+that is not enough, the commit runs and you are told:
+
+```text
+hold: this commit was not checked in time. See git log before you push.
+```
+
+A terminal says it about once an hour for a folder, so a git that is always slow does not repeat it on every
+commit. In a folder that no context names, the commit runs without the line.
+
 `coswitch hold off` stops it in every open terminal. If a terminal was open when you updated, `hold on`
 prints the one line that starts it there.
 

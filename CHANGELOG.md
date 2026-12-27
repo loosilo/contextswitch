@@ -19,7 +19,8 @@ Here is every release, newest first. A **context** is such a name with its setti
   after updating you only open a new terminal. It also works in a zsh that never runs `compinit`, and in the
   bash of a Mac. A completion you set up yourself stays, and `COSWITCH_TAB=off` turns this one off.
 - `coswitch hold on` can catch a commit, deploy or script about to use another project's settings. It shows
-  the values before the command runs and lets you switch and run it with one key. Hold starts off. See
+  the values before the command runs and lets you switch and run it with one key. If git is too slow to
+  answer, the commit runs and a line says it was not checked. Hold starts off. See
   [Before a commit goes out with the wrong email](docs/everyday.md#hold).
 
 ### Changed

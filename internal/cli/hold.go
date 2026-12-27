@@ -261,7 +261,7 @@ func (a *app) holdAsk(ctx context.Context, in io.Reader, args []string) (string,
 	answer.message.Rows = slices.DeleteFunc(answer.message.Rows, func(row hold.Row) bool {
 		return plugins.HideInText(row.Name) != row.Name
 	})
-	if len(answer.message.Rows) == 0 {
+	if len(answer.message.Rows)+len(answer.message.Cannot) == 0 {
 		return "", nil
 	}
 	answer.message.First = a.firstTime("hold")

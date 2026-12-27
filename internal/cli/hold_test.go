@@ -101,8 +101,8 @@ func TestHoldShowsTheClusterWhenTheKubeconfigPathStaysTheSame(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.switchTo(terminal.Frame{Context: "staging"})
-	preview, ok := w.a.planHold("ledger")
-	if !ok {
+	preview, err := w.a.planHold("ledger")
+	if err != nil {
 		t.Fatal("the target context could not be planned")
 	}
 	for _, change := range preview.changes {
@@ -171,8 +171,9 @@ func TestHoldShowsTheLanguageVersionNotThePath(t *testing.T) {
 	}
 }
 
-func TestHoldCommitIsNotExcusedByAContextWithoutAnAddress(t *testing.T) {
-	w := newHereWorld(t)
+// ownAddress gives git the person's own name and address, and none from the environment.
+func ownAddress(t *testing.T, w *hereWorld) {
+	t.Helper()
 	gitconfig := filepath.Join(w.a.home, "gitconfig")
 	if err := os.WriteFile(gitconfig, []byte("[user]\n\tname = Noor\n\temail = noor@own.example\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -185,6 +186,11 @@ func TestHoldCommitIsNotExcusedByAContextWithoutAnAddress(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestHoldCommitIsNotExcusedByAContextWithoutAnAddress(t *testing.T) {
+	w := newHereWorld(t)
+	ownAddress(t, w)
 	// "docs" shares the folder and says nothing about who commits there.
 	where := folderContexts(t, w, "{env: {A: b}}", "")
 	cfg, err := config.Parse(w.a.cfg.Path, []byte(fmt.Sprintf(`contexts:
@@ -257,5 +263,56 @@ func TestHoldOnSaysThatAFolderIsNeeded(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "no context has a folder yet") || !strings.Contains(out.String(), "coswitch edit") {
 		t.Fatalf("hold on does not say what it needs:\n%s", out)
+	}
+}
+
+// Ordinary on a new laptop: what the folder's context needs is not there yet. Silence would let the very
+// line through that hold is for.
+func TestHoldAsksWhenTheFolderContextCannotBeSwitchedTo(t *testing.T) {
+	for _, c := range []struct{ name, setting, why string }{
+		{"a kube context this machine lacks", "kubernetes: {context: bakery-cluster}", `no kube context "bakery-cluster"`},
+		{"an AWS profile this machine lacks", "aws: {profile: bakery-admin}", `no profile "bakery-admin"`},
+		{"a Node version that is not installed", `versions: {node: "22"}`, "versions.node: 22 is not installed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHereWorld(t)
+			ownAddress(t, w)
+			t.Setenv("HOMEBREW_PREFIX", filepath.Join(w.a.home, "brew")) // none of this machine's versions
+			t.Setenv("MISE_DATA_DIR", "")
+			where := folderContexts(t, w, "{env: {A: own}}",
+				"    git: {email: noor@bakery.example}\n    "+c.setting+"\n")
+			w.switchTo(terminal.Frame{Context: "old"})
+			for line, now := range map[string]string{"git commit -m bread": "noor@own.example", "npm test": ""} {
+				answer := w.a.judgeHold(context.Background(), where, "old", line, true, nil, nil)
+				if answer == nil {
+					t.Fatalf("%q passed without a word", line)
+				}
+				message := answer.message.Text(200, false)
+				for _, want := range []string{"new can't be switched to", c.why, "`coswitch use new`", now,
+					"run it without switching", "don't run it"} {
+					if !strings.Contains(message, want) {
+						t.Errorf("%q: missing %q in:\n%s", line, want, message)
+					}
+				}
+				if strings.Contains(message, "switch to new, then run it") {
+					t.Errorf("%q: offers what cannot be done:\n%s", line, message)
+				}
+			}
+		})
+	}
+}
+
+// What can be told without switching is still told: a commit from the right address and a terminal that
+// already has the context's settings get no question.
+func TestHoldSaysNothingWhereAContextThatCannotBeSwitchedToChangesNothing(t *testing.T) {
+	w := newHereWorld(t)
+	ownAddress(t, w)
+	same := "{env: {A: b}, venv: {path: /nowhere}}"
+	where := folderContexts(t, w, same, "    env: {A: b}\n    venv: {path: /nowhere}\n    git: {email: noor@own.example}\n")
+	w.a.state.Context, w.a.state.Frame.Context = "old", "old" // switched while /nowhere was still there
+	for _, line := range []string{"git commit -m bread", "npm test"} {
+		if answer := w.a.judgeHold(context.Background(), where, "old", line, true, nil, nil); answer != nil {
+			t.Errorf("%q was held:\n%s", line, answer.message.Text(100, false))
+		}
 	}
 }

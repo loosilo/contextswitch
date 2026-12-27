@@ -91,7 +91,7 @@ _coswitch_hold_decode() {
   _coswitch_hold_revision=${data%%"$nl"*}
   data=${data#*"$nl"}
   count=${data%%"$nl"*}
-  case $count in [1-9]) ;; *) return 1 ;; esac
+  case $count in [0-9]) ;; *) return 1 ;; esac # none: no context of the folder can be switched to
   data=${data#*"$nl"}
   _coswitch_hold_choices=()
   for ((i=1; i<=count; i++)); do

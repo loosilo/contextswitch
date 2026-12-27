@@ -110,16 +110,18 @@ _coswitch_hold_byte() {
   /bin/dd bs=1 count=1 </dev/tty 2>/dev/null && printf .
 }
 
-# Takes what is waiting to be read, and what follows it within a tenth of a second: the rest of a paste,
-# or of a key that sends more than one byte. None of it is an answer.
+# Takes what is waiting to be read, and what follows until nothing has come for so many tenths of a
+# second: the rest of a paste, of a key that sends more than one byte, or of somebody typing on.
 _coswitch_hold_rest() {
-  local chunk i
-  _coswitch_hold_more=
-  /bin/stty min 0 time 1 </dev/tty || return 1
-  for ((i=0; i<64; i++)); do
+  local chunk i cr=$'\r' nl=$'\n'
+  _coswitch_hold_more= _coswitch_hold_ended= _coswitch_hold_cancelled=
+  /bin/stty min 0 time "$1" </dev/tty || return 1
+  for ((i=0; i<4096; i++)); do
     { chunk=$(/bin/dd bs=8192 count=1 </dev/tty 2>/dev/null && printf .); } 2>/dev/null
     [[ $chunk == ?*. ]] || break
-    _coswitch_hold_more+=${chunk%.}
+    _coswitch_hold_more=1
+    case $chunk in *$'\003'*) _coswitch_hold_cancelled=1 ;; esac
+    case $chunk in *[$cr$nl]*) _coswitch_hold_ended=1 ;; esac
   done
   /bin/stty min 1 time 0 </dev/tty
 }
@@ -127,28 +129,34 @@ _coswitch_hold_rest() {
 # Change the tty only after a complete answer arrived from the same wire version.
 # The terminal's input queue is drained before the question is drawn.
 _coswitch_hold_keys() {
-  local saved rc=0 _coswitch_hold_more='' lost='' byte='' nl=$'\n' cr=$'\r'
+  local saved rc=0 byte='' lost='' ahead='' nl=$'\n'
+  local _coswitch_hold_more='' _coswitch_hold_ended='' _coswitch_hold_cancelled=''
   saved=$(/bin/stty -g </dev/tty) || return 2
-  if ! /bin/stty -icanon -echo -isig -ixon -ixoff -iexten </dev/tty || ! _coswitch_hold_rest; then
+  if ! /bin/stty -icanon -echo -isig -ixon -ixoff -iexten </dev/tty || ! _coswitch_hold_rest 1; then
     /bin/stty "$saved" </dev/tty
     return 2
   fi
-  case $_coswitch_hold_more in *[$cr$nl]*) lost='  What you typed after it was thrown away.'$nl ;; esac
+  ahead=$_coswitch_hold_more
+  [[ -z $_coswitch_hold_ended ]] || lost='  What you typed after it was thrown away.'$nl
   if printf '%s%s' "$_coswitch_hold_text" "$lost" >/dev/tty; then
-    while byte=$(_coswitch_hold_byte); do
+    # Whoever was typing ahead may not have stopped yet.
+    [[ -z $ahead ]] || _coswitch_hold_rest 5
+    while [[ -z $_coswitch_hold_cancelled ]] && byte=$(_coswitch_hold_byte); do
       byte=${byte%.}
-      _coswitch_hold_rest || break
-      # ctrl-c, or a read that gave nothing, leaves the line unrun whatever came with it.
+      # A key answers only when it comes alone: with bytes right behind it, it is a paste or somebody
+      # typing on. ctrl-c, wherever it stands, or a read that gave nothing, leaves the line unrun.
+      _coswitch_hold_rest 2 || break
       case $byte in ''|$'\003') break ;; esac
-      # One key on its own is an answer. Enter may follow it, and is none itself.
-      case $_coswitch_hold_more in *[!$cr$nl]*) continue ;; esac
-      case $byte in
-        [1-9]) [[ -n ${_coswitch_hold_choices[byte]-} ]] || continue ;;
-        r|$'\e') ;;
-        *) continue ;;
-      esac
-      _coswitch_hold_answer=$byte
-      break
+      [[ -z $_coswitch_hold_cancelled ]] || break
+      if [[ -z $_coswitch_hold_more ]]; then
+        case $byte in
+          [1-9]) [[ -z ${_coswitch_hold_choices[byte]-} ]] || _coswitch_hold_answer=$byte ;;
+          r|$'\e') _coswitch_hold_answer=$byte ;;
+        esac
+        [[ -z $_coswitch_hold_answer ]] || break
+      fi
+      # No answer, and what comes on after it is none either, until the keys rest for half a second.
+      _coswitch_hold_rest 5 || break
     done
   fi
   /bin/stty "$saved" </dev/tty || rc=1

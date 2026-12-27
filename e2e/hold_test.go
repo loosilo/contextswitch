@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -117,6 +118,7 @@ func TestHoldAccidents(t *testing.T) {
 			{"deploy", "coswitch use stg >/dev/null 2>&1; cd ../sidequest", "shipit", "shipit would be:", "shipit: sent to nowhere", ""},
 		} {
 			t.Run(shell+"/"+scene.name, func(t *testing.T) {
+				t.Parallel()
 				h := newHoldTerminal(t, shell, "")
 				answers := []string{holdPrompt, "coswitch hold on", "Hold is on.", scene.setup,
 					holdPrompt, scene.command, "don't run it", "=1"}
@@ -157,6 +159,7 @@ func TestHoldDesignLines(t *testing.T) {
 	}
 	for _, shell := range []string{"zsh", "bash"} {
 		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
 			startup := ""
 			if shell == "bash" {
 				startup = `hook() { :; }
@@ -220,7 +223,7 @@ func TestHoldAnswers(t *testing.T) {
 			// A 1 typed ahead, then Enter, which is no answer, then Esc.
 			at{after: holdPrompt, pause: 0, send: "./check\r1"},
 			asked("\r"),
-			at{after: "", pause: 300 * time.Millisecond, send: "\x1b"},
+			at{after: "", pause: 900 * time.Millisecond, send: "\x1b"},
 			at{after: holdPrompt, pause: 0, send: clearLine(shell) + "./check\r"},
 			asked("\x03"),
 			at{after: holdPrompt, pause: 0, send: clearLine(shell) + "./check\r"},
@@ -244,6 +247,7 @@ func TestHoldCancelledOrFailedSwitchDoesNotRunTheLine(t *testing.T) {
 	for _, shell := range []string{"zsh", "bash"} {
 		for _, action := range []string{"cancelled", "failed"} {
 			t.Run(shell+"/"+action, func(t *testing.T) {
+				t.Parallel()
 				h := newHoldTerminal(t, shell, "")
 				if action == "cancelled" {
 					h.write(t, ".config/coswitch/config.yaml", "contexts:\n  bikes: {confirm: true, folder: ~/lindgren-bikes, DB_NAME: bikes}\n", 0600)
@@ -293,6 +297,7 @@ func TestHoldFailsOpenWhenTheBinaryChanges(t *testing.T) {
 	for _, shell := range []string{"zsh", "bash"} {
 		for _, mode := range []string{"missing", "hanging", "chatty", "0.2.1"} {
 			t.Run(shell+"/"+mode, func(t *testing.T) {
+				t.Parallel()
 				h := newHoldTerminal(t, shell, "")
 				replace := "rm ~/bin/coswitch"
 				switch mode {
@@ -328,6 +333,7 @@ func TestHoldOffAndRightFolderStartNoProbe(t *testing.T) {
 	t.Parallel()
 	for _, shell := range []string{"zsh", "bash"} {
 		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
 			h := newHoldTerminal(t, shell, "")
 			h.replaceBinary(t, `case "$*" in "hold ask "*|"hold places") echo probed >>"$HOME/probes" ;; esac`)
 			out := h.run(t, []string{
@@ -351,6 +357,7 @@ func TestHoldZshJudgesTheTargetDirectoryAndKeepsTheOriginalLine(t *testing.T) {
 		{"git -C lindgren-bikes commit -qm target --allow-empty && echo committed", "echo cwd:${PWD##*/}"},
 	} {
 		t.Run(strings.Fields(line.command)[0], func(t *testing.T) {
+			t.Parallel()
 			h := newHoldTerminal(t, "zsh", "")
 			result := "\ncommitted\n"
 			if strings.HasPrefix(line.command, "cd ") {
@@ -376,6 +383,7 @@ func TestHoldDoesNotHookAScriptOrAnInteractiveShellFromRun(t *testing.T) {
 	t.Parallel()
 	for _, shell := range []string{"zsh", "bash"} {
 		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
 			h := newHoldTerminal(t, shell, "")
 			startup := filepath.Join(h.home, "."+shell+"rc")
 			f, err := os.OpenFile(startup, os.O_APPEND|os.O_WRONLY, 0600)
@@ -452,6 +460,7 @@ func TestHoldSuggestsTheReloadInAnOpenTerminalAfterUpdate(t *testing.T) {
 	}
 	for _, shell := range []string{"zsh", "bash"} {
 		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
 			h := newHoldTerminal(t, shell, "")
 			reload := `eval "$(coswitch init ` + shell + `)"`
 			startup := fmt.Sprintf("eval \"$(%q init %s)\"\nPS1='%s'\n", filepath.Join(world, "coswitch-0.2.1"), shell, holdPrompt)
@@ -474,7 +483,7 @@ func TestHoldIgnoresAnArrowKey(t *testing.T) {
 		out := h.timed(t, started(
 			at{after: holdPrompt, pause: 0, send: "./check\r"},
 			at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b[B"},
-			at{after: "", pause: 500 * time.Millisecond, send: "1"},
+			at{after: "", pause: 900 * time.Millisecond, send: "1"},
 			at{after: "check ran with lindgren_bikes_staging", pause: 0, send: ""},
 			at{after: holdPrompt, pause: 0, send: "exit\r"},
 		))
@@ -564,7 +573,10 @@ func started(more ...at) []at {
 func eachShell(t *testing.T, test func(t *testing.T, shell string)) {
 	t.Helper()
 	for _, shell := range []string{"zsh", "bash"} {
-		t.Run(shell, func(t *testing.T) { test(t, shell) })
+		t.Run(shell, func(t *testing.T) {
+			t.Parallel()
+			test(t, shell)
+		})
 	}
 }
 
@@ -701,8 +713,8 @@ func TestHoldTakesNoPasteForAnAnswer(t *testing.T) {
 			at{after: holdPrompt, pause: 0, send: "./check\r"},
 			// As a terminal with bracketed paste sends it, and as one without.
 			at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b[200~rm -rf build\x1b[201~"},
-			at{after: "", pause: 500 * time.Millisecond, send: "r1 and more\r"},
-			at{after: "", pause: 500 * time.Millisecond, send: "\x1b"},
+			at{after: "", pause: 900 * time.Millisecond, send: "r1 and more\r"},
+			at{after: "", pause: 900 * time.Millisecond, send: "\x1b"},
 			at{after: holdPrompt, pause: 0, send: clearLine(shell) + "exit\r"},
 		))
 		if strings.Contains(out, "check ran with") || strings.Contains(out, "Switched to") {
@@ -717,7 +729,7 @@ func TestHoldSaysWhenItThrowsAwayWhatWasTypedAhead(t *testing.T) {
 	h := newHoldTerminal(t, "bash", "")
 	out := h.timed(t, started(
 		at{after: holdPrompt, pause: 0, send: "./check\recho pasted-after\r"},
-		at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+		at{after: "don't run it", pause: 900 * time.Millisecond, send: "\x1b"},
 		at{after: holdPrompt, pause: 0, send: "exit\r"},
 	))
 	if !strings.Contains(out, "What you typed after it was thrown away.") || strings.Contains(out, "\npasted-after\n") {
@@ -784,4 +796,243 @@ esac
 			t.Errorf("the line was not held with what it could say:\n%s", out)
 		}
 	})
+}
+
+// A key answers only when it comes alone. Bytes right behind it are a paste or somebody typing on, and
+// the question stays open for a key that is meant for it.
+func TestHoldTakesAKeyOnlyWhenItComesAlone(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		h := newHoldTerminal(t, shell, "")
+		burst := func(keys string) at { return at{after: "", pause: 900 * time.Millisecond, send: keys} }
+		steps := []at{
+			{after: holdPrompt, send: "./check\r"},
+			{after: "don't run it", pause: 300 * time.Millisecond, send: "git commit -m bread\r"},
+			burst("r\r"), burst("1\r"), burst("r\ngit push\necho done\n"),
+		}
+		// Typed at a person's speed, with no paste about it: the r of "bread" is not an answer either.
+		for i, key := range "git bread" {
+			pause := 150 * time.Millisecond
+			if i == 0 {
+				pause = 900 * time.Millisecond
+			}
+			steps = append(steps, at{after: "", pause: pause, send: string(key)})
+		}
+		out := h.timed(t, started(append(steps,
+			burst("1"),
+			at{after: "check ran with lindgren_bikes_staging", send: ""},
+			at{after: holdPrompt, send: "exit\r"},
+		)...))
+		if strings.Count(out, "check ran with") != 1 || strings.Count(out, "Not run yet.") != 1 {
+			t.Fatalf("keys that did not come alone answered the question:\n%s", out)
+		}
+	})
+}
+
+func TestHoldTakesCtrlCFromAmongOtherKeys(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		h := newHoldTerminal(t, shell, "")
+		out := h.timed(t, started(
+			at{after: holdPrompt, send: "./check\r"},
+			at{after: "don't run it", pause: 300 * time.Millisecond, send: "x\x03echo left-behind\r"},
+			at{after: holdPrompt, send: clearLine(shell) + "exit 0\r"},
+		))
+		if strings.Contains(out, "check ran with") || strings.Contains(out, "\nleft-behind") {
+			t.Fatalf("ctrl-c among other keys did not end it:\n%s", out)
+		}
+	})
+}
+
+// after appends lines to the startup file, after the one that sets coswitch up.
+func (h holdTerminal) after(t *testing.T, lines string) {
+	t.Helper()
+	name := "." + h.shell + "rc"
+	rc, err := os.ReadFile(filepath.Join(h.home, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.write(t, name, string(rc)+lines+"\n", 0600)
+}
+
+// bash-preexec runs an extended pattern over all of PROMPT_COMMAND as it loads, which on Bash 3.2 takes
+// many seconds once there are a few hundred characters in it. The loop below is its own.
+func TestHoldKeepsPromptCommandShort(t *testing.T) {
+	t.Parallel()
+	h := newHoldTerminal(t, "bash", "")
+	h.after(t, `echo "added ${#PROMPT_COMMAND}"
+shopt -s extglob
+t=$PROMPT_COMMAND nl=$'\n'
+while u="${t//?(+([[:blank:]]))[";$nl"]*([[:blank:]]):*([[:blank:]])[";$nl"]*([[:blank:]])/$nl}"; [[ $u != "$t" ]]; do t=$u; done
+shopt -u extglob`)
+	var shown time.Time
+	start := time.Now()
+	out := h.timed(t, []at{{after: holdPrompt, send: "exit\r", when: &shown}})
+	if took := shown.Sub(start); took > 5*time.Second {
+		t.Fatalf("the first prompt took %s:\n%s", took, out)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(strings.SplitN(strings.SplitN(out, "added ", 2)[1], "\n", 2)[0]))
+	if err != nil || n > 120 {
+		t.Fatalf("coswitch put %d characters in PROMPT_COMMAND (%v)", n, err)
+	}
+}
+
+// A startup file that sets PROMPT_COMMAND itself takes both hooks away when it is read again.
+func TestHoldKeepsItsHooksWhenTheStartupFileIsReadAgain(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		startup := ""
+		if shell == "bash" {
+			// An array, where Bash has them there: assigning a string replaces only its first element.
+			startup = "declare -a PROMPT_COMMAND\nPROMPT_COMMAND='history -a'"
+		}
+		h := newHoldTerminal(t, shell, startup)
+		h.write(t, ".config/coswitch/config.yaml", `contexts:
+  brief: {expires: 2s, env: {KEPT: brief}}
+  bikes: {folder: ~/lindgren-bikes, env: {DB_NAME: bikes}}
+`, 0600)
+		again := "source ~/." + shell + "rc\r"
+		out := h.timed(t, []at{
+			{after: holdPrompt, send: again},
+			{after: holdPrompt, send: "coswitch use brief\r"},
+			{after: holdPrompt, pause: 3 * time.Second, send: "\r"},
+			{after: holdPrompt, send: "echo after=${KEPT-gone}\r"},
+			{after: holdPrompt, send: "coswitch hold on\r"},
+			{after: holdPrompt, send: "cd lindgren-bikes\r"},
+			{after: holdPrompt, send: again},
+			{after: holdPrompt, send: "./check\r"},
+			{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+			{after: holdPrompt, send: clearLine(shell) + "exit 0\r"},
+		})
+		if !strings.Contains(out, "after=gone") || strings.Contains(out, "check ran with") || strings.Count(out, "Not run yet.") != 1 {
+			t.Fatalf("reading the startup file again lost a hook:\n%s", out)
+		}
+	})
+}
+
+// A DEBUG trap set while coswitch's own is in place is the person's, or their tool's, and stays.
+func TestHoldKeepsADebugTrapSetWhileItIsWatching(t *testing.T) {
+	t.Parallel()
+	const trap = `trap 'printf "seen:%s\n" "$BASH_COMMAND" >>~/trapped' DEBUG`
+	for _, how := range []string{"typed", "by a prompt hook"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			h := newHoldTerminal(t, "bash", "")
+			first := at{after: holdPrompt, send: trap + "\r"}
+			if how == "by a prompt hook" {
+				// As bash-preexec does at the first prompt after it was loaded.
+				h.after(t, `_late='`+strings.ReplaceAll(trap, `'`, `'\''`)+`'
+PROMPT_COMMAND+=$'\n''if [[ -z ${late-} && ${PWD##*/} == lindgren-bikes ]]; then late=1; eval "$_late"; fi'`)
+				first = at{after: holdPrompt, send: "\r"}
+			}
+			out := h.timed(t, started(
+				first,
+				at{after: holdPrompt, send: "true second\r"},
+				at{after: holdPrompt, send: "./check\r"},
+				at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+				at{after: holdPrompt, send: "cd\r"},
+				at{after: holdPrompt, send: "true third\r"},
+				at{after: holdPrompt, send: "trap - DEBUG\r"},
+				at{after: holdPrompt, send: "cat ~/trapped\r"},
+				at{after: holdPrompt, send: "exit 0\r"},
+			))
+			if !strings.Contains(out, "seen:true second") || !strings.Contains(out, "seen:true third") || strings.Contains(out, "check ran with") {
+				t.Fatalf("their trap was lost, or hold stopped beside it:\n%s", out)
+			}
+		})
+	}
+}
+
+// Other tools put a widget of their own on Enter, and put it there again when the startup file is read
+// again. Hold stays, and Enter never goes round in a circle.
+func TestHoldStaysOnEnterWhenTheStartupFileIsReadAgain(t *testing.T) {
+	t.Parallel()
+	for tool, startup := range map[string]struct{ before, after string }{
+		"a tool before that replaces Enter": {before: "tool-accept() { zle .accept-line }\nzle -N accept-line tool-accept"},
+		"a tool before that wraps Enter":    {before: "zle -A accept-line tool-orig\ntool-accept() { zle tool-orig }\nzle -N accept-line tool-accept"},
+		"a tool after that wraps Enter": {after: `(( $+widgets[late-orig] )) || { zle -A accept-line late-orig
+late-accept() { zle late-orig }
+zle -N accept-line late-accept }`},
+	} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			h := newHoldTerminal(t, "zsh", startup.before)
+			h.after(t, startup.after)
+			out := h.timed(t, started(
+				at{after: holdPrompt, send: "source ~/.zshrc\r"},
+				at{after: holdPrompt, send: "./check\r"},
+				at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+				at{after: holdPrompt, send: "\x15echo alive=$((1+1))\r"},
+				at{after: "alive=2"},
+				at{after: holdPrompt, send: "exit 0\r"},
+			))
+			if strings.Count(out, "Not run yet.") != 1 || strings.Contains(out, "check ran with") {
+				t.Fatalf("hold left Enter, or asked twice:\n%s", out)
+			}
+		})
+	}
+}
+
+// bash-preexec (under atuin, iTerm2 and others) and, on older Bash, starship take the first command after
+// their own prompt hook to be the one typed. coswitch's hook comes after theirs when they are set up
+// first, and must hand that mark back: else a line goes unrecorded, or starship counts the time the
+// prompt sat idle as the next command's.
+func TestHoldLeavesAnotherToolItsFirstCommand(t *testing.T) {
+	t.Parallel()
+	for tool, startup := range map[string]string{
+		"starship": `starship_precmd() { STARSHIP_PREEXEC_READY=true; }
+trap '[[ ${STARSHIP_PREEXEC_READY-} != true ]] || { STARSHIP_PREEXEC_READY=false; printf "typed:%s\n" "$BASH_COMMAND" >>~/typed; }' DEBUG
+PROMPT_COMMAND=starship_precmd`,
+		"bash-preexec": `__bp_interactive_mode() { __bp_preexec_interactive_mode=on; }
+trap '[[ -z ${__bp_preexec_interactive_mode-} ]] || { __bp_preexec_interactive_mode=; case $BASH_COMMAND in eval*|__bp*) ;; *) printf "typed:%s\n" "$BASH_COMMAND" >>~/typed ;; esac; }' DEBUG
+PROMPT_COMMAND=__bp_interactive_mode`,
+	} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			h := newHoldTerminal(t, "bash", startup)
+			out := h.timed(t, started(
+				at{after: holdPrompt, send: "true beside\r"},
+				at{after: holdPrompt, send: "cd\r"},
+				at{after: holdPrompt, send: "true home\r"},
+				at{after: holdPrompt, send: "cat ~/typed\r"},
+				at{after: holdPrompt, send: "exit 0\r"},
+			))
+			for _, want := range []string{"typed:coswitch hold on", "typed:true beside", "typed:true home"} {
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s never saw %q:\n%s", tool, want, out)
+				}
+			}
+		})
+	}
+}
+
+// VS Code's terminal runs what the startup file left in PROMPT_COMMAND inside a function of its own, and
+// has a DEBUG trap that marks where each command's output starts. The first lines here are its shape.
+func TestHoldWorksWhereAToolRunsThePromptHooksInAFunction(t *testing.T) {
+	t.Parallel()
+	h := newHoldTerminal(t, "bash", "")
+	h.after(t, `editor_precmd() { editor_running=0; }
+editor_prompt() { local c; for c in "${__vsc_original_prompt_command[@]}"; do eval "${c:-}"; done; editor_precmd; }
+__vsc_prompt_cmd_original() { editor_prompt; }
+trap '[[ ${editor_running-} != 0 ]] || { editor_running=1; printf "typed:%s\n" "$BASH_COMMAND" >>~/typed; }' DEBUG
+__vsc_original_prompt_command=$PROMPT_COMMAND
+PROMPT_COMMAND=__vsc_prompt_cmd_original`)
+	out := h.timed(t, started(
+		at{after: holdPrompt, send: "true beside\r"},
+		at{after: holdPrompt, send: "./check\r"},
+		at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+		at{after: holdPrompt, send: "cd\r"},
+		at{after: holdPrompt, send: "false\r"},
+		at{after: holdPrompt, send: "echo status=$?\r"},
+		at{after: holdPrompt, send: "cat ~/typed\r"},
+		at{after: holdPrompt, send: "exit 0\r"},
+	))
+	for _, want := range []string{"status=1", "typed:true beside", "typed:false", "typed:echo status"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q beside a function that runs the prompt hooks:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "check ran with") || strings.Contains(out, "typed:eval") {
+		t.Fatalf("the line ran, or coswitch's own hook passed for a command:\n%s", out)
+	}
 }

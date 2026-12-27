@@ -121,7 +121,13 @@ func (a *app) holdOn() error {
 	if err := safefile.Write(a.holdMarker(), nil, 0600); err != nil {
 		return fmt.Errorf("turn on hold: %w", err)
 	}
-	a.say("Hold is on. A command can wait when this terminal and its folder disagree.")
+	if len(a.holdPlaces()) > 0 {
+		a.say("Hold is on. A command can wait when this terminal and its folder disagree.")
+	} else {
+		a.say("Hold is on, but no context has a folder yet, so all it can catch is a commit in a repository " +
+			"whose commits carry another context's address. Give a context its folder with `coswitch edit`, " +
+			"as in folder: ~/bakery")
+	}
 	if os.Getenv("COSWITCH_HOLD_SHELL") != "1" {
 		if shell, err := shellName(); err == nil {
 			a.say("To start hold in this terminal, run this once.")

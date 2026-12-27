@@ -25,11 +25,11 @@ func (Kubernetes) Part() Part {
 func (Kubernetes) Keys() []Key {
 	return []Key{
 		{Name: "context", Empty: true, Ask: "Which kube context?", Then: "namespace", With: []string{"namespace", "kubectl_namespace", "kubectl"}, Help: "kube context; \"\" gives kubectl no cluster in this terminal",
-			Changes: "KUBECONFIG, and this terminal's kubeconfig file", Example: "acme-dev/api"},
+			Changes: "KUBECONFIG, and this terminal's kubeconfig file", Vars: []string{"KUBECONFIG"}, Example: "acme-dev/api"},
 		{Name: "namespace", Label: "namespace", Ask: "Which namespace?", Help: "the namespace kubectl uses in this terminal; also ${kubernetes.namespace}; the context's own when not set",
-			Changes: "this terminal's kubeconfig file, unless kubectl_namespace is set", Example: "payments"},
+			Changes: "this terminal's kubeconfig file, unless kubectl_namespace is set", Vars: []string{"KUBECONFIG"}, Example: "payments"},
 		{Name: "kubectl_namespace", Label: "kubectl stays in", Ask: "Which namespace does kubectl stay in?", Help: "namespace kubectl uses, when it should differ from namespace; ${kubernetes.namespace} to always follow it",
-			Changes: "this terminal's kubeconfig file", Example: "default"},
+			Changes: "this terminal's kubeconfig file", Vars: []string{"KUBECONFIG"}, Example: "default"},
 		{Name: "kubectl", Label: "kubectl moves", Help: "true (the default): kubectl, helm and k9s in this terminal use this context; false: coswitch leaves kubectl alone",
 			Changes: "whether coswitch writes this terminal's kubeconfig and sets KUBECONFIG", Example: "true"},
 	}

@@ -153,10 +153,10 @@ func (Git) About() string { return "Who git commits as, and the SSH key it pushe
 func (Git) Part() Part    { return Part{Name: "git", Label: "git", Main: "email"} }
 func (Git) Keys() []Key {
 	return []Key{
-		{Name: "name", Help: "author and committer name", Changes: "GIT_AUTHOR_NAME, GIT_COMMITTER_NAME", Example: "Ada Lovelace"},
-		{Name: "email", Help: "author and committer email", Changes: "GIT_AUTHOR_EMAIL, GIT_COMMITTER_EMAIL", Example: "ada@work.example"},
-		{Name: "ssh_key", Label: "git SSH key", Help: "SSH key git connects with, and no other", Changes: "GIT_SSH_COMMAND", Example: "~/.ssh/id_work"},
-		{Name: "signing_key", Label: "git signing key", Help: "key to sign commits with (user.signingkey)", Changes: "GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0", Example: "~/.ssh/id_work.pub"},
+		{Name: "name", Help: "author and committer name", Changes: "GIT_AUTHOR_NAME, GIT_COMMITTER_NAME", Vars: []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"}, Example: "Ada Lovelace"},
+		{Name: "email", Help: "author and committer email", Changes: "GIT_AUTHOR_EMAIL, GIT_COMMITTER_EMAIL", Vars: []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"}, Example: "ada@work.example"},
+		{Name: "ssh_key", Label: "git SSH key", Help: "SSH key git connects with, and no other", Changes: "GIT_SSH_COMMAND", Vars: []string{"GIT_SSH_COMMAND"}, Example: "~/.ssh/id_work"},
+		{Name: "signing_key", Label: "git signing key", Help: "key to sign commits with (user.signingkey)", Changes: "GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0, GIT_CONFIG_VALUE_0", Vars: []string{"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"}, Example: "~/.ssh/id_work.pub"},
 	}
 }
 
@@ -198,7 +198,7 @@ type Docker struct{}
 func (Docker) Name() string  { return "docker" }
 func (Docker) About() string { return "The Docker engine docker talks to" }
 func (Docker) Keys() []Key {
-	return []Key{{Name: "context", Help: "Docker context (see `docker context ls`)", Changes: "DOCKER_CONTEXT; unsets DOCKER_HOST", Example: "colima"}}
+	return []Key{{Name: "context", Help: "Docker context (see `docker context ls`)", Changes: "DOCKER_CONTEXT; unsets DOCKER_HOST", Vars: []string{"DOCKER_CONTEXT"}, Example: "colima"}}
 }
 
 func (Docker) Outranking(string) []string { return []string{"DOCKER_HOST"} }

@@ -108,7 +108,8 @@ Switched to museum
 ```
 
 `coswitch show` says it too. To be rid of it, `unset PRINTER_TRAY`, or give the museum a tray of its own. A
-variable no context sets is never mentioned.
+variable no context sets is never mentioned. One that is named like a secret, or looks like one, shows as
+dots.
 
 **Walking into a folder switches nothing.** `cd ~/work/bakery` moves you there and that's all. You switch when
 you type a name.

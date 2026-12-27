@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/loosilo/contextswitch/internal/hold"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/loosilo/contextswitch/internal/ui"
 )
@@ -38,6 +39,8 @@ func (a *app) leftovers(p *plan, lookup func(string) (string, bool)) []leftover 
 			named[name] = true
 		}
 	}
+	// One that leaves kubectl alone on purpose has said what it wants of this.
+	named["KUBECONFIG"] = named["KUBECONFIG"] || p.raw["kubernetes.kubectl"] == "false"
 	found := map[string]*leftover{}
 	secret := map[string]bool{}
 	for _, context := range a.cfg.Order {
@@ -46,7 +49,8 @@ func (a *app) leftovers(p *plan, lookup func(string) (string, bool)) []leftover 
 			continue
 		}
 		for _, key := range sortedKeys(raw) {
-			if raw[key] == "" && terminal.LaneOfSetting(key) != terminal.Variables {
+			if raw[key] == "" && terminal.LaneOfSetting(key) != terminal.Variables ||
+				strings.HasPrefix(key, "kubernetes.") && raw["kubernetes.kubectl"] == "false" {
 				continue
 			}
 			for _, name := range a.reg.Gives(key) {
@@ -73,39 +77,77 @@ func (a *app) leftovers(p *plan, lookup func(string) (string, bool)) []leftover 
 	var out []leftover
 	for _, name := range sortedKeys(found) {
 		l := found[name]
-		l.shown = ansi.Truncate(a.said(name, l.shown, secret[name] || a.state.HoldsSecret(name)), 48, "…")
+		// Nobody told coswitch about this value, so its looks count too. GIT_CONFIG_VALUE_* is where git is
+		// given its sign-in headers.
+		hide := secret[name] || a.state.HoldsSecret(name) || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") ||
+			plugins.ValueLooksSecret(plugins.HidePasswords(name, l.shown))
+		l.shown = ansi.Truncate(a.said(name, l.shown, hide), 48, "…")
 		out = append(out, *l)
 	}
 	return out
 }
 
-// leftoverLine says them in one line, "" for none. At most most are named, all of them for 0.
+// leftoverLine says them in one line, "" for none, each with the contexts that set it. At most most
+// are named, all of them for 0.
 func (a *app) leftoverLine(left []leftover, context string, most int) string {
 	if len(left) == 0 {
 		return ""
 	}
-	var values, of []string
+	// Those that the same contexts set are said together.
+	var order []string
+	groups := map[string][]leftover{}
 	for _, l := range left {
-		values = append(values, l.name+"="+strings.Map(printable, l.shown))
-		for _, c := range l.of {
-			if !slices.Contains(of, c) {
-				of = append(of, c)
-			}
+		of := strings.Join(l.of, "\n")
+		if groups[of] == nil {
+			order = append(order, of)
 		}
+		groups[of] = append(groups[of], l)
 	}
-	slices.SortStableFunc(of, func(x, y string) int { return slices.Index(a.cfg.Order, x) - slices.Index(a.cfg.Order, y) })
-	it := "it"
-	if len(left) > 1 {
-		it = "them"
+	room, more := len(left), 0
+	if most > 0 && len(left) > most {
+		room, more = most-1, len(left)-most+1
 	}
-	sets := "sets"
-	if len(of) > 1 {
-		sets = "set"
+	var said []string
+	for _, key := range order {
+		group := groups[key][:min(room, len(groups[key]))]
+		room -= len(group)
+		if len(group) == 0 {
+			continue
+		}
+		var values []string
+		for _, l := range group {
+			values = append(values, l.name+"="+strings.Map(printable, l.shown))
+		}
+		if len(order) == 1 && more > 0 {
+			values = append(values, fmt.Sprintf("%d more", more))
+		}
+		of, sets, it := groups[key][0].of, "sets", "it"
+		if len(of) > 1 {
+			sets = "set"
+		}
+		if len(groups[key]) > 1 {
+			it = "them"
+		}
+		whose := joined(atMost(of, 2)) + " " + sets + " " + it
+		if len(order) == 1 {
+			whose += ", " + context + " doesn't"
+		}
+		said = append(said, joined(values)+" ("+whose+")")
 	}
-	if most > 0 {
-		values = atMost(values, most)
+	line := "Still set, not by coswitch: "
+	if len(order) == 1 {
+		return line + said[0]
 	}
-	return fmt.Sprintf("Still set, not by coswitch: %s (%s %s %s, %s doesn't)", joined(values), joined(atMost(of, 2)), sets, it, context)
+	if more > 0 {
+		line += strings.Join(said, ", ") + fmt.Sprintf(" and %d more", more)
+	} else {
+		line += joined(said)
+	}
+	none := "neither"
+	if len(left) > 2 {
+		none = "none of them"
+	}
+	return line + "; " + context + " sets " + none
 }
 
 // elsewhere says whose folder dir is, when it is not the terminal's context's, "" when it is, or

@@ -226,7 +226,7 @@ func ParseTool(name string, b []byte) (*Tool, error) {
 			}
 		}
 		k := toolKey{vars: vars, unsets: s.Unsets, path: s.Path, choices: s.Choices, check: s.Check, missing: s.Missing}
-		k.Key = Key{Name: key, Label: s.Label, Then: s.Then, Help: s.Help, Changes: strings.Join(vars, ", "), Example: s.Example}
+		k.Key = Key{Name: key, Label: s.Label, Then: s.Then, Help: s.Help, Changes: strings.Join(vars, ", "), Vars: vars, Example: s.Example}
 		k.Secret = slices.ContainsFunc(vars, LooksSecret)
 		if k.Help == "" {
 			k.Help = "sets " + k.Changes

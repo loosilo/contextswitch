@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 428" role="img" aria-label="contextswitch: Change projects without carrying the last one's settings along">
+<style>
+text { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; font-size: 13.5px; fill: #101418 }
+.soft { fill: #59636e }
+@keyframes move { 0%, 30% { transform: translateX(0) } 36%, 86% { transform: translateX(36px) } 92%, 100% { transform: translateX(0) } }
+@keyframes one { 0%, 31% { opacity: 1 } 34%, 88% { opacity: 0 } 91%, 100% { opacity: 1 } }
+@keyframes two { 0%, 31% { opacity: 0 } 34%, 88% { opacity: 1 } 91%, 100% { opacity: 0 } }
+.dot { animation: move 9s cubic-bezier(.6, 0, .2, 1) infinite }
+.one { animation: one 9s linear infinite } .two { animation: two 9s linear infinite }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none; transform: translateX(36px) } .one { animation: none; opacity: 0 } .two { animation: none; opacity: 1 } }
+</style>
+<g transform="translate(-24 -76) scale(.8)">
+<g stroke="#c9d1d9" stroke-width="9" stroke-linecap="round"><path d="M44 128h52M100 160h52"/></g>
+<circle cx="126" cy="128" r="12" fill="#0086a8"/></g>
+<text x="12" y="104" style="font: 700 40px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; letter-spacing: -.028em">contextswitch</text>
+<text x="13" y="134" class="soft" style="font: 400 18.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">Change projects without carrying</text>
+<text x="13" y="158" class="soft" style="font: 400 18.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">the last one's settings along.</text>
+<rect x="4" y="182" width="392" height="242" rx="14" fill="#f6f8fa" stroke="#d8dee4"/>
+<text x="18" y="210"><tspan class="soft">$ </tspan>coswitch use</text>
+<text x="140" y="210" class="one" font-weight="700">bakery</text>
+<text x="140" y="210" class="two" font-weight="700" opacity="0">river</text>
+<text x="18" y="244.4" class="soft">folder</text>
+<path d="M138 239.7h36" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="138" cy="239.7" r="5.7" fill="#0086a8" style="animation-delay: 0.00s"/>
+<text x="194" y="244.4" class="one" style="animation-delay: 0.00s">~/bakery</text>
+<text x="194" y="244.4" class="two" opacity="0" style="animation-delay: 0.00s">~/river</text>
+<text x="18" y="271.4" class="soft">API_URL</text>
+<path d="M138 266.7h36" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="138" cy="266.7" r="5.7" fill="#0086a8" style="animation-delay: 0.09s"/>
+<text x="194" y="271.4" class="one" style="animation-delay: 0.09s">stage.bakery.example</text>
+<text x="194" y="271.4" class="two" opacity="0" style="animation-delay: 0.09s">river-gauges.example</text>
+<text x="18" y="298.4" class="soft">DB_PASSWORD</text>
+<path d="M138 293.7h36" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="138" cy="293.7" r="5.7" fill="#0086a8" style="animation-delay: 0.18s"/>
+<text x="194" y="298.4" class="one" style="animation-delay: 0.18s">••••••</text>
+<text x="194" y="298.4" class="two soft" opacity="0" style="animation-delay: 0.18s">not set</text>
+<text x="18" y="325.4" class="soft">DATA</text>
+<path d="M138 320.7h36" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="138" cy="320.7" r="5.7" fill="#0086a8" style="animation-delay: 0.27s"/>
+<text x="194" y="325.4" class="one soft" style="animation-delay: 0.27s">not set</text>
+<text x="194" y="325.4" class="two" opacity="0" style="animation-delay: 0.27s">~/river/counts</text>
+<text x="18" y="352.4" class="soft">git</text>
+<path d="M138 347.7h36" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="138" cy="347.7" r="5.7" fill="#0086a8" style="animation-delay: 0.36s"/>
+<text x="194" y="352.4" class="one" style="animation-delay: 0.36s">hello@ada.example</text>
+<text x="194" y="352.4" class="two" opacity="0" style="animation-delay: 0.36s">ada@university.example</text>
+<text x="18" y="379.4" class="soft">node</text>
+<path d="M138 374.7h36" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="138" cy="374.7" r="5.7" fill="#0086a8" style="animation-delay: 0.45s"/>
+<text x="194" y="379.4" class="one" style="animation-delay: 0.45s">22</text>
+<text x="194" y="379.4" class="two soft" opacity="0" style="animation-delay: 0.45s">not set</text>
+<text x="18" y="406.4" class="soft">python</text>
+<path d="M138 401.7h36" stroke="#c9d1d9" stroke-width="4" stroke-linecap="round"/>
+<circle class="dot" cx="138" cy="401.7" r="5.7" fill="#0086a8" style="animation-delay: 0.54s"/>
+<text x="194" y="406.4" class="one soft" style="animation-delay: 0.54s">not set</text>
+<text x="194" y="406.4" class="two" opacity="0" style="animation-delay: 0.54s">3.13</text>
+</svg>

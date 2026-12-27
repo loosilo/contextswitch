@@ -8,9 +8,9 @@ set -eu
 python3 - "$1" <<'PY'
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1]).resolve()
-frames = json.loads((d / "frames.json").read_text())
-lines = [f"file '{d / f['name']}.png'\nduration {f['seconds']}" for f in frames]
-lines.append(f"file '{d / frames[-1]['name']}.png'")  # ffmpeg drops the last duration otherwise
+frames = json.loads((d / "frames.json").read_text())["frames"]
+lines = [f"file '{d}/{i:03}.png'\nduration {f['seconds']}" for i, f in enumerate(frames)]
+lines.append(f"file '{d}/{len(frames) - 1:03}.png'")  # ffmpeg drops the last duration otherwise
 (d / "list.txt").write_text("\n".join(lines) + "\n")
 PY
 ffmpeg -loglevel error -y -f concat -safe 0 -i "$1/list.txt" \

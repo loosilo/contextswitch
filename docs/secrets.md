@@ -185,11 +185,11 @@ the line. Import a copy of the file without it, and store the key from a file of
 
 **A `#` cut a value short.** After a space it starts a comment, as in the shell. Put the value in quotes.
 
-**Your program gets the letters `${DATA}` and not the folder.** Your `.env` had a line like `LOGS=${DATA}/logs`.
-The import fills in passwords only, so it kept this line as text and named it. Open `coswitch edit bakery` and
-change `$${DATA}` to `${env.DATA}` in it, and coswitch fills it in. For `$HOME/logs` write `${HOME}/logs`. If
-the import put that line in the keychain, store the whole value instead, with
-`coswitch secret set LOGS -c bakery`.
+**Your program gets the letters `${DATA}` and not the folder.** Your `.env` had a line like
+`LOGS=/var/${DATA}/logs`. The import fills in passwords only, so it kept this line as text and named it. Open
+`coswitch edit bakery` and change `$${DATA}` to `${env.DATA}` in it, and coswitch fills it in. For `$HOME/logs`
+write `${HOME}/logs`. If the import put that line in the keychain, as it does with `LOGS=${DATA}/logs`, store
+the whole value instead, with `coswitch secret set LOGS -c bakery`.
 
 **You changed a password and an address still has the old one.** That address held a second secret, written out,
 so the import put all of it in the keychain with the old password in it. Store the whole address again:
@@ -221,7 +221,8 @@ Three things to know:
 - **When only the password changed,** coswitch says `was the same but for ••••••`. With `--json` both values are
   the same dots, so a script sees no difference.
 
-While you type an address with `://` at a prompt, its password is hidden from the `:` on.
+While you type an address with `://` at a prompt, its password is hidden from the `:` on. If it begins with a
+digit, it shows for as long as it could still be a port.
 
 ## Rarely needed
 

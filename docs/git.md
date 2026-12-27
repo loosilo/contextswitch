@@ -94,8 +94,10 @@ contexts:
     github: ~/.config/gh-bakery
 ```
 
-Sign in once per folder: `coswitch use bakery`, then `gh auth login`. If you have a `GH_TOKEN` set, `gh` would
-listen to that first, so coswitch puts it aside while you're on the bakery and gives it back when you leave.
+Sign in once per folder: `coswitch use bakery`, then `gh auth login`. This needs `gh` 2.75 or newer
+(`gh --version`): an older one can go on acting as the account you had before. If you have a
+`GH_TOKEN` set, `gh` would listen to that first, so coswitch puts it aside while you're on the bakery and gives
+it back when you leave.
 
 ## Your ssh config
 

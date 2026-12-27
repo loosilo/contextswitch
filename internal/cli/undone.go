@@ -109,14 +109,9 @@ func (a *app) saidByLane(r *hereReport, p *plan, c terminal.Change, key string) 
 	l := &r.lanes[i]
 	switch {
 	case secret && (l.Was == "" || l.Was == mask):
-		if l.Whole == "" { // else a part of it may be read, and the line has that part
-			l.Value = dots(c.New)
-		}
+		l.Value = dots(c.New)
 		if c.Old != nil { // one that only now appears says no "was", like any new line
 			l.Was = mask
-			if had := slices.IndexFunc(r.had, func(h ui.HereLane) bool { return h.Key == key }); had >= 0 && r.had[had].Whole != "" {
-				l.Was = beside(r.had[had].Value, l.Value)
-			}
 		}
 	case !secret && l.Was != mask && l.Value != mask:
 		if old, told := a.terminalHad(key, c); told {

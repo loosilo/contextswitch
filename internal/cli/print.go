@@ -89,7 +89,7 @@ func (a *app) changeRows(p *plan, changes []terminal.Change, files []fileChange)
 	restoringKube := false
 	for i, c := range shown {
 		from := a.source(p, c.From)
-		line := a.changeLine(p, c, strings.Join(names[i], ", "))
+		line := a.changeLine(c, strings.Join(names[i], ", "))
 		if to, ok := a.kubeRestore(p, c); ok {
 			restoringKube = true
 			mark := a.paint("33", "~")
@@ -154,8 +154,8 @@ func sameAs(shown []terminal.Change, c terminal.Change) int {
 	return -1
 }
 
-// changeLine is the line of a variable's change to plan p; name is its name, or the names sharing the line.
-func (a *app) changeLine(p *plan, c terminal.Change, name string) string {
+// changeLine is the line of a variable's change; name is its name, or the names sharing the line.
+func (a *app) changeLine(c terminal.Change, name string) string {
 	if c.Name == "PATH" {
 		var parts []string
 		say := func(d string) string {
@@ -172,20 +172,14 @@ func (a *app) changeLine(p *plan, c terminal.Change, name string) string {
 		}
 		return a.paint("33", "~") + " PATH " + strings.Join(parts, " ")
 	}
-	now := func() string { return a.said(p, c.Name, c.From, *c.New, c.Secret) }
-	was := func() string {
-		if sensitiveVar(c.Name, c.Secret) {
-			return mask
-		}
-		return plugins.HidePasswords(c.Name, a.shortValue(*c.Old))
-	}
+	show := func(v *string) string { return a.said(c.Name, *v, c.Secret) }
 	switch {
 	case c.New == nil:
-		return a.paint("31", "-") + " " + name + " (was " + was() + ")"
+		return a.paint("31", "-") + " " + name + " (was " + show(c.Old) + ")"
 	case c.Old == nil:
-		return a.paint("32", "+") + " " + name + "=" + now()
+		return a.paint("32", "+") + " " + name + "=" + show(c.New)
 	}
-	return a.paint("33", "~") + " " + name + "=" + now() + " (was " + beside(was(), now()) + ")"
+	return a.paint("33", "~") + " " + name + "=" + show(c.New) + " (was " + beside(show(c.Old), show(c.New)) + ")"
 }
 
 // source says which setting set a variable: "aws.profile", or "env.X = ${kubernetes.namespace}".

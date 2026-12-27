@@ -74,48 +74,6 @@ func masked(value string, spans [][2]int) string {
 	return b.String()
 }
 
-// ShownAddress is what may be read of a variable that is named like a secret and named an address too,
-// like PIP_TOKEN_URL: an address that signs in is shown with the whole sign-in hidden, since there the
-// user's place may be the token's. false: it stays hidden whole, as it does when anything after the host
-// could be a key, or a second @ follows the sign-in, which can be the rest of a password typed unencoded.
-func ShownAddress(name, value string) (string, bool) {
-	bare := bareName(name)
-	if !namesAddress(bare) || namesHook(bare) || !strings.Contains(value, "://") || strings.ContainsAny(value, " \t\r\n,|") {
-		return "", false
-	}
-	start := schemeAt.FindStringIndex(value)
-	if start == nil || start[0] != 0 {
-		return "", false
-	}
-	body := value[start[1]:]
-	end := userinfoEnd(strings.ToLower(value[:start[1]-len("://")]), body)
-	if end <= 0 || end != strings.LastIndexByte(body, '@') {
-		return "", false
-	}
-	// The query's signatures and tokens are hidden as anywhere; what was found in the sign-in gives way to it.
-	spans := slices.DeleteFunc(secretParts(name, value, false, false), func(s [2]int) bool { return s[0] < start[1]+end })
-	shown := masked(value, slices.Insert(spans, 0, [2]int{start[1], start[1] + end}))
-	if holdsKeyRun(percentDecoded(shown)) || mayHoldKey(shown[strings.IndexByte(shown, '@')+1:]) || strings.Count(shown, "://") != 1 {
-		return "", false
-	}
-	return shown, true
-}
-
-// mayHoldKey says whether anything after the host of an address could be a key: a known token, a long run,
-// or a long piece that is not words, as a UUID is. Under a name that says secret, doubt keeps it hidden.
-func mayHoldKey(hostAndAfter string) bool {
-	i := strings.IndexAny(hostAndAfter, "/?#")
-	if i < 0 {
-		return false
-	}
-	pieces := strings.FieldsFunc(percentDecoded(hostAndAfter[i:]), func(r rune) bool { return strings.ContainsRune("/?#&=;", r) })
-	return slices.ContainsFunc(pieces, func(piece string) bool {
-		piece = strings.ReplaceAll(piece, Mask, "")
-		return slices.ContainsFunc(alnumRun.FindAllString(piece, -1), func(run string) bool { return len(run) >= 16 }) ||
-			len(piece) >= 12 && !personName.MatchString(piece) || len(piece) >= 16 && knownToken.MatchString(piece)
-	})
-}
-
 var (
 	schemeAt = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
 	// What stands between the :// and the path of an address that signs nobody in: hosts and ports.
@@ -424,14 +382,6 @@ func bareName(name string) string {
 func namesHook(name string) bool {
 	return slices.ContainsFunc(strings.Split(strings.ToUpper(name), "_"), func(word string) bool {
 		return strings.HasSuffix(word, "HOOK") || strings.HasSuffix(word, "HOOKS")
-	})
-}
-
-// namesAddress says whether a variable's name says it holds an address.
-func namesAddress(name string) bool {
-	return slices.ContainsFunc(strings.Split(strings.ToUpper(name), "_"), func(word string) bool {
-		return strings.HasSuffix(word, "URL") || strings.HasSuffix(word, "URI") ||
-			slices.Contains([]string{"DSN", "INDEX", "REGISTRY", "PROXY", "REPO", "REPOSITORY", "REMOTE", "ENDPOINT"}, word)
 	})
 }
 

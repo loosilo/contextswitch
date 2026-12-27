@@ -204,7 +204,7 @@ func (a *app) showTerminal(asJSON, verbose bool) error {
 			case v.Value == nil:
 				line = v.Name + " unset"
 			default:
-				line = v.Name + "=" + a.said(p, v.Name, v.From, *v.Value, v.Secret)
+				line = v.Name + "=" + a.said(v.Name, *v.Value, v.Secret)
 			}
 			rows = append(rows, [2]string{line, a.source(p, v.From)})
 		}
@@ -317,9 +317,6 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 			v := map[string]any{"name": c.Name, "from": c.From, "value": hidden(c.New), "was": hidden(c.Old)}
 			if sensitiveVar(c.Name, c.Secret) {
 				v["value"], v["was"] = mask, mask
-				if c.New != nil {
-					v["value"] = a.said(p, c.Name, c.From, *c.New, c.Secret)
-				}
 			}
 			vs = append(vs, v)
 		}

@@ -161,6 +161,42 @@ func selected(e ast.Expr) string {
 	return ""
 }
 
+// A variable named like a secret is hidden whole, an address in it too: what follows the host may be the key.
+func TestAnAddressUnderASecretsNameIsHiddenWhole(t *testing.T) {
+	for name, value := range map[string]string{
+		"PIP_TOKEN_URL":       "https://ada:s3cret@files.example/simple",
+		"AUTH_TOKEN_URL":      "https://ada:s3cret@files.example/k9Zq71x",
+		"SECRET_URL":          "https://ada:s3cret@files.example/reset?code=k9Zq71x",
+		"SECRET_DATABASE_URL": "postgres://app:s3cret@files.example/app",
+		"PRIVATE_KEY_URL":     "https://deploy@files.example/a",
+	} {
+		w := newHereWorld(t)
+		cfg, err := config.Parse(w.a.cfg.Path, fmt.Appendf(nil, "contexts:\n  shop:\n    env:\n      %s: %q\n", name, value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.a.cfg = cfg
+		out := &bytes.Buffer{}
+		w.a.stdout, w.a.stderr = out, out
+		frame := terminal.Frame{Context: "shop"}
+		for _, asJSON := range []bool{false, true} {
+			if err := w.a.showContext(frame, asJSON); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.switchTo(frame)
+		if err := w.a.showContext(frame, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, lane := range w.a.hereTerminal().Lanes {
+			fmt.Fprintln(out, lane.Label, lane.Value, lane.Was, lane.Note)
+		}
+		if strings.Contains(out.String(), "files.example") || !strings.Contains(out.String(), mask) {
+			t.Errorf("%s should be dots only:\n%s", name, out)
+		}
+	}
+}
+
 // Only what is printed changes: history's file records what it always did.
 func TestHistoryKeepsTheValueAndPrintsItHidden(t *testing.T) {
 	w := newHereWorld(t)

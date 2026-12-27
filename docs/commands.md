@@ -28,6 +28,29 @@ git email, tools), is called a **context**.
 The start of a name will do, if only one context begins that way: `coswitch use bak`. How `set`, `lane`, `take`,
 `reset` and `save` go together is on [Change one thing for now](lanes.md).
 
+## Tab
+
+Press Tab and `coswitch` finishes what you're typing: a command, the name of a context wherever one goes, or
+what `lane` and `set` take, your variables among them. `coswitch use mu` and Tab gives `coswitch use museum`,
+and `coswitch set DB` offers `DB_NAME=`. It comes with the line that
+[setting up your shell](start.md#what-the-installer-does) adds, for zsh and bash, so there is nothing more to
+add. After an update, open a new terminal.
+
+Tab only reads files: your contexts, and the lists your tools keep on disk, such as AWS profiles or the Node
+versions you have installed. It starts none of those tools and none of your plugins, and asks your keychain
+nothing. Of your variables and secrets it shows the names, never a value.
+
+Where only a name `coswitch` knows can go, as after `use`, `secret rm` or `lane aws`, Tab finds no file for a
+word that fits none of them. Where a file can go, as in `secret import` or `set API_URL=`, you get file names, and after the `--`
+of `run` you get commands and files.
+
+A completion for `coswitch` that you set up yourself stays. To have none from coswitch, put this line in
+`~/.zshrc`, or in `~/.bashrc` above the coswitch line:
+
+```sh
+COSWITCH_TAB=off
+```
+
 ## To look
 
 | You want to | Type |
@@ -59,7 +82,6 @@ The start of a name will do, if only one context begins that way: `coswitch use 
 | stop being asked, in every terminal | `coswitch hold off` |
 | show the name in your prompt | `coswitch init --prompt` |
 | keep your contexts with your dotfiles | `coswitch init --contexts ~/dotfiles/coswitch` |
-| complete names with Tab | `coswitch completion --help` |
 
 `coswitch --help` lists the commands, and `coswitch use --help` tells you all about one.
 

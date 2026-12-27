@@ -12,6 +12,15 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ## [Unreleased]
 
+### Fixed
+
+- `coswitch set terraform=live` asks why before it goes to production, as `coswitch lane terraform live`
+  always has, and so do `use` and `run` for a value typed beside the context's name. A script that types such
+  a value now needs `--reason`. Several values in one command are asked for once, before anything moves.
+  Variables, namespaces and regions don't ask why.
+- `coswitch history` also lists what you switched with `set`, such as a workspace or a namespace. A `set` of
+  variables alone is not listed.
+
 ## [0.3.1] - 2026-12-27
 
 A password that coswitch recognises inside an address now shows as dots. It can miss one. The

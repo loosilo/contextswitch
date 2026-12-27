@@ -184,7 +184,7 @@ coswitch || true
 -- longmix.sh --
 . ./profiles.sh
 coswitch use ledger >/dev/null 2>&1
-coswitch set aws.profile=$long >/dev/null 2>&1
+coswitch set aws.profile=$long --reason long >/dev/null 2>&1
 export_keys
 export AWS_PROFILE=ledger
 coswitch || true
@@ -192,7 +192,7 @@ coswitch || true
 . ./profiles.sh
 long=payments-production-administrator-access-eu-west-1
 coswitch use ledger >/dev/null 2>&1
-coswitch set aws.profile=$long API_URL=http://localhost >/dev/null 2>&1
+coswitch set aws.profile=$long API_URL=http://localhost --reason long >/dev/null 2>&1
 export_keys
 export AWS_PROFILE=ledger
 echo "== before: $(account)"

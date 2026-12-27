@@ -99,11 +99,17 @@ It also asks when you:
 - run one command there, with `coswitch run shop-live`
 - return to it with `coswitch back`
 - stay on staging and [borrow something from live](lanes.md): its variables, or only its Terraform workspace
-- point a single tool at production. `coswitch lane terraform live` changes only the Terraform workspace, and
-  asks because `shop-live` is marked. If a context that isn't marked used `live` too, it wouldn't ask. A value
-  with the word `prod` in it, such as `eu-prod`, always asks
+- point a single tool at production. `coswitch lane terraform live` and `coswitch set terraform=live` change
+  only the Terraform workspace, and ask because `shop-live` is marked. If a context that isn't marked used
+  `live` too, they wouldn't ask. A value with the word `prod` in it, such as `eu-prod`, always asks
+- type such a value beside another name, as in `coswitch use shop-staging terraform=live`, or
+  `coswitch run shop-staging terraform=live -- terraform plan`
 
-`coswitch back` asks before it returns to one of the last two as well.
+`coswitch back` also asks before it returns this terminal to any of these.
+
+**What doesn't ask why** when you type it: a variable, a namespace or a region. `coswitch set
+API_HOST=api.shop.test` goes ahead, although that address is the live one. If staging and live differ only in
+things like these, go there with `coswitch use shop-live`, which asks.
 
 `coswitch off` never asks. In a script nobody can answer, so give the reason with `--reason`, or it stops.
 

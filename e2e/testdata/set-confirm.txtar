@@ -1,0 +1,87 @@
+# set takes a terminal to a production value too, so it asks there what lane asks, in the same words.
+terminal -tty zsh one.sh 'Reason (empty to cancel):' '' 'Reason (empty to cancel):' 'refund 1042'
+stdout -count=2 'terraform live asks why before switching \(production\)\.'
+stdout '^refused: 2, unchanged, test$'
+stdout '^moved: live$'
+stdout 'set +client-a-test terraform\.name=live +reason: refund 1042'
+
+# Where nobody can answer, both stop with the same line; --reason answers for both.
+terminal bash script.sh
+stdout -count=2 '^coswitch: terraform live asks why before switching \(production\); add --reason "\.\.\."$'
+stdout '^lane 1: test$'
+stdout '^set 1: test$'
+stdout '^with a reason: live$'
+stdout 'set +client-a-test terraform\.name=live +reason: nightly'
+! stdout 'Reason \(empty to cancel\)'
+
+# Several values are asked for once, and a refusal moves none of them.
+terminal -tty zsh several.sh 'Reason (empty to cancel):' '' 'Reason (empty to cancel):' 'both at once'
+stdout -count=2 'terraform live and git ops@client-a\.example ask why before switching'
+stdout -count=2 'Reason \(empty to cancel\)'
+stdout '^refused: 2, unchanged, test dev@client-a\.example http://localhost:3000$'
+stdout '^moved: live ops@client-a\.example http://localhost:4000$'
+stdout 'set +client-a-test .*reason: both at once'
+
+# A variable is set without a question, even to what only production has, and so is a value the
+# terminal has already. A variable alone is no switch of a lane, so history has no line for it.
+terminal zsh plain.sh
+stdout '^variable: https://api\.client-a\.example$'
+stdout '^no history$'
+stdout '^already: live$'
+! stdout 'asks why'
+
+-- one.sh --
+rm -f ~/.local/state/coswitch/history.jsonl
+coswitch use client-a-test >/dev/null 2>&1 || exit
+before=$COSWITCH_STATE
+coswitch set terraform=live
+rc=$?
+[ "$COSWITCH_STATE" = "$before" ] && print "refused: $rc, unchanged, $TF_WORKSPACE"
+coswitch set terraform=live >/dev/null || exit
+print "moved: $TF_WORKSPACE"
+coswitch history
+
+-- script.sh --
+rm -f ~/.local/state/coswitch/history.jsonl
+coswitch use client-a-test >/dev/null 2>&1 || exit
+coswitch lane terraform live
+echo "lane $?: $TF_WORKSPACE"
+coswitch set terraform=live
+echo "set $?: $TF_WORKSPACE"
+coswitch set terraform=live --reason nightly >/dev/null || exit
+echo "with a reason: $TF_WORKSPACE"
+coswitch history
+
+-- several.sh --
+rm -f ~/.local/state/coswitch/history.jsonl
+coswitch use client-a-test >/dev/null 2>&1 || exit
+before=$COSWITCH_STATE
+coswitch set API_URL=http://localhost:4000 terraform=live git.email=ops@client-a.example
+rc=$?
+[ "$COSWITCH_STATE" = "$before" ] && print "refused: $rc, unchanged, $TF_WORKSPACE $GIT_AUTHOR_EMAIL $API_URL"
+coswitch set API_URL=http://localhost:4000 terraform=live git.email=ops@client-a.example >/dev/null || exit
+print "moved: $TF_WORKSPACE $GIT_AUTHOR_EMAIL $API_URL"
+coswitch history
+
+-- plain.sh --
+rm -f ~/.local/state/coswitch/history.jsonl
+coswitch use client-a-test >/dev/null 2>&1 || exit
+rm -f ~/.local/state/coswitch/history.jsonl
+coswitch set API_URL=https://api.client-a.example >/dev/null || exit
+print "variable: $API_URL"
+[ -e ~/.local/state/coswitch/history.jsonl ] || print "no history"
+coswitch use client-a-live --reason setup >/dev/null 2>&1 || exit
+coswitch set terraform=live >/dev/null || exit
+print "already: $TF_WORKSPACE"
+
+-- home/.config/coswitch/config.yaml --
+contexts:
+  client-a-test:
+    API_URL: http://localhost:3000
+    terraform: test
+    git: {email: dev@client-a.example}
+  client-a-live:
+    confirm: true
+    API_URL: https://api.client-a.example
+    terraform: live
+    git: {email: ops@client-a.example}

@@ -297,20 +297,58 @@ func (a *app) laneFrame(cur terminal.Frame, lane, value string, more []string) (
 	return cur.WithLane(lane, want, saved, ""), nil
 }
 
+// askTyped asks why before values typed by hand take a terminal from the settings before to after, for
+// each of keys that is a lane's value, production, and not in before. It asks once, naming them all. It
+// returns the reason for this move: the one given, or answered. `lane`, `set`, `use` and `run` ask here.
+func (a *app) askTyped(before, after config.Settings, keys []string, given string) (string, error) {
+	var asked []string
+	for _, key := range keys {
+		lane := terminal.LaneOfSetting(key)
+		if key == a.leading(lane) && a.productionValue(lane, after[key]) && !a.same(before[key], after[key]) {
+			asked = append(asked, key)
+		}
+	}
+	if len(asked) > 0 {
+		a.learn(after) // which of them is a secret; it can run a person's own plugin, so only for a question
+	}
+	var what []string
+	for _, key := range asked {
+		what = append(what, terminal.LaneOfSetting(key)+" "+a.shown(after, key))
+	}
+	switch last := len(what) - 1; last {
+	case -1:
+		return given, nil
+	case 0:
+		return a.askWhy(what[0], "switching", "production", given)
+	default:
+		all := strings.Join(what[:last], ", ") + " and " + what[last]
+		return a.reasonFor(all+" ask why before switching (production)", given)
+	}
+}
+
+// askNamed asks why for `use` and `run`, which name a context and may have values typed beside it. A
+// context that asks does so itself, once; with any other, the values are asked about.
+func (a *app) askNamed(name, given string, before, after config.Settings, keys []string) (string, error) {
+	why, err := a.askReason(name, given)
+	if err != nil || a.confirms(name) {
+		return why, err
+	}
+	return a.askTyped(before, after, keys, given)
+}
+
 // laneAs switches one lane to a value typed by hand. A production one asks why first. report is what
 // Here prints instead of the lines of the command.
 func (a *app) laneAs(lane, value string, more []string, reason string, report *hereReport) error {
-	cur, key := a.state.Frame, a.leading(lane)
+	cur := a.state.Frame
 	next, err := a.laneFrame(cur, lane, value, more)
 	if err != nil {
 		return err
 	}
-	if a.productionValue(lane, value) && !a.same(a.rawSettings(cur)[key], value) {
-		a.learn(a.rawSettings(next))
-		why, err := a.askWhy(lane+" "+a.shown(a.rawSettings(next), key), "switching", "production", reason)
-		if err != nil {
-			return err
-		}
+	why, err := a.askTyped(a.rawSettings(cur), a.rawSettings(next), []string{a.leading(lane)}, reason)
+	if err != nil {
+		return err
+	}
+	if why != "" {
 		next.Reason = why
 	}
 	head := a.laneMove(fmt.Sprintf("Switched %s alone, in this terminal only.", lane), lane, a.terminalSettings(cur), a.rawSettings(next))

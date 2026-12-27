@@ -33,7 +33,8 @@ unique prefix of a name works too.
 It prints the context's lanes as Here shows them, each with what it was, and
 goes into the context's folder if it has one. ` + "`coswitch show -v`" + ` lists every
 variable it set. A context with confirm: true asks why first and logs the
-reason; one with expires: 1h switches back after that long.`,
+reason; one with expires: 1h switches back after that long. A tool set to
+production beside the name, as in terraform=live, asks why too.`,
 		Example:           "  coswitch use acme-dev",
 		ValidArgsFunction: a.completeContexts,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -63,7 +64,7 @@ reason; one with expires: 1h switches back after that long.`,
 			return a.use(name, args, reason)
 		},
 	}
-	cmd.Flags().StringVar(&reason, "reason", "", "why, for a context with confirm: true (kept in history)")
+	cmd.Flags().StringVar(&reason, "reason", "", "why, for production (kept in history)")
 	return cmd
 }
 
@@ -88,7 +89,7 @@ func (a *app) useAs(name string, args []string, reason string, report *hereRepor
 		return a.needShell()
 	}
 	f := terminal.Frame{Context: name, Set: set}
-	if f.Reason, err = a.askReason(name, reason); err != nil {
+	if f.Reason, err = a.askNamed(name, reason, a.rawSettings(a.state.Frame), a.rawSettings(f), order); err != nil {
 		return err
 	}
 	target := name
@@ -213,15 +214,21 @@ func (a *app) askReason(name, given string) (string, error) {
 
 // askWhy asks why this terminal switches to what asks it: a context with confirm: true, or a
 // production profile or cluster. before is what the question comes before: "switching", or "taking
-// its aws lane". A reason given already is used, and none can be read without a terminal.
+// its aws lane".
 func (a *app) askWhy(what, before, because, given string) (string, error) {
+	return a.reasonFor(what+" asks why before "+before+" ("+because+")", given)
+}
+
+// reasonFor asks for a reason, after the sentence asks that says who wants one. A reason given already
+// is used, and none can be read without a terminal.
+func (a *app) reasonFor(asks, given string) (string, error) {
 	if given != "" {
 		return given, nil
 	}
 	if !isTerminal() {
-		return "", fmt.Errorf("%s asks why before %s (%s); add --reason \"...\"", what, before, because)
+		return "", fmt.Errorf("%s; add --reason \"...\"", asks)
 	}
-	fmt.Fprintln(a.stderr, a.fit(fmt.Sprintf("%s asks why before %s (%s).", what, before, because)))
+	fmt.Fprintln(a.stderr, a.fit(asks+"."))
 	fmt.Fprintln(a.stderr, "Your reason is kept in `coswitch history`.")
 	fmt.Fprint(a.stderr, "Reason (empty to cancel): ")
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -233,7 +240,8 @@ func (a *app) askWhy(what, before, because, given string) (string, error) {
 }
 
 func (a *app) setCmd() *cobra.Command {
-	return &cobra.Command{
+	var reason string
+	cmd := &cobra.Command{
 		Use:   "set [key=value...]",
 		Short: "Change settings in this terminal only, not the saved context",
 		Long: `Change settings in this terminal only. The context in the config file stays as
@@ -246,6 +254,10 @@ with nothing after it unsets the setting here.
 With no arguments, set lists every key, its value in this terminal and what it
 changes. With a key and no =, it lists what the key can be (installed versions,
 Docker contexts, workspaces, namespaces) to pick from.
+
+A tool set to production, such as terraform=live, asks why first, as ` + "`coswitch" + `
+lane` + "`" + ` does, once however many there are. --reason answers, and history keeps
+it. Variables, namespace= and region= never ask why.
 
 Keys:
 ` + a.keyHelp(),
@@ -272,9 +284,14 @@ Keys:
 			if err != nil {
 				return err
 			}
-			return a.set(set, order)
+			if !inShell() { // before the reason, as `lane` does
+				return a.needShell()
+			}
+			return a.set(set, order, reason)
 		},
 	}
+	cmd.Flags().StringVar(&reason, "reason", "", "why, for production (kept in history)")
+	return cmd
 }
 
 // keyHelp lists every key with what it does, for `coswitch set --help`, within 80 columns.
@@ -292,7 +309,7 @@ func (a *app) keyHelp() string {
 	return b.String()
 }
 
-func (a *app) set(set map[string]string, order []string) error {
+func (a *app) set(set map[string]string, order []string, reason string) error {
 	cur := a.state.Frame
 	saved := a.savedSettings(cur.Context)
 	next := terminal.Frame{Context: cur.Context, Set: map[string]string{}, Lanes: maps.Clone(cur.Lanes), Edited: cur.Edited, Reason: cur.Reason, At: cur.At, Expires: cur.Expires}
@@ -314,6 +331,14 @@ func (a *app) set(set map[string]string, order []string) error {
 	after := a.rawSettings(typed)
 	a.learn(before)
 	a.learn(after)
+	why, err := a.askTyped(before, after, order, reason)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		next.Reason = why
+	}
+	switches := false // a tool is switched, which history keeps as it does for `lane`
 	for _, k := range order {
 		v, old, name := after[k], before[k], a.reg.Said(k)
 		shown, shownOld := a.word(k, a.shown(after, k), after), a.word(k, a.shown(before, k), before)
@@ -329,6 +354,7 @@ func (a *app) set(set map[string]string, order []string) error {
 			continue
 		}
 		shownOld = beside(shownOld, shown)
+		switches = switches || terminal.LaneOfSetting(k) != terminal.Variables
 		if !a.reg.Same(k, v, before) {
 			next = next.EditedHere(terminal.LaneOfSetting(k)) // changed by hand, whatever the lane was before
 		}
@@ -352,10 +378,17 @@ func (a *app) set(set map[string]string, order []string) error {
 		}
 	}
 	next = next.Settled()
+	move := func(o switchOpts) error {
+		err := a.switchTo(next, o)
+		if switches && switched(err) {
+			a.logHistory("set", next)
+		}
+		return err
+	}
 	if maps.Equal(cur.Set, next.Set) {
 		// Nothing to change in the settings, but what they drive may have drifted: set it again, and
 		// say so only if something was off.
-		return a.switchTo(next, switchOpts{header: header, quiet: true})
+		return move(switchOpts{header: header, quiet: true})
 	}
 	header = append(header, a.askPlugins(cur, next, saved)...)
 	footer := "No context: these settings live in this terminal only. Undo: coswitch back. Keep them as a context: coswitch save NAME"
@@ -374,7 +407,7 @@ func (a *app) set(set map[string]string, order []string) error {
 			}
 		}
 	}
-	return a.switchTo(next, switchOpts{push: true, header: header, footer: foot})
+	return move(switchOpts{push: true, header: header, footer: foot})
 }
 
 // overAfter are the variables of frame cur that stand over a keychain secret once the keys in order are

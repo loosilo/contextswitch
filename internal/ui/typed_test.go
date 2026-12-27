@@ -15,6 +15,8 @@ func TestTheSetPromptDrawsNoPasswordAsItIsTyped(t *testing.T) {
 		{"env.DATABASE_URL", "postgres://app:Zq9pw@db.example/app", "Zq"},
 		{"env.PIP_INDEX_URL", "https://ada:9Zq@pypi.example/simple", "Zq"},
 		{"env.DATABASE_URL", "postgres://app:Zq9#pw/a?b,c d@db.example/app", "Zq"},
+		{"env.SHARE_URL", "smb://WORKGROUP;ada:Zq9pw@files.example/plans", "Zq"},
+		{"env.DATABASE_URL", "postgres://app:12;Zq9pw@db.example/app", "Zq"},
 	} {
 		m := &picker{name: c.name, custom: true}
 		for i := range len(c.typed) + 1 {

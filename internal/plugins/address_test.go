@@ -282,7 +282,11 @@ func TestHideTyped(t *testing.T) {
 		{"X", "https://ada:123456", "https://ada:" + Mask},
 		{"X", "https://host:12345", "https://host:12345"},
 		{"X", "mongodb://h1.example:27017,h2.example:27017/db", "mongodb://h1.example:27017,h2.example:27017/db"},
-		{"X", "jdbc:sqlserver://db.example:1433;databaseName=x", "jdbc:sqlserver://db.example:1433;databaseName=x"},
+		// A ; can stand in a sign-in as in SMB's, so it ends neither a host nor a port.
+		{"X", "smb://WORKGROUP;ada:Zq9pw", "smb://WORKGROUP;ada:" + Mask},
+		{"X", "postgres://app:12;Zq9pw", "postgres://app:" + Mask},
+		{"X", "https://glpat-x7Kd93kfQ2mZ;", "https://" + Mask},
+		{"X", "jdbc:sqlserver://db.example:1433;databaseName=x", "jdbc:sqlserver://db.example:" + Mask},
 		{"X", "https://a.example:443,https://b.example", "https://a.example:443,https://b.example"},
 		{"X", "https://a.example,b.example", "https://a.example,b.example"},
 		{"X", "https://a.example/x:y", "https://a.example/x:y"},

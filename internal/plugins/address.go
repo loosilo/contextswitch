@@ -39,13 +39,13 @@ func HideTyped(name, value string) string {
 	}
 	typed := shown[i+len("://"):]
 	user, rest, colon := strings.Cut(typed, ":")
-	if strings.HasPrefix(typed, "[") || strings.ContainsAny(user, "/?#@;, |") { // an IPv6 host, or past the host
+	if strings.HasPrefix(typed, "[") || strings.ContainsAny(user, "/?#@, |") { // an IPv6 host, or past the host
 		return shown
 	}
 	// A port ends where what may follow a host begins. A password typed as it is may hold those characters
 	// too, so what cannot be a port hides all that comes after the colon.
 	port := rest
-	if end := strings.IndexAny(rest, "/?#;, |"); end > 0 {
+	if end := strings.IndexAny(rest, "/?#, |"); end > 0 {
 		port = rest[:end]
 	}
 	switch {

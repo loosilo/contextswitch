@@ -85,10 +85,12 @@ func (t plainPart) now() []ui.HereLane {
 	for _, k := range t.of.reg.Get(t.name).Keys() {
 		if v := reader.Now(t.of.lookup, k.Name); v != "" {
 			key := t.name + "." + k.Name
-			l := ui.HereLane{Key: key, Label: t.of.reg.Label(key), Value: t.of.shortValue(v)}
+			whole := t.of.shortValue(v)
+			l := ui.HereLane{Key: key, Label: t.of.reg.Label(key), Value: plugins.HidePasswords(key, whole)}
 			if t.of.reg.LooksSecret(key) {
 				l.Value = mask
 			}
+			l.Whole = partly(l.Value, whole)
 			out = append(out, l)
 		}
 	}
@@ -125,7 +127,12 @@ func (t plainPart) typed(want config.Settings, value string, more []string) erro
 	key := t.name + "." + t.main()
 	lane := terminal.LaneOfSetting(key)
 	if len(more) > 0 {
-		return fmt.Errorf("%s takes one value: coswitch lane %s %s", lane, lane, shellWord(t.of.shown(config.Settings{key: value}, key)))
+		// What is hidden of a value cannot be typed back, so there is no command to give with one.
+		shown := t.of.shown(config.Settings{key: value}, key)
+		if shown != value && strings.Contains(shown, mask) {
+			return fmt.Errorf("%s takes one value", lane)
+		}
+		return fmt.Errorf("%s takes one value: coswitch lane %s %s", lane, lane, shellWord(shown))
 	}
 	for k := range want {
 		if terminal.LaneOfSetting(k) == lane {
@@ -374,6 +381,7 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	if plugin == "secrets" {
 		l.Value = mask
 	}
+	l.Whole = partly(l.Value, a.shortValue(p.settings[key]))
 	if live {
 		if names := a.overridden(p)[key]; len(names) > 0 {
 			l.Off, l.Outranked, l.Unset, l.Ignored = true, names, names, a.reg.Get(plugin).Name()+" may not use this"
@@ -383,7 +391,7 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 		return l
 	}
 	if n, ok := p.changed[key]; ok {
-		l.Value, l.Off, l.Note = n.had, true, n.note
+		l.Value, l.Whole, l.Off, l.Note = n.had, partly(n.had, n.hadWhole), true, n.note
 		return l
 	}
 	if !a.changedOutside(p, key) {
@@ -401,9 +409,17 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	} else {
 		return l
 	}
-	l.Note, l.Value = shouldBe+l.Value, a.shortValue(have)
+	of := key
+	if plugin == "env" {
+		of = name
+	}
+	whole, want := a.shortValue(have), l.Value
+	l.Note, l.Value = shouldBe+want, plugins.HidePasswords(of, whole)
+	l.Whole = partly(l.Value, whole)
 	if sensitiveVar(name, p.sensitive(key)) {
-		l.Note, l.Value = shouldBe+mask, mask
+		l.Note, l.Value, l.Whole = shouldBe+mask, mask, ""
+	} else if beside(want, l.Value) == sameButHidden {
+		l.Note = changedOutsideNote
 	}
 	return l
 }

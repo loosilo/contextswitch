@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
@@ -31,7 +32,7 @@ func (a *app) logHistory(command string, f terminal.Frame) {
 	set := map[string]string{}
 	raw := a.rawSettings(f)
 	for k := range f.Set {
-		set[k] = a.shown(raw, k)
+		set[k] = a.logged(raw, k)
 	}
 	b, _ := json.Marshal(historyEntry{time.Now(), command, f.Context, set, f.Reason, terminalID()})
 	// History is best effort: a switch that has happened is not failed for want of its record.
@@ -106,6 +107,12 @@ func (a *app) historyCmd() *cobra.Command {
 			all := slices.Collect(historyEntries(bufio.NewScanner(file)))
 			if len(all) > n {
 				all = all[len(all)-n:]
+			}
+			for i, e := range all { // the file has an address and a reason as they were typed
+				all[i].Reason = plugins.HideInProse(e.Reason)
+				for k, v := range e.Set {
+					e.Set[k] = plugins.HidePasswords(k, v)
+				}
 			}
 			if asJSON {
 				return a.json(all)

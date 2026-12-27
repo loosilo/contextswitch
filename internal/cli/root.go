@@ -56,7 +56,7 @@ func newApp() (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &app{home: home, stderr: os.Stderr, stdout: os.Stdout, lookup: os.LookupEnv}
+	a := &app{home: home, stderr: hiding{os.Stderr}, stdout: hiding{os.Stdout}, lookup: os.LookupEnv}
 	a.color = term.IsTerminal(int(os.Stderr.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
 	if w, _, err := term.GetSize(int(os.Stderr.Fd())); err == nil {
 		a.width = w
@@ -74,6 +74,11 @@ func newApp() (*app, error) {
 	a.reg = plugins.NewRegistry(plugins.FindUser(filepath.Join(confDir, "plugins")))
 	a.nameParts()
 	a.state = terminal.Load(os.Getenv)
+	for _, entry := range os.Environ() {
+		name, value, _ := strings.Cut(entry, "=")
+		plugins.Seen(name, value)
+	}
+	see(a.state.Set)
 	return a, nil
 }
 
@@ -122,6 +127,7 @@ func (a *app) load() error {
 		return err
 	}
 	a.cfg = cfg
+	seeContexts(cfg)
 	return nil
 }
 
@@ -187,13 +193,18 @@ func (a *app) short(p string) string {
 // Main runs coswitch and returns its exit status.
 func Main(args []string) int {
 	a, err := newApp()
+	for _, arg := range args {
+		if name, value, ok := strings.Cut(arg, "="); ok {
+			plugins.Seen(name, value)
+		}
+	}
 	if err == nil {
 		root := a.commands()
 		root.SetArgs(args)
 		err = root.Execute()
 		for _, why := range a.reg.Stopped() { // it slows every command, those that need nothing of it too
 			if err == nil || !strings.Contains(err.Error(), why.Error()) {
-				fmt.Fprintln(os.Stderr, "coswitch: "+a.shortValue(why.Error()))
+				fmt.Fprintln(a.stderr, "coswitch: "+a.shortValue(why.Error()))
 			}
 		}
 	}
@@ -206,10 +217,21 @@ func Main(args []string) int {
 		if a != nil {
 			message = a.redact(message, args)
 		}
-		fmt.Fprintln(os.Stderr, "coswitch: "+message)
+		fmt.Fprintln(hiding{os.Stderr}, "coswitch: "+message)
 		return 1
 	}
 	return 0
+}
+
+// hiding is where coswitch writes for a person to read: whatever got this far with an address's password in
+// it loses it here. What the shell runs, and what another program is given, never goes through it.
+type hiding struct{ to io.Writer }
+
+func (h hiding) Write(b []byte) (int, error) {
+	if _, err := io.WriteString(h.to, plugins.HideInText(string(b))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 // exitError ends coswitch with a status, after the command has said why.
@@ -256,6 +278,7 @@ Once its command starts, run returns that command's exit code.`,
 		},
 	}
 	root.SetOut(a.stdout)
+	root.SetErr(a.stderr)
 	root.SetVersionTemplate("coswitch {{.Version}}\n")
 	root.CompletionOptions.HiddenDefaultCmd = true
 	cobra.EnableCommandSorting = false

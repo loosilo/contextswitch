@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/loosilo/contextswitch/internal/plugins"
 )
 
 // HereData is what Here shows. The cli package provides it.
@@ -54,6 +55,9 @@ type HereLane struct {
 	Key   string // the setting behind it, for the cli package
 	Label string
 	Value string // "" is not set
+	// Whole is what Value is a part of, where a password in it is hidden: two lanes that read alike are
+	// told apart by it. It is never drawn.
+	Whole string
 	Empty string // what no value is called; "not set" when empty
 	Role  string // dim, after the value: the role on an account
 	Was   string // dim, what the terminal has now, when switching would change it
@@ -449,7 +453,7 @@ func printable(s string) string {
 }
 
 func (m *here) View() tea.View {
-	v := tea.NewView(strings.Join(m.lines(), "\n"))
+	v := view(strings.Join(m.lines(), "\n"))
 	v.AltScreen = true
 	return v
 }
@@ -560,7 +564,7 @@ func (m *here) block(t HereTerminal, w, limit int) []string {
 		rows = []string{bold(t.Name), "", ""}
 	}
 	if t.Problem != "" {
-		wrapped := strings.Split(ansi.Wrap(t.Problem, inner, ""), "\n")
+		wrapped := strings.Split(ansi.Wrap(plugins.HideInText(t.Problem), inner, ""), "\n")
 		for _, line := range wrapped[:min(3, len(wrapped))] {
 			rows = append(rows, m.yellow(line))
 		}
@@ -853,7 +857,7 @@ func (m *here) note() []string {
 }
 
 func (m *here) contextName(c HereContext, selected bool) string {
-	name := c.Name
+	name := plugins.HidePasswords("", c.Name) // a value a lane can take may be an address
 	if c.Typed {
 		name, c.Kind = "use "+name, ""
 	}
@@ -883,7 +887,7 @@ func (m *here) findLines(window int) []string {
 	if m.lane != "" {
 		prompt = dim(m.lane+" ") + prompt
 	}
-	rows := []string{prompt + m.query + m.cyan("▏") + "  " + dim(m.count()), ""}
+	rows := []string{prompt + plugins.HidePasswords("", m.query) + m.cyan("▏") + "  " + dim(m.count()), ""}
 	if len(m.found) == 0 {
 		return append(rows, dim("nothing matches"))
 	}

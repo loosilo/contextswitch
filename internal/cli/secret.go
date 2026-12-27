@@ -401,9 +401,9 @@ func (a *app) storeSecrets(ctx string, store secret.Store, pairs [][2]string) er
 
 func readSecret(prompt string) (string, error) {
 	if term.IsTerminal(int(os.Stdin.Fd())) {
-		fmt.Fprint(os.Stderr, prompt)
+		fmt.Fprint(hiding{os.Stderr}, prompt)
 		b, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(hiding{os.Stderr})
 		if err != nil {
 			return "", err
 		}

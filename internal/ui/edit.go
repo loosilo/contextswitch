@@ -663,7 +663,7 @@ func (m *editor) openPick(key string) {
 		items = append(items, Item{Note: "none"})
 	}
 	m.pickKey, m.mode = key, "pick"
-	m.pick = &picker{items: items, custom: true, secret: m.setting(key).Secret}
+	m.pick = &picker{name: key, items: items, custom: true, secret: m.setting(key).Secret}
 	m.pick.refilter()
 	m.safePick()
 }
@@ -743,7 +743,7 @@ func (m *editor) View() tea.View {
 	}
 	var problems []string
 	if m.problem != "" {
-		for _, line := range strings.Split(ansi.Wrap(m.problem, max(1, w-8), ""), "\n") {
+		for _, line := range strings.Split(ansi.Wrap(plugins.HideInText(m.problem), max(1, w-8), ""), "\n") {
 			problems = append(problems, "    "+m.yellow(line))
 		}
 	}
@@ -778,6 +778,8 @@ func (m *editor) View() tea.View {
 				value = "••••"
 			}
 			shown = name + "=" + value
+		} else {
+			shown = plugins.HideTyped("", shown)
 		}
 		if shown == "" {
 			shown = dim("NAME=value")
@@ -817,7 +819,7 @@ func (m *editor) View() tea.View {
 		start := max(0, m.pick.cursor-4)
 		column := 0
 		for i := start; i < min(start+5, len(m.pick.shown)); i++ {
-			column = max(column, ansi.StringWidth(m.pick.items[m.pick.shown[i]].Value)+2)
+			column = max(column, ansi.StringWidth(plugins.HidePasswords(m.pick.name, m.pick.items[m.pick.shown[i]].Value))+2)
 		}
 		for i := start; i < min(start+5, m.pick.options()); i++ {
 			mark := "  "
@@ -827,7 +829,7 @@ func (m *editor) View() tea.View {
 			value := "use " + m.pick.typed()
 			if i < len(m.pick.shown) {
 				it := m.pick.items[m.pick.shown[i]]
-				value = pad(it.Value, column) + dim(it.Note)
+				value = pad(plugins.HidePasswords(m.pick.name, it.Value), column) + dim(plugins.HideInText(it.Note))
 				if it.Value == "" {
 					value = "none"
 				}
@@ -876,7 +878,7 @@ func (m *editor) View() tea.View {
 	for i := range rows {
 		rows[i] = clip(rows[i], w)
 	}
-	v := tea.NewView(strings.Join(rows, "\n"))
+	v := view(strings.Join(rows, "\n"))
 	v.AltScreen = true
 	return v
 }

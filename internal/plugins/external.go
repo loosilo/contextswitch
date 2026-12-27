@@ -88,7 +88,7 @@ func (e *External) Apply(in *Input, out *Effect) error {
 		default:
 			why = err.Error()
 		}
-		return fmt.Errorf("plugin %s (%s) failed: %s", e.name, e.path, why)
+		return &ForeignError{Before: fmt.Sprintf("plugin %s (%s) failed: ", e.name, e.path), Said: why}
 	}
 	secret := map[[2]string]bool{}
 	from := e.name

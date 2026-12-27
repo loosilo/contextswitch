@@ -95,9 +95,45 @@ reads it.
 
 ## What is hidden
 
-Values from the keychain and values made with them show as `••••••`. Coswitch also masks variables
-named like a secret, such as `API_TOKEN`, and values that refer to them. Use a keychain reference
-for a password inside an address you add by hand.
+Values from the keychain and values made with them show as `••••••`. So do variables named like a
+secret, such as `API_TOKEN`, and values that refer to them.
+
+In any other value, coswitch hides what signs you in and leaves the rest of the address to read, so you
+can share your screen and still see which server you are on:
+
+```
+DATABASE_URL  postgres://app:••••••@db.client-a.example/app
+REPO          https://••••••@git.example/client/app.git
+SIGNED        https://files.example/a.csv?X-Amz-Signature=••••••&x=1
+```
+
+It hides:
+
+- the password of an address, also in a list of addresses such as `GOPROXY`
+- an access token used to sign in, as in `https://TOKEN@git.example`; a plain user name, as in
+  `ssh://git@git.example`, is shown
+- signatures, tokens and passwords in the query, such as `X-Amz-Signature`, `sig`, `access_token` and
+  `api_key`
+- the password in what Bundler takes as `BUNDLE_<HOST>`
+- the path of a chat webhook, when the variable's name says it is one, as `SLACK_WEBHOOK_URL` does.
+  Under any other name the path is shown, because it looks like any other path
+
+A variable named like a secret that holds an address with a sign-in, such as `PIP_TOKEN_URL`, is shown as
+that address with the whole sign-in hidden, user and all: `https://••••••@pypi.example/simple`. It stays
+hidden whole when something after the host could be a key: a known token, a UUID, 16 or more letters and
+digits together, or a piece of 12 or more characters that isn't words. A shorter key is shown there.
+
+Connection strings that aren't addresses, such as `host=db password=…`, are shown as written.
+
+In a password, write `/`, `?` and `#` percent-encoded (`%2F`, `%3F`, `%23`), as programs expect them.
+Written as they are, they can end the address early, and part of the password is then shown.
+
+While you type an address with `://` at a prompt, its password is hidden from the `:` on.
+
+When only a password differs between two values, coswitch says `was the same but for ••••••`. In `--json`
+output the dots are inside the string, so a script sees those two values as equal. Only what is printed changes:
+programs get the value as it is written, and the config file keeps it. A password in an address you add by
+hand is still plain text in that file; `coswitch secret set DATABASE_URL` puts it in the keychain.
 
 [SECURITY.md](../SECURITY.md) lists every file coswitch reads and writes.
 

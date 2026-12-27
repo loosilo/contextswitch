@@ -4,6 +4,17 @@ Every release of coswitch, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The password in an address shows as `••••••` wherever coswitch prints the value, and so do a token before
+  the `@`, signatures and tokens in the query, and the password in `BUNDLE_<HOST>`. The rest of the address
+  is still shown, and programs get the value unchanged.
+- A variable named like a secret that holds an address with a sign-in, such as `PIP_TOKEN_URL`, is no
+  longer hidden whole: the address is shown with the sign-in hidden, user and all, unless something after
+  the host could be a key.
+
 ## [0.3.0] - 2026-12-27
 
 A `.env` file becomes a context with one command, going back takes you back to the folder too, and nothing

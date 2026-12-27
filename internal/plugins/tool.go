@@ -159,7 +159,7 @@ func (t *Tool) Choices(_ *Input, key string) ([]Choice, error) {
 			if t.path == "" {
 				return nil, nil // the tool may not be installed: a value can still be typed
 			}
-			return nil, fmt.Errorf("%s: `%s` failed: %s", t.name, k.choices, firstLine(err))
+			return nil, &ForeignError{Before: fmt.Sprintf("%s: `%s` failed: ", t.name, k.choices), Said: firstLine(err)}
 		}
 		return lines(b), nil
 	}

@@ -118,48 +118,6 @@ func TestHideInTextLeavesACutMaskAsItIs(t *testing.T) {
 	}
 }
 
-// A variable named like a secret is shown as an address only when nothing else in it could be a key.
-func TestShownAddress(t *testing.T) {
-	for _, c := range []struct {
-		name, value, want string
-	}{
-		{"PIP_TOKENONLY_URL", "https://glpat-x7Kd93kfQ2mZ@pypi.example/simple", "https://" + Mask + "@pypi.example/simple"},
-		{"SECRET_DATABASE_URL", "postgres://app:s3cret@db.example/app", "postgres://" + Mask + "@db.example/app"},
-		{"API_TOKEN", "https://ada:s3cret@a.example/", ""},                      // not named an address
-		{"TOKEN_URL", "https://auth.example/oauth/token", ""},                   // signs nobody in
-		{"SECRET_HOOK_URL", "https://ada:s3cret@a.example/x", ""},               // a webhook
-		{"SECRET_URL", "https://ada:s3cret@a.example/x7Kd93kfQ2mZ81hsAbc", ""},  // the path reads as a key
-		{"SECRET_URL", "https://ada:s3cret@a.example/,https://b.example/x", ""}, // a list
-		{"SECRET_URL", "s3cret", ""},                                                              // no address
-		{"SECRET_URL", "https://a.example/?sig=abc", ""},                                          // signs nobody in
-		{"SECRET_URL", "https://ada:s3cret@a.example/?next=https://b.example/", ""},               // two addresses
-		{"SECRET_URL", "prefix https://ada:s3cret@a.example/", ""},                                // more than an address
-		{"PRIVATE_KEY_URL", "https://deploy@git.example/a", "https://" + Mask + "@git.example/a"}, // whoever stands alone is hidden
-		// A second @ can be the rest of a password typed unencoded.
-		{"SECRET_URL", "https://ada:s3@bob/cret@a.example/x", ""},
-		{"SECRET_DATABASE_URL", "postgres://app:s3@cr.et/word@db.example/app", ""},
-		// The user's place can be the token's.
-		{"PIP_TOKEN_URL", "https://x7Kd-93kf-Q2mZ:x-oauth-basic@pypi.example/simple", "https://" + Mask + "@pypi.example/simple"},
-		// What follows the host may be the key: a known token, a UUID, a long or mixed run.
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/feed/glpat-x7Kd93", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/feed/glpat-abcdefghij", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/feed/glpat%2Dx7Kd93", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/feed/3f2b9c1e-8a47-4d6b-9f10-2c5e7a1b4d90", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/QwErTyUiOpAsDfGhJk/feed", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/x7Kd-93kf-Q2mZ", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/a?id=3f2b9c1e-8a47-4d6b-9f10-2c5e7a1b4d90", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/a#glpat-x7Kd93", ""},
-		{"FEED_TOKEN_URL", "https://ada:s3cret@a.example/api/v4/projects/12345/packages/pypi-internal/simple?x=1",
-			"https://" + Mask + "@a.example/api/v4/projects/12345/packages/pypi-internal/simple?x=1"},
-		{"SECRET_URL", "https://ada:s3cret@a.example/x?sig=abc", "https://" + Mask + "@a.example/x?sig=" + Mask},
-	} {
-		got, ok := ShownAddress(c.name, c.value)
-		if got != c.want || ok != (c.want != "") {
-			t.Errorf("ShownAddress(%q, %q) = %q, %v, want %q", c.name, c.value, got, ok, c.want)
-		}
-	}
-}
-
 // A query is read as its parameters: whatever stands before them, inside them or after them.
 func TestHidePasswordsReadsAQueryByItsParameters(t *testing.T) {
 	const m = Mask

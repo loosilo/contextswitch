@@ -206,10 +206,8 @@ func pluginOf(key string) string {
 func (a *app) saysNow(p *plan, key string) string {
 	value := p.settings[key]
 	switch {
-	case strings.HasPrefix(key, "secrets."):
+	case strings.HasPrefix(key, "secrets.") || value != "" && p.sensitive(key):
 		return mask
-	case value != "" && p.sensitive(key):
-		return a.shortValue(p.shown(key))
 	case key == "aws.profile":
 		return joinShown(a.awsShown(value))
 	case value == "":

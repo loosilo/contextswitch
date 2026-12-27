@@ -54,22 +54,10 @@ func partly(shown, whole string) string {
 // setting or variable whose name does, or to a keychain secret. So is a plain value that took a
 // secret's place. The values under secrets: are only the names of items.
 func sensitive(s config.Settings, key string, reg *plugins.Registry) bool {
-	return reg.LooksSecret(key) || reg.TookSecretsPlace(key, s[key]) || refersToSecret(s, key, reg)
-}
-
-func refersToSecret(s config.Settings, key string, reg *plugins.Registry) bool {
-	return refersTo(s, key, reg, func(name string) bool {
-		return strings.HasPrefix(name, "secrets.") || reg.LooksSecret(name) || reg.TookSecretsPlace(name, s[name]) || reg.Leaks(name, s[name])
+	hidden := func(name string) bool { return reg.LooksSecret(name) || reg.TookSecretsPlace(name, s[name]) }
+	return hidden(key) || refersTo(s, key, reg, func(name string) bool {
+		return strings.HasPrefix(name, "secrets.") || hidden(name) || reg.Leaks(name, s[name])
 	})
-}
-
-// partShown is what may be read of a sensitive setting of s whose value is value: a variable that is
-// hidden for its name alone, when it holds an address that signs in.
-func partShown(s config.Settings, key, value string, reg *plugins.Registry) (string, bool) {
-	if !strings.HasPrefix(key, "env.") || reg.TookSecretsPlace(key, s[key]) || refersToSecret(s, key, reg) {
-		return "", false
-	}
-	return plugins.ShownAddress(key, value)
 }
 
 func keychainDerived(s config.Settings, key string, reg *plugins.Registry) bool {
@@ -146,34 +134,20 @@ func (p *plan) shown(key string) string {
 	if value == "" || !p.sensitive(key) {
 		return plugins.HidePasswords(key, value)
 	}
-	if part, ok := partShown(p.raw, key, value, p.reg); ok {
-		return part
-	}
 	return mask
 }
 
-// said is the variable name, which setting from of plan p set to value, as coswitch may show it. A
-// secret one reads as its setting does, when it has that setting's value.
-func (a *app) said(p *plan, name, from, value string, secret bool) string {
-	if !sensitiveVar(name, secret) {
-		return plugins.HidePasswords(name, a.shortValue(value))
+// said is the value of variable name, as coswitch may show it.
+func (a *app) said(name, value string, secret bool) string {
+	if sensitiveVar(name, secret) {
+		return mask
 	}
-	if from == "env."+name && p.settings[from] == value {
-		return a.shortValue(p.shown(from))
-	}
-	return mask
+	return plugins.HidePasswords(name, a.shortValue(value))
 }
 
 // shown is setting key of s as written, as coswitch may show it.
 func (a *app) shown(s config.Settings, key string) string {
-	value := a.logged(s, key)
-	if value != mask {
-		return plugins.HidePasswords(key, value)
-	}
-	if part, ok := partShown(s, key, s[key], a.reg); ok {
-		return part
-	}
-	return mask
+	return plugins.HidePasswords(key, a.logged(s, key))
 }
 
 // logged is setting key of s as history's file records it: a password in an address stays, as the file

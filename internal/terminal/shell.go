@@ -69,13 +69,13 @@ const wrapper = `coswitch() {
 
 const zshHook = `zmodload zsh/datetime 2>/dev/null
 _coswitch_expire() {
-  [[ -n $COSWITCH_EXPIRES ]] && (( EPOCHSECONDS >= COSWITCH_EXPIRES )) && coswitch back --expired
+  [[ -n ${COSWITCH_EXPIRES-} ]] && (( EPOCHSECONDS >= COSWITCH_EXPIRES )) && coswitch back --expired
 }
 autoload -Uz add-zsh-hook && add-zsh-hook precmd _coswitch_expire
 `
 
 const bashHook = `_coswitch_expire() {
-  [ -n "$COSWITCH_EXPIRES" ] && [ "$(date +%s)" -ge "$COSWITCH_EXPIRES" ] && coswitch back --expired
+  [ -n "${COSWITCH_EXPIRES-}" ] && [ "$(date +%s)" -ge "$COSWITCH_EXPIRES" ] && coswitch back --expired
 }
 case ";${PROMPT_COMMAND:-};" in *";_coswitch_expire;"*) ;; *) PROMPT_COMMAND="_coswitch_expire${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;; esac
 `

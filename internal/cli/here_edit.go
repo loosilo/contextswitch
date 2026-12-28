@@ -90,6 +90,17 @@ func (d *editData) Shown(key string, values map[string]string) string {
 	return d.a.shown(values, key)
 }
 
+func (d *editData) Address(key string, values map[string]string) string {
+	if !d.a.sensitive(values, key) {
+		return ""
+	}
+	form, ok := d.a.addressOf(values, key, "${context}")
+	if !ok {
+		return ""
+	}
+	return form.shown
+}
+
 func (d *editData) Choices(key string, values map[string]string) ([]ui.Item, error) {
 	a := d.a
 	if key == "folder" {

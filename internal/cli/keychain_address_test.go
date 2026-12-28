@@ -107,6 +107,14 @@ func TestKeychainAddressShowsInPlanAndSavedViews(t *testing.T) {
 	if got := (&editData{a: w.a}).Shown("env.DATABASE_URL", raw); got != shownFlorist {
 		t.Errorf("form: %q", got)
 	}
+	if got := (&editData{a: w.a}).Address("env.DATABASE_URL", raw); got != shownFlorist {
+		t.Errorf("form, retyping: %q", got)
+	}
+	// A password typed into the file stays all dots where it is retyped.
+	typed := config.Settings{"env.DATABASE_URL": "postgres://app:zz-typed@db.florist.example/shop"}
+	if got := (&editData{a: w.a}).Address("env.DATABASE_URL", typed); got != "" {
+		t.Errorf("form, retyping a typed password: %q", got)
+	}
 	// History keeps what was set for this terminal.
 	w.a.logHistory("set", terminal.Frame{Context: "florist", Set: map[string]string{"env.DATABASE_URL": floristAddress}})
 	history := w.a.historyCmd()

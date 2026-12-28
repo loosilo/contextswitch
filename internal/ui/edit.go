@@ -44,6 +44,9 @@ type EditData interface {
 	Settings() []EditSetting
 	Validate(key, value string, values map[string]string) error
 	Shown(key string, values map[string]string) string
+	// Address is a setting with a secret in it as an address with only that secret as dots, or "" for
+	// one that is shown no part of.
+	Address(key string, values map[string]string) string
 	Suggestion(key, value string, values map[string]string) string
 	Choices(key string, values map[string]string) ([]Item, error)
 	Save(EditDraft) error
@@ -769,12 +772,18 @@ func (m *editor) View() tea.View {
 		name, value, other := m.variableInput()
 		if name != "" || strings.Contains(shown, "=") {
 			stored := m.draft.Values["secrets."+name] != ""
+			address := ""
 			if m.saved && !stored {
 				value = m.shown("env." + name)
+				if m.data != nil {
+					address = m.data.Address("env."+name, m.draft.Values)
+				}
 			}
 			// An @ is not drawn past while it is typed, though an address is plain: it may turn out a password.
 			typedAt := !m.saved && strings.Contains(value, "@")
-			if other != "" || (m.saved || value != "") && (stored || !madeLine(name, value) && (typedAt || holdsSecret(name, value))) {
+			if address != "" {
+				value = address
+			} else if other != "" || (m.saved || value != "") && (stored || !madeLine(name, value) && (typedAt || holdsSecret(name, value))) {
 				value = "••••"
 			} else if at := OpenSignIn(value); at >= 0 && !m.saved && !madeLine(name, value) {
 				value = value[:at] + "••••"

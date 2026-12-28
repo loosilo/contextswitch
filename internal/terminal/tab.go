@@ -83,8 +83,9 @@ const bashTab = `_coswitch_tab() {
   words[${#words[@]}-1]=$cur
   if [[ ${words[1]} == run && ${words[${#words[@]}-2]} == -- ]]; then
     # a command: all of PATH can fit, too many to quote one by one in the loop below, so only one
-    # left alone goes through it
-    IFS=$'\n' read -r -d '' -a COMPREPLY <<< "$(compgen -c -- "$cur" | command sort -u)" || :
+    # left alone goes through it. Asked in a bash of its own: in bash 5, compgen -c finds nothing here
+    # once a quote is open
+    IFS=$'\n' read -r -d '' -a COMPREPLY <<< "$(BASH_ENV= "$BASH" -c 'compgen -c -- "$1"' _ "$cur" | command sort -u)" || :
     (( ${#COMPREPLY[@]} == 1 )) || return 0
   else
     answers=$(command coswitch __complete "${words[@]:1}" 2>/dev/null) || :
@@ -98,7 +99,7 @@ const bashTab = `_coswitch_tab() {
     done <<< "$answers"
   fi
   (( directive & 2 )) && space=
-  [[ $cur == *[=:]* ]] && keep=${cur%"${cur##*[=:]}"}
+  [[ ! $quote && $cur == *[=:]* ]] && keep=${cur%"${cur##*[=:]}"}
   for i in ${!COMPREPLY[@]}; do
     value=${COMPREPLY[i]}
     [[ $quote ]] || printf -v value %q "$value"

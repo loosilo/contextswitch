@@ -93,6 +93,19 @@ func TestTheShellAsksAboutEveryLineTheJudgeHolds(t *testing.T) {
 			commit = append(commit, "git "+verb+" x", "g'i't "+verb)
 		}
 	}
+	// What stands before the command changes nothing, and quoting does not turn a part of it into one.
+	commit = append(commit, `git -C . commit -m x`, `git -c color.ui=false commit -m x`,
+		`git -C a -c b.c=d commit -m x`, `git -c 'user.name=Amy log' commit -m x`,
+		`git -c user.name="a;status b" commit -m x`, `git -C "a status" commit -m x`,
+		`git -C a\ status commit -m x`, `git -C . -c alias.st=commit st`,
+		`git -c core.pager='git commit -m x' log`, `echo 'git -C' ; git commit -m 'x'`,
+		`echo "$(echo "git -C ")"; git commit -m "x"`, `echo "git -c \"" && git commit -m x`,
+		`git -C . status && git -C . commit -m x`, `git -C "$(git commit -m x)" status`,
+		`git -C . status; git commit -m x`, `git -c "a.b=c" ci -m x`)
+	// Where the words cannot be told apart for certain, the line is asked about.
+	commit = append(commit, `git -C $dir status`, `git -C "$@" status`, `git -C {a,commit} status`,
+		`git -C a* status`, `git -C $'a' status`, `git -C "a status`, `git -C status`+" `x`",
+		`git -C . $(echo commit)`, `git -c a.b=c "$verb"`)
 	for _, shell := range []string{"zsh", "bash"} {
 		for i, yes := range asked(t, shell, commit) {
 			if !yes {
@@ -123,6 +136,25 @@ func TestTheShellDoesNotAskAboutALineThatOnlyReads(t *testing.T) {
 		`git log --oneline | grep fix`,
 		`git remote -v`,
 		`git rev-parse HEAD`,
+		`git -C . status --short`,
+		`git -c color.ui=false status --short`,
+		`git -C . -c color.ui=false status`,
+		`git -c color.ui=false -C ../other log -1`,
+		`git -c a.b=1 -c c.d=2 diff`,
+		`git -C a -C b rev-parse HEAD`,
+		`git -C . --no-pager log -3`,
+		`git --no-pager -c core.quotepath=off status`,
+		`git -C "my repo" status`,
+		`git -C 'my repo' status`,
+		`git -C my\ repo status`,
+		`git -C "$PWD" status`,
+		`git -C "${repo}/sub" status`,
+		`git -c user.name="Jane Doe" log`,
+		`git -c core.pager='less -R' log`,
+		`git -C ~/github/site status && git -C ~/git/tool status`,
+		"git\t-C .\tstatus",
+		`git log --grep 'fix it' && git -C . status`,
+		`/usr/bin/git -C . status`,
 	}
 	for verb := range gitOwn {
 		if !commits[verb] {

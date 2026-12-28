@@ -31,6 +31,15 @@ stdout '== edited\n(.*\n)*.*DATABASE_URL .*context now says postgres://app:•�
 stdout '== trick\n(.*\n)*.*DATABASE_URL +••••••\s+should be postgres://app:••••••@db\.florist\.example/shop'
 ! stdout 'zz-|other\.example'
 
+# A key in the path or the query of your own address is not quoted, long or short: not at the switch and
+# not when it comes back.
+terminal zsh keys.sh
+stdout '^== use\n(.*\n)*?  NOTIFY +https://new\.chat\.example/services/••••••\s+changed$'
+stdout '^== off\n(.*\n)*?  NOTIFY +••••••'
+stdout '^== off\n(.*\n)*?  SITE +••••••'
+stdout '^== off\n(.*\n)*?  ALERTS +••••••'
+! stdout 'zz'
+
 -- replaced.sh --
 export PRINTER_TRAY=9 PRINTER_SIDE=left MAIL_TOKEN=zz-old
 export SHOP_DB=postgres://app:zz-old@old.example/shop
@@ -56,6 +65,12 @@ echo '== trick'; coswitch
 coswitch use florist >/dev/null 2>&1
 sed -i.bak 's/db.florist.example/db.new.example/' "$HOME/.config/coswitch/config.yaml"
 echo '== edited'; coswitch
+-- keys.sh --
+export NOTIFY=https://chat.example/services/T0/B0/zzKEY0123456789abcd
+export SITE='https://site.example/cb?code=zzcode123456789012'
+export ALERTS=https://chat.example/services/T0/B0/zzshort9
+echo '== use'; coswitch use chat
+echo '== off'; coswitch off
 -- home/.config/coswitch/config.yaml --
 contexts:
   florist:
@@ -68,3 +83,9 @@ contexts:
       SHOP_DB: postgres://app@localhost/museum
       CHECKOUT: none
       MAIL_TOKEN: zz-new
+  chat:
+    env:
+      HOOK_KEY: zz-hook
+      NOTIFY: https://new.chat.example/services/${env.HOOK_KEY}
+      SITE: https://new.site.example/cb?code=${env.HOOK_KEY}
+      ALERTS: https://new.chat.example/services/${env.HOOK_KEY}

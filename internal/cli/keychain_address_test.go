@@ -47,8 +47,18 @@ func TestKeychainAddressShowsOnlyItsPublicParts(t *testing.T) {
 			{"DATABASE_URL", "prefix " + floristAddress, mask},
 			{"DATABASE_URL", "host=db.florist.example password=${DB_PASS}", mask},
 			{"DATABASE_PASSWORD", floristAddress, mask},
+			// A password typed beside the reference, with the signs that end one, cannot be told from the rest.
+			{"DATABASE_URL", "https://app:12/zz-typed@site.example/a?t=${env.T_TOKEN}", mask},
+			{"DATABASE_URL", "https://app:${env.CRED}@site.example/a?t=${env.T_TOKEN}", mask},
+			{"DATABASE_URL", "https://app:ordinary@site.example/a?to=orin@fake.example&t=${env.T_TOKEN}", mask},
+			// Nor is a key that was typed where nothing hides it.
+			{"DATABASE_URL", "https://site.example/hook/zzkey0123456789abcd?t=${env.T_TOKEN}", mask},
+			{"DATABASE_URL", "https://site.example/cb?code=zzcode0123456789ab&t=${env.T_TOKEN}", mask},
+			{"DATABASE_URL", "https://site.example/a?api_key=zzkey0123456789abcd&t=${env.T_TOKEN}", "https://site.example/a?api_key=" + mask + "&t=" + mask},
 		} {
 			ctx.Settings["env.PASS_PART"] = "${DB_PASS}"
+			ctx.Settings["env.T_TOKEN"] = "${DB_PASS}"
+			ctx.Settings["env.CRED"] = "zz-cred@fake/zz-rest"
 			ctx.Settings["env.ADDRESS"] = floristAddress
 			ctx.Settings["env."+tc.name] = tc.value
 			w.env["OTHER_TOKEN"] = "zz-other-token"
@@ -141,6 +151,23 @@ func TestMissingPasswordReferenceSaysWhereToStoreIt(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) || tc.name == "ordinary" && strings.Contains(err.Error(), "secret set") {
 			t.Errorf("%s: %v, want %s", tc.name, err, tc.want)
 		}
+	}
+}
+
+// The command to run stores it for the context the setting was taken from.
+func TestMissingPasswordOfATakenLaneNamesItsContext(t *testing.T) {
+	w := newHereWorld(t)
+	w.reconfigure(`contexts:
+  plain:
+    env: {APP: none}
+  lender:
+    env: {DATABASE_URL: "postgres://app:${DB_PASS}@db.florist.example/shop"}
+`)
+	lender := w.a.cfg.Contexts["lender"].Settings
+	frame := terminal.Frame{Context: "plain"}.WithLane(terminal.Variables, lender, w.a.savedSettings("plain"), "lender")
+	_, err := w.a.planHere(frame)
+	if err == nil || !strings.Contains(err.Error(), "`coswitch secret set DB_PASS -c lender`") {
+		t.Errorf("got %v, want the command for lender", err)
 	}
 }
 

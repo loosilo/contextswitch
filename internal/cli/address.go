@@ -23,6 +23,7 @@ var addressStart = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 type address struct {
 	shown string         // as it may be printed
 	fits  *regexp.Regexp // the values the setting can be filled in to
+	usual bool           // every secret of the setting stands where any address keeps one
 }
 
 // addressOf is setting key of s as an address with its secrets hidden. It says no for a setting whose
@@ -54,10 +55,14 @@ func (a *app) addressOf(s config.Settings, key, context string) (address, bool) 
 		return address{}, false
 	}
 	value := filled[key]
-	if !addressStart.MatchString(value) || strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || r == '|' }) {
+	if !readsOneWay(value) || strings.Contains(value, "|") {
 		return address{}, false
 	}
 	shown := plugins.HidePasswords(key, value)
+	if plugins.ValueLooksSecret(shown) { // typed into the setting, where nothing hides it
+		return address{}, false
+	}
+	usual := !strings.Contains(shown, secretMark)
 	// What HidePasswords left of the marks has to be a whole part of the address.
 	edge := func(r rune, size int) bool { return size == 0 || strings.ContainsRune("/:@?=&#;", r) }
 	for i := range len(shown) {
@@ -72,6 +77,7 @@ func (a *app) addressOf(s config.Settings, key, context string) (address, bool) 
 	return address{
 		shown: strings.ReplaceAll(shown, secretMark, mask),
 		fits:  regexp.MustCompile(`(?s)^` + strings.Join(parts, `.*`) + `$`),
+		usual: usual,
 	}, true
 }
 
@@ -103,13 +109,19 @@ func (a *app) valueAddress(name, value string) (string, bool) {
 	case isNow && now.fits.MatchString(value):
 		return now.shown, true
 	}
-	// Theirs, from before the first switch: shown as any address typed into a terminal is, but only
-	// where nothing in it can be read two ways.
+	// Theirs, from before the first switch: nothing says which part of it is secret. It is shown as any
+	// address typed into a terminal is, but only where the setting keeps its own secrets where any address
+	// does, nothing in it can be read two ways and nothing left to read looks like a key.
 	theirs, ok := had.BaseLookup(a.lookup)(name)
-	if ok && theirs == value && (wasOld || isNow) && readsOneWay(value) {
-		return plugins.HidePasswords(name, value), true
+	usual := (wasOld || isNow) && (!wasOld || old.usual) && (!isNow || now.usual)
+	if !ok || theirs != value || !usual || !readsOneWay(value) {
+		return "", false
 	}
-	return "", false
+	shown := plugins.HidePasswords(name, value)
+	if plugins.ValueLooksSecret(shown) {
+		return "", false
+	}
+	return shown, true
 }
 
 // readsOneWay says whether value is an address whose password, if it has one, cannot be taken for

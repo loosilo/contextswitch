@@ -24,6 +24,18 @@ stdout '^! This folder belongs to bikehire, but this terminal has no context\.$'
 terminal zsh quiet.sh
 ! stdout '^!'
 
+# run names the other context and the actual working folder on stderr.
+terminal zsh run.sh
+stdout '^exit 7$'
+stdout '^exit 0$'
+cmp museum.out museum.cwd
+cmp bikehire.out bikehire.cwd
+cmp inbox.out inbox.cwd
+cmp recipes.out museum.cwd
+stdout '^! This folder belongs to museum\. Running in ~/work/museum with bikehire settings\.$'
+stdout -count=1 '^!'
+! exec test -s quiet.err
+
 -- wen.sh --
 set -e
 coswitch use museum >/dev/null 2>&1
@@ -61,6 +73,25 @@ coswitch use recipes
 coswitch back
 cd ~/work/bike-hire
 coswitch off
+
+-- run.sh --
+set -e
+cd ~/work/museum
+pwd > "$WORK/museum.cwd"
+coswitch run bikehire -- sh -c 'pwd; exit 7' > "$WORK/museum.out" 2> "$WORK/museum.err" || echo "exit $?"
+coswitch run bikehire -- pwd > "$WORK/success.out" 2> "$WORK/success.err"
+echo "exit $?"
+cmp "$WORK/museum.out" "$WORK/success.out"
+cmp "$WORK/museum.err" "$WORK/success.err"
+coswitch run recipes -- pwd > "$WORK/recipes.out" 2> "$WORK/quiet.err"
+cd ~/work/bike-hire
+pwd > "$WORK/bikehire.cwd"
+coswitch run bikehire -- pwd > "$WORK/bikehire.out" 2>> "$WORK/quiet.err"
+cd ~/work/inbox
+pwd > "$WORK/inbox.cwd"
+coswitch run bikehire -- pwd > "$WORK/inbox.out" 2>> "$WORK/quiet.err"
+test "$(wc -l < "$WORK/museum.err")" -eq 1 || { cat "$WORK/museum.err" >&2; exit 1; }
+cat "$WORK/museum.err"
 
 -- home/work/inbox/.keep --
 -- home/work/bike-hire/.keep --

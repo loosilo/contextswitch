@@ -28,8 +28,8 @@ $ echo $?
 3
 ```
 
-The 3 is what `backup.sh` ended with: `run` passes on the exit code of your command. It starts in the folder
-you're in, not in the context's.
+The 3 is the exit code from `backup.sh`. `run` starts the command in your current folder. If the context has
+a folder and your current folder belongs to another context, `run` names the working folder on stderr.
 
 `coswitch use` is for the terminal you type in. In a script it stops, with `this terminal has not loaded
 coswitch's shell function`: use `run` there.

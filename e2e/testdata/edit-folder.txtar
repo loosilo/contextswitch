@@ -1,0 +1,16 @@
+# An edit can name a folder that will be made later.
+terminal zsh edit.sh
+stdout '^Saved '
+stdout '^! bikehire: folder ~/work/bikehire does not exist\.$'
+! stdout '! museum:'
+cmp home/.config/coswitch/config.yaml after.yaml
+
+-- edit.sh --
+EDITOR='cp after.yaml' coswitch edit --yes
+-- home/.config/coswitch/config.yaml --
+contexts: {}
+-- home/work/museum/.keep --
+-- after.yaml --
+contexts:
+  bikehire: {folder: ~/work/bikehire}
+  museum: {folder: ~/work/museum}

@@ -150,6 +150,18 @@ func (a *app) leftoverLine(left []leftover, context string, most int) string {
 // elsewhere says whose folder dir is, when it is not the terminal's context's, "" when it is, or
 // nobody's. Folders are told apart as hold tells them.
 func (a *app) elsewhere(dir, context string) string {
+	folder := a.otherContextFolder(dir, context)
+	if folder == "" {
+		return ""
+	}
+	is := "is on " + context
+	if context == "" {
+		is = "has no context"
+	}
+	return fmt.Sprintf("%s, but this terminal %s.", folder, is)
+}
+
+func (a *app) otherContextFolder(dir, context string) string {
 	if dir == "" {
 		return ""
 	}
@@ -157,11 +169,7 @@ func (a *app) elsewhere(dir, context string) string {
 	if len(owners) == 0 || slices.Contains(owners, context) {
 		return ""
 	}
-	is := "is on " + context
-	if context == "" {
-		is = "has no context"
-	}
-	return fmt.Sprintf("This folder belongs to %s, but this terminal %s.", joined(atMost(owners, 4)), is)
+	return "This folder belongs to " + joined(atMost(owners, 4))
 }
 
 // endsIn is the folder a switch to plan p leaves the terminal in, "" when it cannot be read.

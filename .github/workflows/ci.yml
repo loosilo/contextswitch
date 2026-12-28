@@ -83,10 +83,11 @@ jobs:
           bash .github/scripts/retry sudo apt-get -o APT::Update::Error-Mode=any update
           bash .github/scripts/retry sudo apt-get install -y shellcheck zsh
       - run: shellcheck install.sh
-      # The installer is also tried with the program, and the program with the installer, of 0.2.1.
+      # The installer is also tried with the program, and the program with the installer, of 0.2.1, and an
+      # update from 0.3.1.
       - &fetch-release
-        name: Fetch v0.2.1 for compatibility tests
-        run: bash .github/scripts/retry git fetch --no-tags --depth=1 origin tag v0.2.1
+        name: Fetch released versions for compatibility tests
+        run: bash .github/scripts/retry git fetch --no-tags --depth=1 origin tag v0.2.1 tag v0.3.1
       - &download-modules
         name: Download Go modules
         run: |
@@ -219,7 +220,7 @@ jobs:
       - *fetch-release
       - run: python3 tests/install_test.py
       - run: go vet ./...
-      # The installer's tests take seven of the job's minutes, and these still end before it does, with the name
+      # The installer's tests take up to eight of the job's minutes, and these still end before it does, with the name
       # of the test they stopped in. The limit on processes keeps a test that starts more and more from taking the
       # machine, and the log with it.
       - run: ulimit -u 1000 && go test -v -timeout 5m ./...

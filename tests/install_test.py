@@ -983,7 +983,12 @@ exec "$FIXTURE_CURL" "$@"
                 self.assertEqual(self.contents(), before)
                 self.assertEqual(os.readlink(link), str(chosen))
                 self.assert_works(t, "v0.3.0")
-                self.assertIn("Switched to mine", t.run("coswitch use mine"))
+                # An update asks once whether to hold commits, and Enter is no.
+                t.type("coswitch use mine")
+                self.assertIn("Switched to mine", t.expect(r"\[y/N\] $"))
+                t.type("")
+                t.expect("not asked again")
+                t.wait_prompt()
                 # Told how to have the name in the prompt, and the command it was told works.
                 self.assertIn(CAN_SHOW_THE_NAME, t.text())
                 t.type("coswitch init --prompt")
@@ -993,6 +998,7 @@ exec "$FIXTURE_CURL" "$@"
                 named = self.terminal(shell, new_window=True)
                 named.run("coswitch use mine")
                 self.assertIn("[mine] ", named.run("echo $API"), named.text())
+                self.assertNotIn("[y/N]", named.text())
 
 
 if __name__ == "__main__":

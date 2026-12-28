@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -106,6 +107,60 @@ func TestTheQuestionAfterAnUpdate(t *testing.T) {
 	}
 }
 
+// elsewhere answers the question after somebody has done something in another terminal.
+type elsewhere struct {
+	does   func()
+	answer io.Reader
+}
+
+func (e *elsewhere) Read(p []byte) (int, error) {
+	if e.does != nil {
+		e.does()
+		e.does = nil
+	}
+	return e.answer.Read(p)
+}
+
+func TestAChoiceMadeInAnotherTerminalWins(t *testing.T) {
+	for _, c := range []struct {
+		name, kept string
+		does       func(*app) error
+	}{
+		{"hold off", "off\n", (*app).holdOff},
+		{"hold on", "all\n", func(a *app) error { return a.holdTurnOn(holdAll) }},
+	} {
+		for _, answer := range []string{"y\n", "n\n"} {
+			t.Run(c.name+", then "+strings.TrimSpace(answer), func(t *testing.T) {
+				a, out, _ := commandApp(t)
+				a.world.StateDir = t.TempDir()
+				a.askAboutHold(&elsewhere{answer: strings.NewReader(answer), does: func() {
+					if err := c.does(a); err != nil {
+						t.Error(err)
+					}
+				}})
+				if got := contents(t, a.holdMarker()); got != c.kept {
+					t.Errorf("kept %q\n%s", got, out)
+				}
+				if strings.Contains(out.String(), "On for commits.") || strings.Contains(out.String(), "Left off,") {
+					t.Errorf("says the answer counted:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+// While the question waits, nothing is held, in the shell or in coswitch.
+func TestNothingIsHeldWhileTheQuestionWaits(t *testing.T) {
+	a, _, _ := commandApp(t)
+	a.world.StateDir = t.TempDir()
+	a.askAboutHold(&elsewhere{answer: strings.NewReader("n\n"), does: func() {
+		first, _, _ := strings.Cut(contents(t, a.holdMarker()), "\n")
+		if first != holdNothing || a.holdMode() != holdNothing {
+			t.Errorf("the file says %q, coswitch reads %q", first, a.holdMode())
+		}
+	}})
+}
+
 func TestTheQuestionIsOnlyForSomebodyTypingToCoswitch(t *testing.T) {
 	nothing := func(*testing.T, *app) {}
 	for _, c := range []struct {
@@ -129,6 +184,8 @@ func TestTheQuestionIsOnlyForSomebodyTypingToCoswitch(t *testing.T) {
 			putFile(t, a.cfg.Path, "contexts: {}\n")
 			a.cfg = nil
 		}, false},
+		{"the version", []string{"--version"}, nothing, false},
+		{"the version, short", []string{"-v"}, nothing, false},
 		{"already chosen", []string{"use"}, func(t *testing.T, a *app) { putFile(t, a.holdMarker(), "off\n") }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {

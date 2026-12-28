@@ -58,9 +58,13 @@ _coswitch_hold_zsh_open() {
 }
 
 # Typed at the prompt, alone on its line: not by a script, a function, a startup file or a longer line.
+# The words are those coswitch was given.
 _coswitch_hold_typed() {
-  [[ ${ZSH_EVAL_CONTEXT-} == toplevel:shfunc:shfunc && -n ${history[$HISTCMD]-} &&
-     ${history[$HISTCMD]-} != *[\;\&\|$'\n']* ]]
+  [[ ${ZSH_EVAL_CONTEXT-} == toplevel:shfunc:shfunc ]] || return 1
+  local line=${history[$HISTCMD]-} word
+  word=${line#"${line%%[![:space:]]*}"}
+  word=${word%%[[:space:]]*}
+  _coswitch_hold_asked "$line" "${aliases[${word:-_}]-}" "$@"
 }
 
 # Whether the line in the editor is to be held, and the question if it is. It says no by setting
@@ -92,12 +96,15 @@ _coswitch_hold_zsh_check() {
   local opened=${aliases[${lead:-_}]-}
   if [[ $_coswitch_hold_where != wrong ]]; then
     # Route explicit directory changes to the judge even when we are in the right place.
-    case "${opened:+$opened }$first" in
+    local _coswitch_hold_bare
+    _coswitch_hold_plain "${opened:+$opened }$first"
+    case $_coswitch_hold_bare in
       ((cd|pushd)[[:space:]]*('&&'|';')*|(git|/bin/git|/usr/bin/git)[[:space:]]*-C[[:space:]]*) moves=1 ;;
     esac
+    _coswitch_hold_plain "$_coswitch_hold_line $opened"
     if [[ -z $moves ]] &&
        [[ $_coswitch_hold_mode == commits || $_coswitch_hold_where == right || $_coswitch_hold_known != true ||
-          "$_coswitch_hold_line $opened" != (*git*|*commit*) ]]; then
+          $_coswitch_hold_bare != (*git*|*commit*) ]]; then
       return 0
     fi
   fi

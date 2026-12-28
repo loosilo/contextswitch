@@ -21,6 +21,9 @@ line](troubleshooting.md#the-installer-says-nothing-installed-or-stops).
 release](https://github.com/loosilo/contextswitch/releases/latest), another copy comes first on your `PATH`, and
 `coswitch doctor` shows where it is.
 
+An update does not switch [hold](everyday.md#hold) on. coswitch asks you once whether it should, and a
+`coswitch hold off` of yours stays.
+
 [What's new](../CHANGELOG.md) in each version. To have the name in your prompt, which older versions didn't
 offer, see [In your prompt](everyday.md#in-your-prompt).
 

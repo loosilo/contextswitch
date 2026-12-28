@@ -32,16 +32,71 @@ _coswitch_hold_enabled() {
   [[ $_coswitch_hold_mode != off ]]
 }
 
-# With only commits held, most lines need no asking: those that name no git, and one git command that
-# commits nothing. $1 is the line, its aliases opened up.
+# A line without its quoting, so that g'i't is seen for the git it is. It is only looked at, never run.
+_coswitch_hold_plain() {
+  local b='\' q="'" d='"' s='$' nl=$'\n'
+  _coswitch_hold_bare=${1//"$b$nl"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$s$q"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$s$d"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$q"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$d"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$b"/}
+}
+
+# Whether the line somebody typed is the coswitch command that is running. A hook of the prompt or a file
+# that calls coswitch while their line runs is somebody else, and asks them nothing. $1 is the line, $2 what
+# its first word is an alias for, then the words coswitch was given.
+_coswitch_hold_asked() {
+  local line=$1 alias_is=$2 _coswitch_hold_bare
+  shift 2
+  [[ -n $line && $line != *[\;\&\|$'\n']* ]] || return 1
+  line=${line#"${line%%[![:space:]]*}"}
+  [[ -z $alias_is ]] || line="$alias_is ${line#"${line%%[[:space:]]*}"}"
+  _coswitch_hold_plain "$line"
+  line=$_coswitch_hold_bare
+  [[ ${line%%[[:space:]]*} == coswitch ]] || return 1
+  line=${line#coswitch}
+  line=${line#"${line%%[![:space:]]*}"}
+  if (( $# == 0 )); then [[ -z $line ]]; else [[ ${line%%[[:space:]]*} == "$1" ]]; fi
+}
+
+# With only commits held, most lines need no asking: those that name no git, and those where every git is a
+# command of its own with a word of git's that commits nothing. $1 is the line, its aliases opened up. A line
+# this cannot be sure of is asked about.
 _coswitch_hold_may_commit() {
-  case $1 in *git*) ;; *) return 1 ;; esac
-  case $1 in
-    *';'* | *'&'* | *'|'* | *'('* | *'`'* | *$'\n'*) ;;
-    'git status' | 'git status '* | 'git diff' | 'git diff '* | 'git log' | 'git log '* | 'git show' | \
-      'git show '* | 'git add '* | 'git push' | 'git push '* | 'git fetch' | 'git fetch '* | 'git branch' | \
-      'git branch '* | 'git checkout '* | 'git switch '* | 'git blame '*) return 1 ;;
-  esac
+  local _coswitch_hold_bare rest part word nl=$'\n' tab=$'\t'
+  # Bash takes seconds to part a line of some thousand characters: the judge reads those.
+  (( ${#1} <= 1000 )) || return 0
+  _coswitch_hold_plain "$1"
+  case $_coswitch_hold_bare in *git*) ;; *) return 1 ;; esac
+  # &> and >& send output somewhere and part no commands.
+  rest=${_coswitch_hold_bare//'&>'/>}
+  rest=${rest//'>&'/>}
+  rest=${rest//"$tab"/ }
+  rest=${rest//[\;\&\|\(\)\{\}\`]/$nl}$nl
+  while [[ -n $rest ]]; do
+    part=${rest%%"$nl"*}
+    rest=${rest#*"$nl"}
+    case " $part " in *[\ /]git[\ \<\>]*) ;; *) continue ;; esac
+    part=${part#"${part%%[! ]*}"}
+    word=${part%%[\ \<\>]*}
+    case $word in git | */git) ;; *) return 0 ;; esac
+    part=${part#"$word"}
+    part=${part#"${part%%[! ]*}"}
+    case $part in '--no-pager '* | '-P '*) part=${part#* }; part=${part#"${part%%[! ]*}"} ;; esac
+    [[ -n $part ]] || continue
+    # A second git is one this command runs or names: coswitch can tell which.
+    case " $part " in *[\ /]git[\ \<\>]*) return 0 ;; esac
+    word=${part%%[\ \<\>]*}
+    case ' add apply archive bisect blame branch bundle checkout clean clone config describe diff fetch
+      format-patch gc grep init log ls-files ls-remote ls-tree merge-base mv notes push range-diff reflog
+      remote reset restore rev-list rev-parse rm shortlog show show-ref sparse-checkout stash status
+      submodule switch worktree cherry fsck maintenance name-rev prune var help version lfs ' in
+      *[[:space:]]"$word"[[:space:]]*) [[ -n $word ]] || return 0 ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 _coswitch_hold_locate() {
@@ -106,7 +161,9 @@ _coswitch_hold_unchecked() {
     'coswitch-hold-1 unchecked') ;;
     *)
       [[ -n ${_coswitch_hold_late-} && $_coswitch_hold_where == wrong ]] || return 1
-      case " ${1//[;&|()]/ } " in
+      local _coswitch_hold_bare
+      _coswitch_hold_plain "$1"
+      case " ${_coswitch_hold_bare//[\;\&\|\(\)]/ } " in
         *[\ /]'git commit '* | *[\ /]'git -'[cC]' '*' commit '*) ;;
         *) return 1 ;;
       esac

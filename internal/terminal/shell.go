@@ -69,8 +69,8 @@ const wrapper = `coswitch() {
     esac
   fi
   # An update brings hold switched off. Somebody typing to coswitch is asked once whether to turn it on.
-  if [ $__cs_rc = 0 ] && [ -n "${_coswitch_hold_loaded-}" ] && [ -t 0 ] && [ -t 1 ] &&
-    [ ! -e "${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled" ] && _coswitch_hold_typed; then
+  if [ $__cs_rc = 0 ] && [ -n "${_coswitch_hold_loaded-}" ] && [ -t 0 ] && [ -t 1 ] && [ -t 2 ] &&
+    [ ! -e "${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled" ] && _coswitch_hold_typed "$@"; then
     COSWITCH_HOLD_SHELL=1 command coswitch hold offer "$@"
   fi
   [ -n "$__cs_trace" ] && set -x

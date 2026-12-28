@@ -41,9 +41,12 @@ run it as it is, or esc or ctrl-c to leave it unrun.
   coswitch hold on        commits, and deploys and scripts too
   coswitch hold off       nothing waits, also after an update or a new install
 
+An update never turns it on: coswitch asks once, the next time you type a
+command such as coswitch use in a new terminal, and Enter means no.
+
 It works in interactive zsh and Bash. Bash does not catch a commit made by
 ` + "`cd other && git commit` or `git -C other commit`" + `.`,
-		Example: "  coswitch hold\n  coswitch hold off",
+		Example: "  coswitch hold",
 		Args:    cobra.NoArgs,
 		RunE:    func(_ *cobra.Command, _ []string) error { return a.holdStatus() },
 	}
@@ -126,8 +129,8 @@ It works in interactive zsh and Bash. Bash does not catch a commit made by
 	return cmd
 }
 
-// What hold waits for is one word in a file. No file is nobody having chosen, so nothing waits. An
-// empty one is what `hold on` wrote before there was a choice.
+// What hold waits for is the word on a file's first line. No file is nobody having chosen, so nothing
+// waits. An empty one is what `hold on` wrote before there was a choice.
 const (
 	holdNothing = "off"
 	holdCommits = "commits"
@@ -146,7 +149,8 @@ func (a *app) holdMode() string {
 	if err != nil {
 		return holdNothing
 	}
-	switch word := strings.TrimSpace(string(b)); word {
+	word, _, _ := strings.Cut(string(b), "\n")
+	switch word = strings.TrimSpace(word); word {
 	case holdNothing, holdCommits:
 		return word
 	}
@@ -162,10 +166,35 @@ func (a *app) holdReady() bool {
 }
 
 func (a *app) keepHold(mode string) error {
+	defer a.lockHold()()
+	return a.writeHold(mode)
+}
+
+func (a *app) writeHold(mode string) error {
 	if err := safefile.Write(a.holdMarker(), []byte(mode+"\n"), 0600); err != nil {
 		return fmt.Errorf("keep what hold waits for: %w", err)
 	}
 	return nil
+}
+
+// lockHold makes a change of the choice, and the read before it, one step among terminals. Where the
+// file cannot be locked the choice is still kept: hold off has to work everywhere.
+func (a *app) lockHold() (unlock func()) {
+	lock, err := os.OpenFile(a.holdMarker()+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return func() {}
+	}
+	_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	return func() { lock.Close() } // which unlocks it
+}
+
+// answerHold keeps the answer to the question, unless something was chosen while it waited.
+func (a *app) answerHold(question, mode string) (kept bool, err error) {
+	defer a.lockHold()()
+	if b, err := os.ReadFile(a.holdMarker()); err != nil || string(b) != question {
+		return false, nil
+	}
+	return true, a.writeHold(mode)
 }
 
 // holdTurnOn is `hold on` and `hold commits`.
@@ -388,7 +417,9 @@ func (a *app) asksAboutHold(args []string) bool {
 		a.holdMode() != "" || plugins.CannotSwitch() != nil {
 		return false
 	}
-	if slices.ContainsFunc(args, func(arg string) bool { return arg == "--json" || arg == "--help" || arg == "-h" }) {
+	if slices.ContainsFunc(args, func(arg string) bool {
+		return slices.Contains([]string{"--json", "--help", "-h", "--version", "-v"}, arg)
+	}) {
 		return false
 	}
 	cmd, _, err := a.commands().Find(args)
@@ -414,7 +445,7 @@ func waiting(in *os.File) bool {
 }
 
 // askAboutHold asks the one question after an update. The answer no is kept before the question, so
-// that a closed window or ctrl-c never brings it back.
+// that a closed window or ctrl-c never brings it back. The line under it says whose question is open.
 func (a *app) askAboutHold(in io.Reader) {
 	marker := a.holdMarker()
 	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
@@ -424,7 +455,8 @@ func (a *app) askAboutHold(in io.Reader) {
 	if err != nil {
 		return // somebody else is asking, or it cannot be kept and would be asked every time
 	}
-	_, err = file.WriteString(holdNothing + "\n")
+	question := fmt.Sprintf("%s\nasked by %d\n", holdNothing, os.Getpid())
+	_, err = file.WriteString(question)
 	if closed := file.Close(); err != nil || closed != nil {
 		_ = os.Remove(marker) // half a word would read as everything held
 		return
@@ -433,20 +465,25 @@ func (a *app) askAboutHold(in io.Reader) {
 	a.say("coswitch can now ask before a commit goes out with another context's email.")
 	fmt.Fprint(a.stderr, "Turn that on? [y/N] ")
 	line, _ := bufio.NewReader(in).ReadString('\n') // no answer is no
-	if answer := strings.ToLower(strings.TrimSpace(line)); answer != "y" && answer != "yes" {
-		if !strings.HasSuffix(line, "\n") {
-			fmt.Fprintln(a.stderr)
+	if !strings.HasSuffix(line, "\n") {
+		fmt.Fprintln(a.stderr)
+	}
+	mode := holdNothing
+	if answer := strings.ToLower(strings.TrimSpace(line)); answer == "y" || answer == "yes" {
+		mode = holdCommits
+		if err := a.writeHoldPlaces(); err != nil {
+			a.say("coswitch: " + err.Error())
+			return
 		}
+	}
+	switch kept, err := a.answerHold(question, mode); {
+	case err != nil:
+		a.say("coswitch: " + err.Error())
+	case !kept:
+		a.say("Hold was changed while this question waited, so the answer changes nothing. coswitch hold says what waits.")
+	case mode == holdCommits:
+		a.say("On for commits. coswitch hold off stops it; coswitch hold on adds deploys and scripts.")
+	default:
 		a.say("Left off, and not asked again. To turn it on later: coswitch hold commits")
-		return
 	}
-	if err := a.writeHoldPlaces(); err != nil {
-		a.say("coswitch: " + err.Error())
-		return
-	}
-	if err := a.keepHold(holdCommits); err != nil {
-		a.say("coswitch: " + err.Error())
-		return
-	}
-	a.say("On for commits. coswitch hold off stops it; coswitch hold on adds deploys and scripts.")
 }

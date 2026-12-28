@@ -89,6 +89,7 @@ func (h holdTerminal) env() []string {
 	return []string{
 		"HOME=" + h.home, "ZDOTDIR=" + h.home, "SHELL=" + h.shell, "TERM=xterm-256color",
 		"NO_COLOR=1", "LANG=en_US.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "BASH_SILENCE_DEPRECATION_WARNING=1",
+		"GIT_PAGER=cat",          // a pager still open reads the first keys typed for the next command
 		"skip_global_compinit=1", // as sandbox.sh: Ubuntu's compinit can stop a new zsh at a question
 		"PATH=" + filepath.Join(h.home, "bin") + ":" + filepath.Join(h.home, "sidequest") + ":/usr/local/bin:/usr/bin:/bin",
 	}

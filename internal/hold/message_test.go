@@ -120,12 +120,14 @@ func TestMessageKeepsTheCommandWhole(t *testing.T) {
 	}
 }
 
-// With commits alone, one line says both how to stop and how to have more held, in 80 columns. Narrower,
-// it wraps between its words and neither command is cut.
-func TestMessageSaysInOneLineHowToStopAndHowToHoldMore(t *testing.T) {
+// With commits alone, the question ends by saying how to stop and how to have more held. In 80 columns the
+// second command stands on a line of its own; narrower, it wraps between its words and neither is cut.
+func TestMessageSaysHowToStopAndHowToHoldMore(t *testing.T) {
 	m := Message{Names: []string{"a"}, Title: "X would be:", Now: "x", First: true, CommitsOnly: true}
-	const line = "\n  coswitch hold off ends it for good; deploys and scripts too: coswitch hold on\n"
-	for _, width := range []int{80, 100} {
+	for width, line := range map[int]string{
+		80:  "\n  To stop this for good: coswitch hold off. To hold deploys and scripts too:\n  coswitch hold on.\n",
+		100: "\n  To stop this for good: coswitch hold off. To hold deploys and scripts too: coswitch hold on.\n",
+	} {
 		if got := m.Text(width, false); !strings.HasSuffix(got, line) {
 			t.Errorf("width %d:\n%s", width, got)
 		}

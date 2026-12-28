@@ -25,8 +25,9 @@ Here is every release, newest first. A **context** is such a name with its setti
 - In a context's folder, a commit about to carry another context's email now waits: you see both addresses
   and switch and run it with one key. A new install starts with this. After an update it is off, and coswitch
   asks you once whether to turn it on. `coswitch hold on` holds annotated tags too, and deploys and scripts
-  about to use another project's settings, and `coswitch hold off` ends it. If git is too slow to answer, the
-  commit runs and a line says it was not checked. See
+  about to use another project's settings, and `coswitch hold off` ends it. If coswitch can't look at a line,
+  because git or the machine is too slow to answer or your contexts file can't be read, the line runs and you
+  are told it was not checked. See
   [Before a commit goes out with the wrong email](docs/everyday.md#hold).
 - `use` and `back` end with a `!` line for a variable that is still set from outside coswitch, when another
   context sets it and the one you're on doesn't. `coswitch show` lists them too. Nothing is unset, and a

@@ -223,8 +223,7 @@ func (m Message) Text(width int, color bool) string {
 		const off, on = "coswitch\u00a0hold\u00a0off", "coswitch\u00a0hold\u00a0on"
 		last := []string{"coswitch asks this when a terminal and its folder disagree. To stop it asking: " + off}
 		if m.CommitsOnly {
-			// no full stop against a command: it would be copied with it
-			last = []string{off + " ends it for good; deploys and scripts too: " + on}
+			last = []string{"To stop this for good: " + off + ". To hold deploys and scripts too: " + on + "."}
 		}
 		for _, text := range last {
 			for _, line := range fold(text, width) {

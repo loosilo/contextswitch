@@ -3,10 +3,8 @@ _coswitch_hold_pwd_real() { pwd -P; }
 # The probe writes its process number, then its answer up to a NUL. Two seconds for each; after one that
 # did not answer, nothing more is asked about the same line.
 _coswitch_hold_bash_receive() {
-  local pid='' since=$SECONDS
+  local pid=''
   if ! IFS= read -r -t 2 pid || ! IFS= read -r -d '' -t 2 _coswitch_hold_packet; then
-    # Bash 3.2 does not tell that it was the time that ran out.
-    (( SECONDS - since < 2 )) || _coswitch_hold_late=1
     [[ $pid =~ ^[1-9][0-9]*$ ]] && _coswitch_hold_stop_probe "$pid"
     _coswitch_hold_bash_dead=1
     return 1
@@ -72,26 +70,49 @@ _coswitch_hold_bash_ask() {
   if [[ ${_coswitch_hold_bash_unchecked-} == "$PWD" ]]; then
     case " $1 " in *[\ /]'git commit '*) return 0 ;; esac
   fi
-  [[ -z ${NO_COLOR-} && ${TERM-} != dumb ]] && mode=color
-  # After a probe that did not answer in time, a commit later on the same line is still said.
-  [[ -n ${_coswitch_hold_bash_dead-} ]] || _coswitch_hold_late=''
-  if [[ -z ${_coswitch_hold_bash_dead-} ]] &&
-     _coswitch_hold_query ask bash "${COLUMNS:-80}" "$mode" ${_coswitch_hold_quiet[@]+"${_coswitch_hold_quiet[@]}"} &&
-     _coswitch_hold_decode && _coswitch_hold_enabled; then
-    local before=${COSWITCH_CONTEXT-}
-    if _coswitch_hold_answer_line; then
-      if [[ ${COSWITCH_CONTEXT-} != "$before" ]]; then
-        _coswitch_hold_bash_switched=1
-      fi
-    else
-      _coswitch_hold_bash_no=1
-      return 1
+  if [[ -n ${_coswitch_hold_blind-} ]]; then
+    # The folders could not be read at the prompt. A line that matters has them looked at again.
+    _coswitch_hold_looks "$1" || return 0
+    local located=2
+    if [[ -z ${_coswitch_hold_bash_told-} ]]; then
+      located=0
+      _coswitch_hold_locate 0 "$1" || located=$?
     fi
-  elif _coswitch_hold_unchecked "$1"; then
-    [[ -n ${_coswitch_hold_bash_unchecked-} ]] || printf '%s\n' "$_coswitch_hold_notice" >/dev/tty
-    _coswitch_hold_bash_unchecked=$PWD
+    if (( located == 2 )); then
+      ! _coswitch_hold_unchecked "$1" 1 || _coswitch_hold_bash_say
+      return 0
+    fi
+    (( located == 0 )) && [[ $_coswitch_hold_where == wrong ]] || return 0
+  fi
+  [[ -z ${NO_COLOR-} && ${TERM-} != dumb ]] && mode=color
+  # After a probe that did not answer, a commit later on the same line is still said.
+  if [[ -z ${_coswitch_hold_bash_dead-} ]] &&
+     _coswitch_hold_query ask bash "${COLUMNS:-80}" "$mode" ${_coswitch_hold_quiet[@]+"${_coswitch_hold_quiet[@]}"}; then
+    if _coswitch_hold_decode && _coswitch_hold_enabled; then
+      local before=${COSWITCH_CONTEXT-}
+      if _coswitch_hold_answer_line; then
+        if [[ ${COSWITCH_CONTEXT-} != "$before" ]]; then
+          _coswitch_hold_bash_switched=1
+        fi
+      else
+        _coswitch_hold_bash_no=1
+        return 1
+      fi
+    elif _coswitch_hold_unchecked "$1"; then
+      _coswitch_hold_bash_say
+    fi
+  elif _coswitch_hold_unchecked "$1" 1; then
+    _coswitch_hold_bash_say
   fi
   return 0
+}
+
+# Says each kind of thing once for a line, however many commands it has.
+_coswitch_hold_bash_say() {
+  case $_coswitch_hold_notice in *'this commit'*) _coswitch_hold_bash_unchecked=$PWD ;; esac
+  case ${_coswitch_hold_bash_told-} in *"$_coswitch_hold_notice"*) return ;; esac
+  printf '%s\n' "$_coswitch_hold_notice" >/dev/tty
+  _coswitch_hold_bash_told+=$_coswitch_hold_notice
 }
 
 _coswitch_hold_bash_before() {
@@ -115,7 +136,7 @@ _coswitch_hold_bash_reset() {
     [[ -n $_coswitch_hold_bash_extdebug ]] || shopt -u extdebug
     _coswitch_hold_bash_armed=
   fi
-  _coswitch_hold_bash_no= _coswitch_hold_bash_switched= _coswitch_hold_bash_dead= _coswitch_hold_bash_unchecked=
+  _coswitch_hold_bash_no= _coswitch_hold_bash_switched= _coswitch_hold_bash_dead= _coswitch_hold_bash_unchecked= _coswitch_hold_bash_told=
   if [[ -n ${_coswitch_hold_bash_lenient-} ]]; then
     _coswitch_hold_bash_lenient=
     set -e
@@ -136,8 +157,12 @@ _coswitch_hold_bash_keep() {
 # Never inside a function, where the person's DEBUG trap cannot be read and one set may not last. Nor
 # once the hook that takes the trap away again is gone.
 _coswitch_hold_bash_prepare() {
-  (( ${#FUNCNAME[@]} == 1 )) && [[ ${PROMPT_COMMAND[*]-} == *_coswitch_hold_bash_start* ]] &&
-    _coswitch_hold_locate 0 && [[ $_coswitch_hold_where == wrong ]]
+  (( ${#FUNCNAME[@]} == 1 )) && [[ ${PROMPT_COMMAND[*]-} == *_coswitch_hold_bash_start* ]] || return 1
+  local located=0
+  _coswitch_hold_locate 0 || located=$?
+  # A look that failed here says nothing about the line to come.
+  _coswitch_hold_bash_dead=
+  (( located == 2 )) || { (( located == 0 )) && [[ $_coswitch_hold_where == wrong ]]; }
 }
 
 # VS Code runs what it found in PROMPT_COMMAND inside a function of its own. Both hooks move out, in front

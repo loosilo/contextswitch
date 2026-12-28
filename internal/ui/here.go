@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -618,6 +619,9 @@ func (m *here) block(t HereTerminal, w, limit int) []string {
 	return append(append(rows, lanes...), update...)
 }
 
+// userAddress is an address with a user in it: scheme://user@host.
+var userAddress = regexp.MustCompile(`://[^/?#\s]*@`)
+
 // laneLines is one lane: its label, value and a check at the right, and when the value is going to
 // change, what the terminal has now ("was ...", in a column of its own). A note that does not fit
 // beside the value goes under it. Nothing wraps: what still does not fit is cut.
@@ -630,7 +634,9 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 		value = m.yellow(value)
 	}
 	cut := clip
-	if l.Off { // it is compared with what it should be
+	// It is compared with what it should be, so both ends stay. Not in an address with a user, as a database
+	// has: its host comes after the user and tells one database from another, so only the end may go.
+	if l.Off && !userAddress.MatchString(l.Value+" "+l.Note) {
 		cut = ClipMiddle
 	}
 	avail := inner - labelW
@@ -661,12 +667,21 @@ func (m *here) laneLines(l HereLane, labelW, wasAt, inner int) []string {
 		}
 		if !fits(right) {
 			// What to do follows a semicolon: a note too long for a row breaks there rather than lose it.
+			// An address may start further left than the value, by as much as it needs to stay whole.
+			before, _, address := strings.Cut(l.Note, "://")
+			address = address && l.Off
 			said := []string{l.Note}
 			if wrong, todo, ok := strings.Cut(l.Note, "; "); ok && ansi.StringWidth(l.Note) > avail {
 				said = []string{wrong + ";", todo}
+			} else if i := strings.LastIndex(before, " "); i > 0 && ansi.StringWidth(l.Note) > inner && userAddress.MatchString(l.Note) {
+				said = []string{l.Note[:i], l.Note[i+1:]} // the words, then the address on a line of its own
 			}
 			for _, line := range said {
-				below = append(below, indent+cut(dim(line), avail))
+				start := labelW
+				if address {
+					start = max(0, min(labelW, inner-ansi.StringWidth(line)))
+				}
+				below = append(below, strings.Repeat(" ", start)+cut(dim(line), inner-start))
 			}
 			right, note = check, ""
 		}

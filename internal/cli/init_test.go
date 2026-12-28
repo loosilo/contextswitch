@@ -16,7 +16,8 @@ func initCommand(t *testing.T, home, input string, args ...string) (string, erro
 	t.Helper()
 	putCurrentBinaryOnPath(t)
 	var out bytes.Buffer
-	a := &app{home: home, stdout: &out, stderr: &out, reg: plugins.NewRegistry(nil), goos: "linux"}
+	a := &app{home: home, stdout: &out, stderr: &out, reg: plugins.NewRegistry(nil), goos: "linux",
+		world: plugins.World{StateDir: stateDir(home)}}
 	cmd := a.commands()
 	cmd.SetIn(strings.NewReader(input))
 	cmd.SetArgs(append([]string{"init"}, args...))
@@ -41,6 +42,9 @@ func TestInitRoundTrip(t *testing.T) {
 					if out, err := initCommand(t, home, "y\n"); err != nil {
 						t.Fatalf("%s: %v", out, err)
 					}
+				}
+				if got := contents(t, holdFile(home)); got != "commits\n" {
+					t.Errorf("a new home's choice is %q", got)
 				}
 				data, _ := os.ReadFile(rc)
 				line := `eval "$(coswitch init ` + shell + `)" # added by coswitch`

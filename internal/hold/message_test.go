@@ -120,6 +120,24 @@ func TestMessageKeepsTheCommandWhole(t *testing.T) {
 	}
 }
 
+// With commits alone, one line says both how to stop and how to have more held, in 80 columns. Narrower,
+// it wraps between its words and neither command is cut.
+func TestMessageSaysInOneLineHowToStopAndHowToHoldMore(t *testing.T) {
+	m := Message{Names: []string{"a"}, Title: "X would be:", Now: "x", First: true, CommitsOnly: true}
+	const line = "\n  coswitch hold off ends it for good; deploys and scripts too: coswitch hold on\n"
+	for _, width := range []int{80, 100} {
+		if got := m.Text(width, false); !strings.HasSuffix(got, line) {
+			t.Errorf("width %d:\n%s", width, got)
+		}
+	}
+	for width := 30; width < 80; width++ {
+		got := m.Text(width, false)
+		if !strings.Contains(got, "coswitch hold off") || !strings.Contains(got, "coswitch hold on") {
+			t.Fatalf("width %d cut a command:\n%s", width, got)
+		}
+	}
+}
+
 // What a value holds cannot draw on the terminal.
 func TestMessageDrawsNoEscapes(t *testing.T) {
 	m := Message{Names: []string{"a\x1b[2J"}, Title: "X would be:", Rows: []Row{{Name: "a", Value: "one\ntwo\x1b]0;x\a"}}, Now: "\rnow"}

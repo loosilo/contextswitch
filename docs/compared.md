@@ -134,7 +134,8 @@ your contexts.
 
 Changing folders never switches anything. If you want that, use direnv, mise or Guise.
 
-[Hold](everyday.md#hold) can ask before a command runs with another context's settings. It starts off.
+[Hold](everyday.md#hold) asks before a commit goes out with another context's email, in that context's
+folder. A new install has it; `coswitch hold on` adds deploys and scripts.
 A command's own flags still apply, so `aws --profile live` selects that profile.
 
 It doesn't check that your settings belong together. You can change just one, so you can also end up with

@@ -27,7 +27,7 @@ type holdTerminal struct {
 
 func newHoldTerminal(t *testing.T, shell string, startup string) holdTerminal {
 	t.Helper()
-	h := holdTerminal{home: t.TempDir(), shell: shell, raw: &bytes.Buffer{}, size: pty.Winsize{Rows: 34, Cols: 100}}
+	h := newHome(t, shell)
 	h.write(t, ".config/coswitch/config.yaml", `contexts:
   bikes:
     folder: ~/lindgren-bikes
@@ -53,6 +53,19 @@ func newHoldTerminal(t *testing.T, shell string, startup string) holdTerminal {
 	h.write(t, "thesis/summary.py", "import os\nprint(os.environ['SURVEY_DATA'] + ' -> 17 plants')\n", 0600)
 	h.write(t, "sidequest/shipit", "#!/bin/sh\nprintf 'shipit: sent to %s\\n' \"${SHIP_TARGET-nowhere}\"\n", 0700)
 	h.write(t, "parcels/.keep", "", 0600)
+	h.write(t, "."+shell+"rc", startup+"\n"+`eval "$(coswitch init `+shell+`)"
+PS1='`+holdPrompt+`'
+PS2='more> '
+alias gs='git status' gc='git commit'
+`, 0600)
+	h.repository(t, "lindgren-bikes")
+	return h
+}
+
+// newHome is a home with coswitch on its PATH and a git identity, and nothing else yet.
+func newHome(t *testing.T, shell string) holdTerminal {
+	t.Helper()
+	h := holdTerminal{home: t.TempDir(), shell: shell, raw: &bytes.Buffer{}, size: pty.Winsize{Rows: 34, Cols: 100}}
 	if err := os.Mkdir(filepath.Join(h.home, "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -60,19 +73,19 @@ func newHoldTerminal(t *testing.T, shell string, startup string) holdTerminal {
 		t.Fatal(err)
 	}
 	h.write(t, ".gitconfig", "[user]\nname = Noor\nemail = noor@haddadweb.example\n", 0600)
-	h.write(t, "."+shell+"rc", startup+"\n"+`eval "$(coswitch init `+shell+`)"
-PS1='`+holdPrompt+`'
-PS2='more> '
-alias gs='git status' gc='git commit'
-`, 0600)
+	return h
+}
+
+// repository makes folder a git repository with one commit of what is in it.
+func (h holdTerminal) repository(t *testing.T, folder string) {
+	t.Helper()
 	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"commit", "-qm", "Start"}} {
 		cmd := exec.Command("git", args...)
-		cmd.Dir, cmd.Env = filepath.Join(h.home, "lindgren-bikes"), h.env()
+		cmd.Dir, cmd.Env = filepath.Join(h.home, folder), h.env()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	return h
 }
 
 func (h holdTerminal) write(t *testing.T, name, data string, mode os.FileMode) {
@@ -1029,6 +1042,8 @@ func TestHoldKeepsItsHooksWhenTheStartupFileIsReadAgain(t *testing.T) {
   brief: {expires: 2s, env: {KEPT: brief}}
   bikes: {folder: ~/lindgren-bikes, env: {DB_NAME: bikes}}
 `, 0600)
+		// Somebody who has said no: the update's question has its own tests.
+		h.write(t, ".local/state/coswitch/hold-enabled", "off\n", 0600)
 		again := "source ~/." + shell + "rc\r"
 		out := h.timed(t, []at{
 			{after: holdPrompt, send: again},

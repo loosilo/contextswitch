@@ -45,7 +45,7 @@ func atTerminal(t *testing.T, home, goos, answers string, args ...string) (strin
 	t.Helper()
 	var out bytes.Buffer
 	a := &app{home: home, stdout: &out, stderr: &out, reg: plugins.NewRegistry(nil), goos: goos,
-		interactive: func() bool { return true }}
+		interactive: func() bool { return true }, world: plugins.World{StateDir: stateDir(home)}}
 	cmd := a.commands()
 	cmd.SetIn(strings.NewReader(answers))
 	cmd.SetArgs(append([]string{"init"}, args...))

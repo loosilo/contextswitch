@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/plugins"
 	"github.com/loosilo/contextswitch/internal/terminal"
 	"github.com/spf13/cobra"
 )
@@ -109,12 +110,13 @@ nothing. Nothing runs on cd.`,
 			if uninstall {
 				return a.removeLines(shell)
 			}
+			fresh := a.startsNew() // before --contexts makes a folder of coswitch's own
 			if cmd.Flags().Changed("contexts") {
 				if err := a.chooseContexts(contexts); err != nil {
 					return err
 				}
 			}
-			return a.setUp(shell, prompt, cmd.InOrStdin())
+			return a.setUp(shell, fresh, prompt, cmd.InOrStdin())
 		},
 	}
 	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "remove the lines coswitch added")
@@ -125,7 +127,7 @@ nothing. Nothing runs on cd.`,
 
 // setUp asks what has to be asked, shows every line before the yes that adds it, and says what
 // happened. Running it again adds nothing that is there.
-func (a *app) setUp(shell string, wantPrompt bool, stdin io.Reader) error {
+func (a *app) setUp(shell string, fresh, wantPrompt bool, stdin io.Reader) error {
 	s, err := a.readSetup(shell)
 	if err != nil {
 		return err
@@ -167,7 +169,7 @@ func (a *app) setUp(shell string, wantPrompt bool, stdin io.Reader) error {
 			}
 			fmt.Fprintf(a.stderr, "%s: coswitch line already present\n", a.short(a.rcPath(shell)))
 		}
-		return a.finished(s, installer, nil, prompt, false)
+		return a.finished(s, installer, nil, prompt, false, false)
 	}
 	a.showChanges(changes)
 	again := a.howToRunAgain(s)
@@ -205,12 +207,44 @@ func (a *app) setUp(shell string, wantPrompt bool, stdin io.Reader) error {
 	if err := a.writeChanges(changes); err != nil {
 		return err
 	}
-	return a.finished(s, installer, changes, prompt, declinedPrompt)
+	return a.finished(s, installer, changes, prompt, declinedPrompt, fresh && a.startHolding())
+}
+
+// startsNew says that nothing of coswitch is on this machine: no line of it in either shell's startup
+// file, no file of contexts, and nothing an earlier run kept. Only such a set-up starts with commits
+// held. Anybody else chose nothing yet, and is asked.
+func (a *app) startsNew() bool {
+	for _, shell := range []string{"zsh", "bash"} {
+		s, err := a.readSetup(shell)
+		if err != nil || s.present > 0 {
+			return false
+		}
+	}
+	for _, path := range []string{config.DefaultPath(a.home), stateDir(a.home)} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
+// startHolding keeps commits held for a new install, and says whether it did. A set-up does not fail
+// over it.
+func (a *app) startHolding() bool {
+	if a.holdMode() != "" || plugins.CannotSwitch() != nil {
+		return false
+	}
+	// Contexts that --contexts brought along are somebody's earlier work: they are asked.
+	if cfg, err := config.Load(config.DefaultPath(a.home)); err == nil && len(cfg.Order) > 0 {
+		return false
+	}
+	return a.keepHold(holdCommits) == nil
 }
 
 // finished says what happened and what to do next. changes is empty when everything was there, and
-// prompt says that the line with the name in the prompt is what was asked for.
-func (a *app) finished(s setup, installer bool, changes []change, prompt, declinedPrompt bool) error {
+// prompt says that the line with the name in the prompt is what was asked for. holds says that this
+// set-up started holding commits.
+func (a *app) finished(s setup, installer bool, changes []change, prompt, declinedPrompt, holds bool) error {
 	if a.terminalHere() {
 		if err := a.ensureContextsFile(); err != nil {
 			return err
@@ -226,6 +260,9 @@ func (a *app) finished(s setup, installer bool, changes []change, prompt, declin
 		if declinedPrompt {
 			a.say("To add the name to your prompt later: coswitch init --prompt")
 		}
+		if holds {
+			a.say(holdsLine)
+		}
 		a.say("Open a new terminal and type coswitch. If anything is off, coswitch doctor says what.")
 		return nil
 	}
@@ -234,6 +271,9 @@ func (a *app) finished(s setup, installer bool, changes []change, prompt, declin
 		// True with the restart that ends the line on the page, and without it.
 		a.say(`Added. If coswitch is not found here, type: exec "$SHELL"`)
 		a.say("coswitch never switches by itself.")
+		if holds {
+			a.say(holdsLine)
+		}
 		if declinedPrompt {
 			a.say("To add the name to your prompt later: coswitch init --prompt")
 		}
@@ -260,6 +300,9 @@ func (a *app) finished(s setup, installer bool, changes []change, prompt, declin
 	}
 	return nil
 }
+
+// holdsLine is what a new install is told, since Enter can now wait for an answer.
+const holdsLine = "A commit with the wrong email can now wait and ask. To stop: coswitch hold off"
 
 // firstContextNext ends a first install on the way to a first context.
 func (a *app) firstContextNext() {

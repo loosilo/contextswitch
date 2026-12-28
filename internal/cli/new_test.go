@@ -211,12 +211,13 @@ func TestNewNamesNothingInsideAPossibleSecret(t *testing.T) {
 		{"SIGNING", "Qx7pLm2R${FRAG9}"},
 		{"API_TOKEN", "Qx7p${FRAG9}"},
 		{"DB_PASSWORD", "${FRAG9}"},
+		{"SETTING", "$REVIEWFRAG9123456789TOKEN"},
 		{"STORE", "postgres://app:Zq9v${FRAG9}@db.example/app"},
 		{"STORE", "https://db.example/q?token=Zq9v${FRAG9}"},
 	} {
 		a, _, _ := importFixture(t, "contexts: {}\n", "", memorySecrets{})
 		d := newDraft{name: "bakery", folder: "~/bakery", dotenv: map[string]string{
-			line[0]: line[1], "GREETING": "hello ${WHO}",
+			line[0]: line[1], "NOTES": "$HOME/notes/${WHO}", // a folder is written in the file, and its names said
 		}}
 		notes, _, err := a.unfinished(d, map[string]bool{})
 		if err != nil {
@@ -225,6 +226,33 @@ func TestNewNamesNothingInsideAPossibleSecret(t *testing.T) {
 		said := strings.Join(notes, "\n")
 		if strings.Contains(said, "FRAG9") || !strings.Contains(said, "WHO") {
 			t.Errorf("%s=%s: said %q", line[0], line[1], said)
+		}
+	}
+}
+
+// PATH is written in the file as plain text: an addition that reads like a secret is left out, and no
+// note quotes it.
+func TestNewLeavesOutAPathThatReadsLikeASecret(t *testing.T) {
+	const added = "/opt/kJ8sQ2mN7xR4vL9pT3wZ6bY1/bin:$PATH"
+	for _, d := range []newDraft{
+		{dotenv: map[string]string{"PATH": added}},
+		{typed: map[string]newVariable{"PATH": {value: added}}},
+	} {
+		d.name, d.folder = "bakery", "~/bakery"
+		a, _, _ := importFixture(t, "contexts: {}\n", "", memorySecrets{})
+		notes, _, err := a.unfinished(d, map[string]bool{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Join(notes, "\n"); strings.Contains(said, "kJ8sQ") || d.dotenv != nil && !strings.Contains(said, "PATH is left out") {
+			t.Errorf("said %q", said)
+		}
+		im, err := a.prepareNew(a.cfg, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if path, ok := im.a.cfg.Contexts["bakery"].Settings["env.PATH"]; ok {
+			t.Errorf("wrote env.PATH: %s", path)
 		}
 	}
 }

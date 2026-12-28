@@ -31,10 +31,12 @@
 [keychain] terminal -tty zsh foundry.sh 'Name [foundry]' '' 'Enter on an empty line' '' 'API_URL keeps its $ as written' '' 'Save and switch this terminal' ''
 [keychain] stdout 'KEPT=correct'
 [keychain] stdout 'its \$ not filled in'
-[keychain] ! stdout 'zz-host-fixture'
+[keychain] stdout 'SETTING keeps its \$ as written'
+[keychain] ! stdout 'zz-host-fixture|REVIEWFAKE'
 
 -- foundry.env --
 API_URL=http://$HOST/zz-host-fixture
+SETTING=$REVIEWFAKE123456789TOKEN
 -- foundry.sh --
 cd "$HOME/foundry"
 coswitch new || exit

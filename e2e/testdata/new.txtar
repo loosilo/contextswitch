@@ -23,13 +23,15 @@ stdout '1 of your last 3 commits here'
 stdout 'ACTIVE=bakery'
 stdout 'ADDRESS=nia@elsewhere.example'
 
-# A value that may be a secret, kept in the file after all, is as masked by the switch as it was in the questions.
+# A value that may be a secret, kept in the file after all, is as masked by the switch as it was in the
+# questions. PATH is only ever plain text in the file, so one that reads like a secret is left out.
 mkdir home/print-shop
-terminal -tty zsh declined.sh 'Name [print-shop]' '' 'Enter on an empty line' 'LICENSE=ghp_16C7e42F292c6912E7710c838347Ae178B4a' 'in your keychain' 'n' 'Add another variable' 'PATH=$PATH:/opt/kJ8sQ2mN7xR4vL9pT3wZ6bY1/bin' 'Add another variable' '' 'Save and switch this terminal' ''
+terminal -tty zsh declined.sh 'Name [print-shop]' '' 'Enter on an empty line' 'LICENSE=ghp_16C7e42F292c6912E7710c838347Ae178B4a' 'in your keychain' 'n' 'Add another variable' 'PATH=$PATH:/opt/kJ8sQ2mN7xR4vL9pT3wZ6bY1/bin' 'PATH is left out' '' 'Save and switch this terminal' ''
 stdout 'ACTIVE=print-shop'
 stdout 'LICENSE=4[0-9]'
 ! stdout '16C7|kJ8sQ'
 grep 'ghp_16C7' home/.config/coswitch/config.yaml
+! grep 'kJ8sQ' home/.config/coswitch/config.yaml
 
 cp folder.yaml home/.config/coswitch/config.yaml
 terminal zsh folder.sh

@@ -7,6 +7,9 @@ you'd rather learn by doing, [keep two clients apart](projects.md) builds one of
 
 A name with the lines under it is a **context**. They are in one file, `~/.config/coswitch/config.yaml`, and
 `coswitch edit` opens it. If a change can't be read, it tells you the line and keeps the old file.
+If you decline to save a changed copy, the next interactive edit offers to reopen it. Answer no at
+that question to start from the saved config. When you save, coswitch reports any folder that does
+not exist yet.
 
 ```yaml
 contexts:

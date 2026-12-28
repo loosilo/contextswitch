@@ -197,12 +197,18 @@ func TestMarkerColorUsesStderrAndNoColor(t *testing.T) {
 }
 
 func TestEditFailureKeepsOriginal(t *testing.T) {
-	for _, body := range []string{"exit 1", "printf 'contexts: [' > \"$1\""} {
-		t.Run(body, func(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, kept string
+	}{
+		{name: "editor stops before writing", body: "exit 1"},
+		{name: "editor stops after writing", body: "printf 'contexts: {}' > \"$1\"; exit 1", kept: "contexts: {}"},
+		{name: "edit does not parse", body: "printf 'contexts: [' > \"$1\"", kept: "contexts: ["},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			a, out, original := commandApp(t)
 			path := a.cfg.Path
 			editor := filepath.Join(t.TempDir(), "editor")
-			if err := os.WriteFile(editor, []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			if err := os.WriteFile(editor, []byte("#!/bin/sh\n"+tt.body+"\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("VISUAL", terminal.Quote(editor))
@@ -216,14 +222,25 @@ func TestEditFailureKeepsOriginal(t *testing.T) {
 			if readErr != nil || string(data) != original {
 				t.Fatalf("original lost: %s %v", data, readErr)
 			}
-			if !strings.Contains(err.Error(), "your edit is in") {
+			copies, globErr := filepath.Glob(filepath.Join(filepath.Dir(path), ".edit-*.yaml"))
+			if globErr != nil {
+				t.Fatal(globErr)
+			}
+			if tt.kept == "" {
+				if len(copies) != 0 {
+					t.Fatalf("unchanged editor copy was kept: %v", copies)
+				}
+				return
+			}
+			if len(copies) != 1 {
+				t.Fatalf("expected one kept edit, got %v", copies)
+			}
+			if !strings.Contains(err.Error(), "your edit is in "+a.short(copies[0])) {
 				t.Fatalf("missing recovery path: %v (%s)", err, out.String())
 			}
-			// Remove only the temporary edit the error explicitly names.
-			_, tmp, _ := strings.Cut(err.Error(), "your edit is in ")
-			tmp = strings.Replace(tmp, "~/", a.home+"/", 1)
-			if err := os.Remove(tmp); err != nil {
-				t.Fatal(err)
+			kept, readErr := os.ReadFile(copies[0])
+			if readErr != nil || string(kept) != tt.kept {
+				t.Fatalf("kept edit = %q, want %q (%v)", kept, tt.kept, readErr)
 			}
 		})
 	}

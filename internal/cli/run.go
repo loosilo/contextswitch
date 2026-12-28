@@ -19,9 +19,10 @@ func (a *app) runCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run context [key=value...] -- command [args...]",
 		Short: "Run one command in a context, without switching this terminal",
-		Long: `Run one command in a context. The command starts from this terminal as it was
-before coswitch, with the context's variables and secrets; the terminal itself
-is not changed.
+		Long: `Run one command in your current folder. It gets the variables and secrets for
+the named context on top of the environment from before coswitch switched this
+terminal. When the named context has a folder and your current folder belongs
+to another context, run says where the command will run on stderr.
 
 A context with confirm: true asks why first, and so does a tool set to
 production beside its name, as in terraform=live.`,
@@ -80,6 +81,9 @@ production beside its name, as in terraform=live.`,
 			for _, why := range a.cautions(p) {
 				fmt.Fprintln(a.stderr, a.fit("coswitch: "+why))
 			}
+			if p.context.Folder != "" {
+				a.warnRunFolder(name)
+			}
 
 			c := exec.Command(bin, args[dash+1:]...)
 			c.Args[0] = command // what was typed, as a shell passes it
@@ -97,6 +101,17 @@ production beside its name, as in terraform=live.`,
 	}
 	cmd.Flags().StringVar(&reason, "reason", "", "why, for production (kept in history)")
 	return cmd
+}
+
+func (a *app) warnRunFolder(name string) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	if folder := a.otherContextFolder(dir, name); folder != "" {
+		line := fmt.Sprintf("! %s. Running in %s with %s settings.", folder, a.short(dir), name)
+		fmt.Fprintln(a.stderr, strings.Map(printable, line))
+	}
 }
 
 // runEnv is the environment for a command run in a context: this terminal before coswitch, with

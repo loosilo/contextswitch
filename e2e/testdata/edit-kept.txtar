@@ -1,0 +1,24 @@
+# A command typed at the save question is no answer. Declining to save leaves a copy to reopen.
+terminal -tty zsh first.sh 'Save changes to' 'coswitch use bikehire' 'Answer y or n.' 'n'
+stdout '^edit exit 2$'
+cmp home/.config/coswitch/config.yaml before.yaml
+
+terminal -tty zsh again.sh 'Open the kept edit' 'y' 'Save changes to' 'y'
+stdout '^Saved '
+cmp home/.config/coswitch/config.yaml after.yaml
+exec sh -c 'test -z "$(find home/.config/coswitch -name ".edit-*.yaml" -print)"'
+
+-- first.sh --
+EDITOR='cp after.yaml' coswitch edit
+echo "edit exit $?"
+-- again.sh --
+EDITOR=true coswitch edit
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bikehire: {SHOP: bikehire}
+-- before.yaml --
+contexts:
+  bikehire: {SHOP: bikehire}
+-- after.yaml --
+contexts:
+  bikehire: {SHOP: bikehire, LABELS_TRAY: 2}

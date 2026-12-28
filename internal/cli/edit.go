@@ -2,12 +2,16 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -27,13 +31,20 @@ edit a copy: it replaces the file only when it reads correctly, and coswitch
 then prints what changed. With no config yet, it starts from one that explains
 every key, and so it does from the empty one init writes, which stays as it was
 if you change nothing. With --dry-run, edit a temporary copy and preview changes
-without saving the config. In a terminal, ask before replacing the config; --yes
-skips that question.`,
+without saving the config. In a terminal, coswitch offers to reopen a kept edit
+and asks before replacing the config. Use --yes to skip both questions.`,
 		Example:           "  coswitch edit",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeContext,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := config.DefaultPath(a.home)
+			if !dryRun {
+				lock, err := lockEditDir(filepath.Dir(path))
+				if err != nil {
+					return err
+				}
+				defer lock.Close() // Closing the directory releases the edit lock.
+			}
 			old, err := config.Load(path)
 			if err != nil {
 				// Start from the broken file so the editor can repair it.
@@ -65,36 +76,63 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 	} else if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if _, err := os.Stat(dir); err != nil {
+	in := bufio.NewReader(os.Stdin)
+	interactive := !yes && isTerminal()
+	dir, prefix := filepath.Dir(path), editPrefix(path)
+	var tmp string
+	if dryRun {
 		dir = ""
-	}
-	f, err := os.CreateTemp(dir, ".edit-*.yaml")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmp, orig, 0o600); err != nil {
-		return err
-	}
-	for {
-		if err := openEditor(tmp, line); err != nil {
-			return fmt.Errorf("%v; %s is unchanged, your edit is in %s", err, a.short(path), a.short(tmp))
-		}
-		edited, err := os.ReadFile(tmp)
+	} else if interactive {
+		tmp, err = keptEdit(dir, prefix, path == config.SelectedPath(a.home), orig)
 		if err != nil {
 			return err
 		}
+		if tmp != "" {
+			reopen, err := a.askEdit(in, "Open the kept edit at "+a.short(tmp)+"? [Y/n] ")
+			if err != nil {
+				fmt.Fprintln(a.stderr)
+				return exitError(2)
+			}
+			if reopen {
+				line = 0
+			} else {
+				tmp = ""
+			}
+		}
+	}
+	if tmp == "" {
+		tmp, err = newEditCopy(dir, prefix, orig)
+		if err != nil {
+			return err
+		}
+	}
+	for {
+		editorErr := openEditor(tmp, line)
+		edited, err := os.ReadFile(tmp)
+		if err != nil {
+			return fmt.Errorf("read your edit at %s: %w", a.short(tmp), err)
+		}
 		// An unchanged starter config still needs saving unless this is a dry run.
-		if string(edited) == string(orig) && (old == nil || old.Exists || dryRun) {
+		if bytes.Equal(edited, orig) && (editorErr != nil || old == nil || old.Exists || dryRun) {
 			if err := os.Remove(tmp); err != nil {
 				return err
 			}
+			if editorErr != nil {
+				return editorErr
+			}
 			fmt.Fprintln(a.stderr, "No changes.")
 			return nil
+		}
+		kept := a.short(path) + " is unchanged and your edit is in " + a.short(tmp) + "."
+		if !dryRun {
+			command := "coswitch edit"
+			if override := os.Getenv("COSWITCH_CONFIG"); override != "" {
+				command = "COSWITCH_CONFIG=" + shellWord(override) + " " + command
+			}
+			kept += " Run `" + command + "` to reopen it."
+		}
+		if editorErr != nil {
+			return fmt.Errorf("%w\n%s", editorErr, kept)
 		}
 		next, err := config.Parse(path, edited)
 		if err == nil {
@@ -108,17 +146,24 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 				a.printConfigChanges(old, next, true)
 				return os.Remove(tmp)
 			}
-			if !yes && isTerminal() && !ask("Save changes to "+a.short(path)+"? [Y/n] ", true) {
-				fmt.Fprintf(a.stderr, "Cancelled; %s is unchanged, your edit is in %s\n", a.short(path), a.short(tmp))
-				return exitError(2)
+			if interactive {
+				save, err := a.askEdit(in, "Save changes to "+a.short(path)+"? [Y/n] ")
+				if !save || err != nil {
+					if err != nil {
+						fmt.Fprintln(a.stderr)
+					}
+					fmt.Fprintln(a.stderr, kept)
+					return exitError(2)
+				}
 			}
 			if err := safefile.Write(path, edited, 0o600); err != nil {
-				return fmt.Errorf("%w; your edit is in %s", err, a.short(tmp))
-			}
-			if err := os.Remove(tmp); err != nil {
-				return err
+				return fmt.Errorf("%w\n%s", err, kept)
 			}
 			a.printConfigChanges(old, next, false)
+			a.warnEditFolders(next)
+			if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintf(a.stderr, "coswitch: could not remove the copy at %s: %v\n", a.short(tmp), err)
+			}
 			if old != nil && len(old.Order) == 0 && len(next.Order) > 0 {
 				fmt.Fprintf(a.stderr, "Switch to it with `coswitch use %s`\n", shellWord(next.Order[0]))
 			}
@@ -128,8 +173,132 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 			return nil
 		}
 		fmt.Fprintf(a.stderr, "coswitch: %v\n", strings.ReplaceAll(err.Error(), filepath.Base(tmp), filepath.Base(path)))
-		if yes || !isTerminal() || !ask("Edit it again? [Y/n] ", true) {
-			return fmt.Errorf("%s is unchanged; your edit is in %s", a.short(path), a.short(tmp))
+		if interactive {
+			again, err := a.askEdit(in, "Edit it again? [Y/n] ")
+			if err == nil && again {
+				continue
+			}
+			if err != nil {
+				fmt.Fprintln(a.stderr)
+			}
+		}
+		return errors.New(kept)
+	}
+}
+
+// Lock the directory because editors may replace the copy by renaming it.
+func lockEditDir(dir string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close() // The caller needs the lock error.
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errors.New("an edit is already open in this config folder")
+		}
+		return nil, fmt.Errorf("lock the config folder for editing: %w", err)
+	}
+	return f, nil
+}
+
+func editPrefix(path string) string { return ".edit-" + filepath.Base(path) + "-" }
+
+func newEditCopy(dir, prefix string, orig []byte) (string, error) {
+	f, err := os.CreateTemp(dir, prefix+"*.yaml")
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := f.Write(orig)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return "", errors.Join(err, os.Remove(f.Name()))
+	}
+	return f.Name(), nil
+}
+
+// keptEdit picks the newest remaining copy for this config. Earlier versions used a bare number.
+func keptEdit(dir, prefix string, legacy bool, orig []byte) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	var newest string
+	var latest time.Time
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		stem, ok := strings.CutSuffix(entry.Name(), ".yaml")
+		if !ok {
+			continue
+		}
+		number, ok := strings.CutPrefix(stem, prefix)
+		if !ok && legacy {
+			number, ok = strings.CutPrefix(stem, ".edit-")
+		}
+		if _, err := strconv.ParseUint(number, 10, 64); !ok || err != nil {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		info, err := entry.Info()
+		if err != nil {
+			return "", err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		if bytes.Equal(data, orig) {
+			if err := os.Remove(path); err != nil {
+				return "", err
+			}
+		} else if newest == "" || info.ModTime().After(latest) {
+			newest, latest = path, info.ModTime()
+		}
+	}
+	return newest, nil
+}
+
+func (a *app) askEdit(in *bufio.Reader, prompt string) (bool, error) {
+	for {
+		fmt.Fprint(a.stderr, prompt)
+		answer, err := in.ReadString('\n')
+		if err != nil {
+			return false, err
+		}
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "", "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		}
+		fmt.Fprintln(a.stderr, "Answer y or n.")
+	}
+}
+
+func (a *app) warnEditFolders(cfg *config.Config) {
+	for _, name := range cfg.Order {
+		ctx, _, err := cfg.Resolve(name)
+		if err != nil || ctx.Folder == "" {
+			continue
+		}
+		dir := a.folderPath(ctx.Folder)
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		info, err := os.Stat(dir)
+		msg := ""
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			msg = "does not exist"
+		case err == nil && !info.IsDir():
+			msg = "is not a directory"
+		}
+		if msg != "" {
+			a.warn(fmt.Sprintf("%s: folder %s %s.", strings.Map(printable, name), strings.Map(printable, a.short(ctx.Folder)), msg))
 		}
 	}
 }

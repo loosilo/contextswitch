@@ -66,6 +66,13 @@ var (
  status submodule switch tag worktree am cherry-pick cherry clean fsck maintenance name-rev prune var help version lfs`)
 	assignment  = regexp.MustCompile(`^[A-Za-z_]\w*(\[[^]]*\])?\+?=`)
 	tagsMessage = regexp.MustCompile(`^(-[asmuF]|-[a-z]*[am]$|--(annotate|sign|message|file|local-user)\b)`)
+	rebases     = regexp.MustCompile(`^(-r|--rebase\b)`)
+	// stopsShort are the options with which git makes no commit: it refuses to, or leaves that to a later line.
+	stopsShort = map[string]map[string]bool{
+		"commit": set("--short --porcelain --long"), "merge": set("--ff-only --squash --no-commit"),
+		"pull":        set("--ff-only"),
+		"cherry-pick": set("-n --no-commit"), "revert": set("-n --no-commit"),
+	}
 )
 
 // Line is the commands of line that are not harmless.
@@ -243,6 +250,7 @@ func (j *Judge) git(words, env, dirs []string, seen map[string]bool) []Command {
 	if !commits[verb] {
 		return nil
 	}
+	var short bool
 	for _, a := range after {
 		if a == "--" {
 			break
@@ -251,6 +259,11 @@ func (j *Judge) git(words, env, dirs []string, seen map[string]bool) []Command {
 		case "--abort", "--quit", "--dry-run", "--help", "-h":
 			return nil
 		}
+		short = short || stopsShort[verb][a]
+	}
+	// A pull that rebases writes commits again, whatever else it was told.
+	if short && !(verb == "pull" && slices.ContainsFunc(after, rebases.MatchString)) {
+		return nil
 	}
 	// Only a tag with a message carries an address; listing, deleting and plain tags do not.
 	if verb == "tag" && !slices.ContainsFunc(after, tagsMessage.MatchString) {

@@ -38,7 +38,7 @@ run it as it is, or esc or ctrl-c to leave it unrun.
   coswitch hold commits   commits: one that would carry another context's
                           email, in a context's folder. A new install starts
                           here
-  coswitch hold on        commits, and deploys and scripts too
+  coswitch hold on        commits, annotated tags, deploys and scripts
   coswitch hold off       nothing waits, also after an update or a new install
 
 An update never turns it on: coswitch asks once, the next time you type a

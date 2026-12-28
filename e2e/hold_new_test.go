@@ -44,6 +44,9 @@ func TestHoldComesWithANewInstall(t *testing.T) {
 			{after: holdPrompt, send: "cd ~/lindgren-bikes\r"}, // use went to ridge's folder
 			{after: holdPrompt, send: "npm run deploy\r"},
 			{after: "deploy went out"},
+			// An annotated tag carries an address too, and is no commit.
+			{after: holdPrompt, send: "git tag -a phone -m Phone && echo tagged\r"},
+			{after: "\ntagged"},
 			{after: holdPrompt, send: commit + "\r"},
 			{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
 			// Quoting inside the word is still git.

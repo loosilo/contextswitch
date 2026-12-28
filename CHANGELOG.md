@@ -20,9 +20,9 @@ Here is every release, newest first. A **context** is such a name with its setti
   bash of a Mac. A completion you set up yourself stays, and `COSWITCH_TAB=off` turns this one off.
 - In a context's folder, a commit about to carry another context's email now waits: you see both addresses
   and switch and run it with one key. A new install starts with this. After an update it is off, and coswitch
-  asks you once whether to turn it on. `coswitch hold on` holds deploys and scripts about to use another
-  project's settings too, and `coswitch hold off` ends it. If git is too slow to answer, the commit runs and a
-  line says it was not checked. See
+  asks you once whether to turn it on. `coswitch hold on` holds annotated tags too, and deploys and scripts
+  about to use another project's settings, and `coswitch hold off` ends it. If git is too slow to answer, the
+  commit runs and a line says it was not checked. See
   [Before a commit goes out with the wrong email](docs/everyday.md#hold).
 
 ### Changed

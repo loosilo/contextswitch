@@ -234,6 +234,31 @@ func TestHoldCommitIsNotExcusedByAContextWithoutAnAddress(t *testing.T) {
 	}
 }
 
+// A tag with a message carries an address and makes no commit: it waits only where `coswitch hold on`
+// holds more than commits.
+func TestHoldOfCommitsAloneLetsAnAnnotatedTagRun(t *testing.T) {
+	w := newHereWorld(t)
+	ownAddress(t, w)
+	where := folderContexts(t, w, "{env: {A: b}}", "    git: {email: noor@client.example}\n")
+	for _, c := range []struct {
+		line        string
+		commitsOnly bool
+		waits       bool
+	}{
+		{"git tag -a v2 -m two", true, false},
+		{"git tag -m two v2", true, false},
+		{"gt -a v2 -m two", true, false},
+		{"git tag -a v2 -m two && git commit -m three", true, true},
+		{"git commit -m three", true, true},
+		{"git tag -a v2 -m two", false, true},
+	} {
+		answer := w.a.judgeHold(context.Background(), where, "old", c.line, true, c.commitsOnly, map[string]string{"gt": "git tag"}, nil)
+		if (answer != nil) != c.waits {
+			t.Errorf("%s with commits alone %t: waits is %t", c.line, c.commitsOnly, answer != nil)
+		}
+	}
+}
+
 func TestHoldDoesNotAskForAGitNameOnALineThatMakesNoCommit(t *testing.T) {
 	w := newHereWorld(t)
 	where := folderContexts(t, w, "{env: {A: b}}", "    env: {A: b}\n    git: {name: Noor at work}\n")

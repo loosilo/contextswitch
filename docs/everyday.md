@@ -155,7 +155,7 @@ asked.
 ```sh
 coswitch hold           # what waits now
 coswitch hold commits   # commits only
-coswitch hold on        # commits, and deploys and scripts too
+coswitch hold on        # commits, annotated tags, deploys and scripts
 coswitch hold off       # nothing
 ```
 
@@ -192,7 +192,8 @@ What it does not catch:
 
 - It reads what you type. A commit from your editor's button, what a script, a shell function of your own or
   an AI agent runs, and `coswitch run` go ahead.
-- Of git it asks about what makes a commit or an annotated tag. `git push` goes ahead.
+- Of git it asks about what makes a commit, so `git push` and `git merge --ff-only` go ahead. A `git pull` can
+  make one, so it waits. An annotated tag waits only with `coswitch hold on`.
 - It goes by the folder the line runs in. `python3 ~/thesis/summary.py` typed at home goes ahead.
 - In Bash, commands in brackets, such as `(cd site && ./deploy)`, go ahead. So do `cd site && ./deploy` and
   `git -C site commit` typed outside every named folder: go into the folder on a line of its own.

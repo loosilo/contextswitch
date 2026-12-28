@@ -81,6 +81,10 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commit
 			if command.Commit != commit || !commit && ctx.Err() != nil || !zsh && len(command.Dirs) != 0 {
 				continue
 			}
+			// An annotated tag carries an address and is no commit.
+			if _, verb, _ := hold.Git(command.Words); commitsOnly && verb == "tag" {
+				continue
+			}
 			dir := directory(command.Dirs)
 			if dir == "" {
 				continue

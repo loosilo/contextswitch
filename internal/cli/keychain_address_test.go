@@ -254,3 +254,32 @@ func TestKeychainAddressShowsInTheWarningBeforeACommand(t *testing.T) {
 		t.Errorf("got %q, want %q among them", got, want)
 	}
 }
+
+// Doctor names the command that stores a missing password under its problem, as it names its other
+// commands, once for each context it is stored for.
+func TestDoctorPrintsTheStoreCommandUnderItsProblem(t *testing.T) {
+	w := newHereWorld(t)
+	w.reconfigure(`contexts:
+  florist:
+    env: {DATABASE_URL: "postgres://app:${DB_PASS}@db.florist.example/shop"}
+  florist-night: {extends: florist}
+  orin's:
+    env: {DATABASE_URL: "postgres://app:${DB_PASS}@db.florist.example/shop"}
+`)
+	var out bytes.Buffer
+	w.a.stdout = &out
+	_ = runCommand(w.a, "doctor") // the shell checks fail in a test
+	said := out.String()
+	for _, want := range []string{
+		"which is not set\n    run: coswitch secret set DB_PASS -c florist\n",
+		"which is not set\n    run: coswitch secret set DB_PASS -c florist-night\n",
+		"which is not set\n    run: coswitch secret set DB_PASS -c 'orin'\\''s'\n",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, "store it with") {
+		t.Errorf("the command is still a line of its own:\n%s", said)
+	}
+}

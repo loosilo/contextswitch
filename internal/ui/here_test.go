@@ -1072,3 +1072,36 @@ func TestALongChangedValueKeepsBothItsEnds(t *testing.T) {
 		}
 	}
 }
+
+type changedDatabase struct{ hereFixture }
+
+const databaseURL = "postgres://shop:••••••@localhost:5432/"
+
+func (changedDatabase) Terminal() HereTerminal {
+	t := hereFixture{}.Terminal()
+	t.Lanes = []HereLane{{Label: "DATABASE_URL", Value: databaseURL + "other", Off: true, Note: "should be " + databaseURL + "shop"}}
+	return t
+}
+
+// The host is what tells one database from another: the hint shows it whole, starting further left or on
+// two lines where it must, and what does not fit is cut after it.
+func TestTheHintOfAChangedDatabaseKeepsItsHost(t *testing.T) {
+	for width, want := range map[int]string{
+		100: "should be " + databaseURL + "shop",
+		72:  "should be " + databaseURL + "shop",
+		50:  databaseURL + "shop",
+		40:  "postgres://shop:••••••@localhost",
+	} {
+		m := newHere(changedDatabase{}, "")
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		s := screen(m)
+		if !strings.Contains(s, want) {
+			t.Errorf("at %d columns, no %q in:\n%s", width, want, s)
+		}
+		for _, line := range strings.Split(s, "\n") {
+			if w := ansi.StringWidth(line); w > width {
+				t.Errorf("at %d columns, a line is %d wide: %q", width, w, line)
+			}
+		}
+	}
+}

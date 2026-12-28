@@ -198,7 +198,7 @@ jobs:
       && needs.linux-secrets.result == 'success' && needs.from-next.result != 'failure'
       && (github.event_name != 'pull_request' || github.base_ref == 'main' || needs.changes.outputs.processes == 'true')
     runs-on: macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -220,8 +220,8 @@ jobs:
       - *fetch-release
       - run: python3 tests/install_test.py
       - run: go vet ./...
-      # The installer's tests take five of the job's minutes, so these end before it does, with the name of the
-      # test they stopped in. The limit on processes keeps a test that starts more and more from taking the
+      # The installer's tests take eight of the job's minutes, and these still end before it does, with the name
+      # of the test they stopped in. The limit on processes keeps a test that starts more and more from taking the
       # machine, and the log with it.
       - run: ulimit -u 1000 && go test -v -timeout 4m ./...
         env:

@@ -142,9 +142,12 @@ func TestHoldAccidents(t *testing.T) {
 					holdPrompt, scene.command, "don't run it", "=1"}
 				if scene.after != "" {
 					// Wait for output from the original commit and then ask Git what it recorded.
-					answers = append(answers, "\n== commit-finished ==\n", scene.after)
+					answers = append(answers, "\n== commit-finished ==\n", scene.after,
+						scene.result+"\n2\n", "=", // "=" sends nothing: the prompt after the count is awaited too
+						holdPrompt, "exit")
+				} else {
+					answers = append(answers, scene.result, "exit")
 				}
-				answers = append(answers, scene.result, "exit")
 				out := h.run(t, answers)
 				t.Logf("\n%s", out)
 				for _, want := range []string{"Not run yet.", scene.title, scene.result} {

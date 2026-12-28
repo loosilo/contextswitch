@@ -382,7 +382,12 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	if plugin == "secrets" {
 		l.Value = mask
 	}
-	l.Whole = partly(l.Value, a.shortValue(p.settings[key]))
+	// Two secrets are not told apart by their lanes: a plan that did not open the keychain would make
+	// an address that stayed look like one with another password. The changes of a switch say which.
+	secret := p.sensitive(key)
+	if !secret {
+		l.Whole = partly(l.Value, a.shortValue(p.settings[key]))
+	}
 	if live {
 		if names := a.overridden(p)[key]; len(names) > 0 {
 			l.Off, l.Outranked, l.Unset, l.Ignored = true, names, names, a.reg.Get(plugin).Name()+" may not use this"
@@ -392,7 +397,10 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 		return l
 	}
 	if n, ok := p.changed[key]; ok {
-		l.Value, l.Whole, l.Off, l.Note = n.had, partly(n.had, n.hadWhole), true, n.note
+		l.Value, l.Off, l.Note = n.had, true, n.note
+		if !secret {
+			l.Whole = partly(n.had, n.hadWhole)
+		}
 		return l
 	}
 	if !a.changedOutside(p, key) {
@@ -418,9 +426,17 @@ func (a *app) plainLane(p *plan, key string, live bool) ui.HereLane {
 	whole, want := a.shortValue(have), l.Value
 	l.Note, l.Value = shouldBe+want, plugins.HidePasswords(of, whole)
 	l.Whole = partly(l.Value, whole)
-	if sensitiveVar(name, p.sensitive(key)) {
-		l.Note, l.Value, l.Whole = shouldBe+mask, mask, ""
-	} else if beside(want, l.Value) == sameButHidden {
+	if sensitiveVar(name, secret) {
+		l.Value, l.Whole = mask, ""
+		if plugin == "env" {
+			l.Value = a.said(name, have, true)
+		}
+		if want == mask {
+			l.Note = shouldBe + mask
+			return l
+		}
+	}
+	if beside(want, l.Value) == sameButHidden {
 		l.Note = changedOutsideNote
 	}
 	return l

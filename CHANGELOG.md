@@ -14,6 +14,12 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ### Added
 
+- An address with a password from the keychain in it, as `postgres://app:${DB_PASS}@db.bakery.test`, now
+  shows everything but the password, so you can see which database a terminal is on. Before, all of it was
+  dots. [What shows as dots](docs/secrets.md#what-is-hidden) says when it still is.
+- A switch that replaces a value you had set before your first switch now says what it was, with anything
+  secret as dots.
+- A password that is missing names the command that stores it.
 - Run `coswitch new` in a work folder to name a context and switch to it. It offers the git address used
   there and the variables in its `.env`, with possible secrets going to the keychain. Run `coswitch folder`
   to give a context its folder. A `PATH` in `.env` is taken only with `$PATH` in it, so the terminal keeps

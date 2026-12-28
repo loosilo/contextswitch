@@ -279,6 +279,8 @@ func (a *app) holdSettings(m *hold.Message, command hold.Command, names []string
 // holdSettingChanges is what switching would change for a line that makes no commit, each by the name a
 // person gave it.
 func (a *app) holdSettingChanges(p holdPlan, command hold.Command) []holdSetting {
+	a.next = &p.frame
+	defer func() { a.next = nil }()
 	var changes []holdSetting
 	seen := map[string]int{}
 	cur := a.rawSettings(a.state.Frame)

@@ -80,8 +80,9 @@ func TestAPasswordChangedInTheKeychainIsNotShownAsTheTerminals(t *testing.T) {
 	if again != upToDate {
 		t.Errorf("the keychain was asked %d times, %d when up to date", again, upToDate)
 	}
+	shown := map[string]string{"DB_PASSWORD": mask, "DATABASE_URL": "postgres://app:" + mask + "@db.example/app"}
 	for _, l := range w.a.hereTerminal().Lanes {
-		if changed := l.Label == "DB_PASSWORD" || l.Label == "DATABASE_URL"; changed && (l.Check || !l.Off || l.Value != mask) {
+		if want, changed := shown[l.Label]; changed && (l.Check || !l.Off || l.Value != want) {
 			t.Errorf("%s: %+v", l.Label, l)
 		}
 	}
@@ -91,7 +92,7 @@ func TestAnAddressChangedInTheContextIsNotBlamedOnTheKeychain(t *testing.T) {
 	w, _, asked := keptWorld(t)
 	w.reconfigure(strings.Replace(keptContext, "@db.example", "@db2.example", 1))
 	said, _ := shownBy(t, w, asked)
-	if !strings.Contains(said, "context now has another") || strings.Contains(said, "keychain now has another") || strings.Contains(said, "db2.example") {
+	if !strings.Contains(said, "context now says postgres://app:"+mask+"@db2.example/app") || strings.Contains(said, "keychain now has another") || strings.Contains(said, "zz-") {
 		t.Errorf("the address changed:\n%s", said)
 	}
 }

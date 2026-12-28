@@ -55,12 +55,13 @@ $ coswitch use bakery
 Switched to bakery
   DB_HOST    db.bakery.test
   DB_PASS    ••••••  new
-  DB_URL     ••••••  new
+  DB_URL     postgres://app:••••••@db.bakery.test  new
 $ echo $DB_URL
 postgres://app:plum-tart@db.bakery.test
 ```
 
-On your screen there are dots. Beside them, `new` means the terminal didn't have that variable, `changed` that
+On your screen the password is dots and the rest of the address can be read, so you see which database this
+terminal is on. Beside a value with dots in it, `new` means the terminal didn't have that variable, `changed` that
 it had another value, and `same` that nothing moved. Your program gets the real address, password included.
 Start it the way you always do, from this terminal. One that was already running keeps what it was started
 with.
@@ -137,8 +138,8 @@ contexts:
     DB_URL: postgres://app:${DB_PASS}@db.bakery.test
 ```
 
-If the password isn't in the keychain, the switch stops and names what is missing. So do `coswitch show bakery`
-and `coswitch doctor`, without a switch. [Running one command](scripts.md) in the context, or [borrowing its
+If the password isn't in the keychain, the switch stops, names what is missing and prints the command that
+stores it. `coswitch show bakery` and `coswitch doctor` tell you the same without a switch. [Running one command](scripts.md) in the context, or [borrowing its
 variables](lanes.md), fills in the address the same way. Your program never starts with half an address. Without
 `${DB_PASS}`, a password you type straight into `DB_URL` stays in the file as plain text.
 `coswitch secret set DB_URL -c bakery` moves the whole address to the keychain.
@@ -149,6 +150,24 @@ variables](lanes.md), fills in the address the same way. Your program never star
 
 Values from the keychain, variables that are named like a secret, such as `API_TOKEN`, and values made with
 either.
+
+An address made with a secret is the exception. Write `${DB_PASS}` where the password goes, and only that part
+is dots:
+
+```text
+DB_URL
+  postgres://app:••••••@db.bakery.test
+```
+
+The same goes for a secret that is the user, a whole part of the path, or a value after the `?`. All of an
+address is dots when
+
+- its variable is named like a secret itself,
+- the whole of it is in the keychain,
+- it doesn't begin like `postgres://` or `https://`, or has a space or a `|` in it,
+- the secret is stuck to other text, as in `/shop-${DB_PASS}`,
+- or coswitch can't be sure which part was the secret, as after you change a line while a terminal still has
+  its old value.
 
 In any other value, coswitch hides what signs you in and leaves the rest of the address to read. So you can
 share your screen and still see which server you're on:
@@ -217,8 +236,8 @@ Three things to know:
 - **A `/`, `?` or `#` in a password** has to be written `%2F`, `%3F` or `%23`, as programs expect. Written as it
   is, it can end the address early, and part or all of the password is shown.
 - **A line that isn't an address,** such as `host=db password=…`, is shown as written.
-- **When only the password changed,** coswitch says `was the same but for ••••••`. With `--json` both values are
-  the same dots, so a script sees no difference.
+- **When only the password changed,** coswitch says `was the same but for ••••••`. With `--json` the old and the
+  new value read alike, so a script sees no difference.
 
 While you type an address with `://` at a prompt, its password is hidden from the `:` on. If it begins with a
 digit, it shows for as long as it could still be a port.

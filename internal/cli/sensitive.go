@@ -134,12 +134,20 @@ func (p *plan) shown(key string) string {
 	if value == "" || !p.sensitive(key) {
 		return plugins.HidePasswords(key, value)
 	}
+	if p.address != nil && !p.reg.Leaks(key, value) {
+		if form, ok := p.address(p.raw, key, p.frame.Context); ok {
+			return form.shown
+		}
+	}
 	return mask
 }
 
 // said is the value of variable name, as coswitch may show it.
 func (a *app) said(name, value string, secret bool) string {
 	if sensitiveVar(name, secret) {
+		if shown, ok := a.valueAddress(name, value); ok {
+			return shown
+		}
 		return mask
 	}
 	return plugins.HidePasswords(name, a.shortValue(value))
@@ -159,15 +167,22 @@ func (a *app) logged(s config.Settings, key string) string {
 	if raw == "" || !a.sensitive(s, key) {
 		return raw
 	}
-	if keychainDerived(s, key, a.reg) {
+	hidden := func() string {
+		// ${context} stays as written here, like the value it is part of.
+		if form, ok := a.addressOf(s, key, "${context}"); ok {
+			return form.shown
+		}
 		return mask
+	}
+	if keychainDerived(s, key, a.reg) {
+		return hidden()
 	}
 	own := raw
 	for _, ref := range config.Refs(raw) {
 		own = strings.Replace(own, ref, "", 1)
 	}
 	if own != "" || !config.Resolves(s, key, "", a.reg.Resolve, a.state.BaseLookup(a.lookup)) {
-		return mask
+		return hidden()
 	}
 	return raw
 }
@@ -363,14 +378,18 @@ func hideBare(text string, passwords []string) string {
 // otherwise have that part quoted back as the name of a setting or a variable.
 func (a *app) expandError(f terminal.Frame, raw config.Settings, err error) error {
 	var ref *config.ReferenceError
-	if !errors.As(err, &ref) || !a.sensitive(raw, ref.Key) && len(plugins.Passwords(ref.Key, raw[ref.Key])) == 0 {
+	if !errors.As(err, &ref) {
+		return err
+	}
+	hide := a.sensitive(raw, ref.Key) || len(plugins.Passwords(ref.Key, raw[ref.Key])) > 0
+	if !hide || !ref.Unknown && !a.mayBeText(raw, ref) {
+		if name := ref.Unset(); f.Context != "" && plugins.LooksSecret(name) {
+			return fmt.Errorf("%w\nstore it with `coswitch secret set %s -c %s`", err, name, shellWord(f.Context))
+		}
 		return err
 	}
 	said := "names no setting"
 	if !ref.Unknown {
-		if !a.mayBeText(raw, ref) {
-			return err
-		}
 		said = "is not set (not repeated: it may be part of the secret)"
 	}
 	repair := "type it with $${ for a literal ${"

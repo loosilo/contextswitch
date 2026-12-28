@@ -38,6 +38,8 @@ type app struct {
 	reg     *plugins.Registry
 	stopped map[string]error // contexts with settings of a plugin whose name coswitch has taken
 	state   *terminal.State
+	before  *terminal.State // as the command found it
+	next    *terminal.Frame // of a preview: the frame it says the terminal would have
 	world   plugins.World
 	stderr  io.Writer // what people read
 	stdout  io.Writer // data: --json, lists for scripts
@@ -73,7 +75,7 @@ func newApp() (*app, error) {
 	}
 	a.reg = plugins.NewRegistry(plugins.FindUser(filepath.Join(confDir, "plugins")))
 	a.nameParts()
-	a.state = terminal.Load(os.Getenv)
+	a.state, a.before = terminal.Load(os.Getenv), terminal.Load(os.Getenv)
 	for _, entry := range os.Environ() {
 		name, value, _ := strings.Cut(entry, "=")
 		plugins.Seen(name, value)

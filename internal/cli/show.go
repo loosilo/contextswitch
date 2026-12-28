@@ -107,6 +107,13 @@ func (a *app) printRows(p *plan) {
 	for _, r := range rows {
 		left := fmt.Sprintf("%-22s %s", a.reg.Said(r.Key), a.word(r.Key, a.shortValue(r.Value), p.settings))
 		var notes []string
+		saved := func() string {
+			said := a.word(r.Key, r.Saved, p.saved)
+			if p.raw[r.Key] == p.saved[r.Key] {
+				return said // set here to what is saved: nothing hidden differs
+			}
+			return beside(said, p.shown(r.Key)) // the setting of this terminal, not a value changed by hand
+		}
 		if r.Written != "" {
 			notes = append(notes, "= "+r.Written)
 		}
@@ -115,9 +122,9 @@ func (a *app) printRows(p *plan) {
 		}
 		switch {
 		case r.From != "":
-			notes = append(notes, "from "+r.From+", saved: "+beside(a.word(r.Key, r.Saved, p.saved), r.Value))
+			notes = append(notes, "from "+r.From+", saved: "+saved())
 		case r.Changed:
-			notes = append(notes, "changed here, saved: "+beside(a.word(r.Key, r.Saved, p.saved), r.Value))
+			notes = append(notes, "changed here, saved: "+saved())
 		}
 		cols = append(cols, [2]string{left, strings.Join(notes, ", ")})
 	}
@@ -317,6 +324,7 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 	p.cd, _ = a.folderMove(p) // a folder that is missing is told by use, which stops there
 	sim := a.state.Copy()
 	sim.Push(f)
+	a.next = &f // the terminal stays where it is, and the addresses said here are those of f
 	changes := sim.Apply(p.vars(), p.dirs(), a.lookup)
 	files := a.fileChanges(terminalID(), p.effect.Files)
 	p.kubeIs = a.kubeAgain(p, files)
@@ -335,7 +343,15 @@ func (a *app) showContext(f terminal.Frame, asJSON bool) error {
 			}
 			v := map[string]any{"name": c.Name, "from": c.From, "value": hidden(c.New), "was": hidden(c.Old)}
 			if sensitiveVar(c.Name, c.Secret) {
-				v["value"], v["was"] = mask, mask
+				said := func(value *string) string {
+					if value != nil {
+						if shown, ok := a.valueAddress(c.Name, *value); ok {
+							return shown
+						}
+					}
+					return mask
+				}
+				v["value"], v["was"] = said(c.New), said(c.Old)
 			}
 			vs = append(vs, v)
 		}

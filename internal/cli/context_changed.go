@@ -206,8 +206,10 @@ func pluginOf(key string) string {
 func (a *app) saysNow(p *plan, key string) string {
 	value := p.settings[key]
 	switch {
-	case strings.HasPrefix(key, "secrets.") || value != "" && p.sensitive(key):
+	case strings.HasPrefix(key, "secrets."):
 		return mask
+	case value != "" && p.sensitive(key):
+		return p.shown(key)
 	case key == "aws.profile":
 		return joinShown(a.awsShown(value))
 	case value == "":
@@ -238,6 +240,8 @@ func (a *app) hasFor(p *plan, key string) (value, role, whole string) {
 		value = g.Value
 	}
 	switch {
+	case value != "" && secret && plugin == "env":
+		return a.said(name, value, true), "", ""
 	case value != "" && secret:
 		return mask, "", ""
 	case key == "aws.profile" && value != "":

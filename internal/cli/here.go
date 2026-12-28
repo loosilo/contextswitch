@@ -210,20 +210,33 @@ func (d *hereData) bringPlan(t *ui.HereTerminal, p *plan) {
 		} else if reader, ok := a.reg.Get(plugin).(plugins.Reader); ok {
 			gone.Value = reader.Now(before, name)
 		}
-		whole := a.shortValue(gone.Value)
+		raw := gone.Value
+		whole := a.shortValue(raw)
 		gone.Value = plugins.HidePasswords(cmp.Or(from, l.Key), whole)
-		if gone.Value != "" && (sensitiveVar(from, false) || l.Value == mask) {
-			gone.Value = mask
+		hidden := false
+		switch {
+		case gone.Value == "":
+		case sensitiveVar(from, false):
+			gone.Value, hidden = mask, true
+		case l.Value == mask || a.state.HoldsSecret(from):
+			// It takes the place of a secret: shown only where nothing in it can be read two ways.
+			gone.Value, hidden = a.said(from, raw, true), true
 		}
-		gone.Whole = partly(gone.Value, whole)
+		if !hidden {
+			gone.Whole = partly(gone.Value, whole)
+		}
 		if !a.part(plugin).goesTo(p, &gone) {
 			continue // nobody can say
 		}
 		if now := joinShown(gone.DisplayValue(), gone.Role); gone.Was == now {
-			if l.Whole == gone.Whole {
+			switch have, _ := a.lookup(from); {
+			case hidden && from != "" && have != raw:
+				gone.Was = "" // dots look alike: the changes say it moved
+			case l.Whole == gone.Whole:
 				continue // it is still what it was
+			default:
+				gone.Was = beside(gone.Was, now)
 			}
-			gone.Was = beside(gone.Was, now)
 		}
 		t.Lanes = append(t.Lanes, gone)
 	}

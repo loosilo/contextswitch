@@ -612,7 +612,8 @@ class BoxTest(unittest.TestCase):
     """The box from the front page, pasted as it stands into real shells in an empty home.
 
     curl is a stand-in that answers the two addresses from a local folder. The other releases are built
-    from the tag of 0.2.1, so the page and the program can be published in either order.
+    from the tags of 0.2.1, so the page and the program can be published in either order, and of 0.3.1,
+    which an update starts from.
     """
 
     @classmethod
@@ -620,16 +621,21 @@ class BoxTest(unittest.TestCase):
         cls.world = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.world.cleanup)
         world = Path(cls.world.name)
-        old_source = world / "v0.2.1"
-        old_source.mkdir()
-        # CI fetches this tag. Without it these tests fail: a skipped one would pass for checked.
-        archive = subprocess.run(["git", "archive", "v0.2.1"], cwd=ROOT, check=True, capture_output=True).stdout
-        subprocess.run(["tar", "-x", "-C", str(old_source)], input=archive, check=True)
+        tagged = {}
+        for tag in ["v0.2.1", "v0.3.1"]:
+            tagged[tag] = world / tag
+            tagged[tag].mkdir()
+            # CI fetches these tags. Without them these tests fail: a skipped one would pass for checked.
+            archive = subprocess.run(["git", "archive", tag], cwd=ROOT, check=True, capture_output=True).stdout
+            subprocess.run(["tar", "-x", "-C", str(tagged[tag])], input=archive, check=True)
+        old_source = tagged["v0.2.1"]
         cls.releases = {}
         for name, source, version, installer in [
                 ("new", ROOT, "v0.3.0", ROOT / "install.sh"),
                 ("old program", old_source, "v0.2.1", ROOT / "install.sh"),
-                ("old installer", ROOT, "v0.3.0", old_source / "install.sh")]:
+                ("old installer", ROOT, "v0.3.0", old_source / "install.sh"),
+                ("0.3.1", tagged["v0.3.1"], "v0.3.1", tagged["v0.3.1"] / "install.sh"),
+                ("update", ROOT, "v0.4.0", ROOT / "install.sh")]:
             release = world / name
             release.mkdir()
             (release / "install.sh").write_bytes(installer.read_bytes())
@@ -887,6 +893,63 @@ exec "$FIXTURE_CURL" "$@"
                     self.assertIn("value=<orders>", window.run('coswitch back && printf "value=<%s>\\n" "$API"'))
                     self.assertIn("value=<original>", window.run('coswitch off && printf "value=<%s>\\n" "$API"'))
                 self.assertEqual(self.contents(), before)
+
+    def test_an_update_from_0_3_1_holds_nothing_until_a_yes(self):
+        for shell in ["zsh", "bash"]:
+            for answer, told, now in [("", "Left off, and not asked again", "Hold is off: nothing waits."),
+                                      ("y", "On for commits.", "Hold is on for commits")]:
+                with self.subTest(shell + ": " + (answer or "Enter")):
+                    self.setUp()
+                    had, _ = self.paste(shell, ["", ""], release="0.3.1")
+                    self.assert_works(had, "v0.3.1")
+                    (self.home / ".config/coswitch/config.yaml").write_text(
+                        "contexts:\n  bikes: {folder: ~/bikes, git: {email: noor@bikes.example}}\n"
+                        "  ridge: {folder: ~/thesis, git: {email: noor@ridge.example}}\n")
+                    # A repository in one context's folder, whose commits carry the other one's address.
+                    repo = self.home / "bikes"
+                    repo.mkdir()
+                    for args in [["init", "-q"], ["config", "user.name", "Noor"],
+                                 ["config", "user.email", "noor@ridge.example"]]:
+                        subprocess.run(["git", "-C", str(repo), *args], check=True)
+
+                    def commits():
+                        return int(subprocess.run(["git", "-C", str(repo), "rev-list", "--count", "HEAD"],
+                                                  check=True, capture_output=True, text=True).stdout)
+
+                    updated, _ = self.paste(shell, [], release="update", new_window=True)
+                    self.assertNotIn("[y/N]", updated.text())  # the installer asks nothing about it
+                    self.assert_works(updated, "v0.4.0")
+                    updated.run("cd ~/bikes && git commit -qm one --allow-empty")
+                    self.assertEqual(commits(), 1, updated.text())
+                    (self.home / "script").write_text("coswitch list\n")
+                    self.assertNotIn("[y/N]", updated.run("sh ~/script"))
+                    self.assertFalse((self.home / ".local/state/coswitch/hold-enabled").exists())
+
+                    updated.type("coswitch list")
+                    updated.expect(r"\[y/N\] $")
+                    updated.type(answer)
+                    updated.expect(re.escape(told))
+                    updated.wait_prompt()
+                    if answer:
+                        updated.type("git commit -qm two --allow-empty")
+                        updated.expect("don't run it")
+                        time.sleep(0.3)  # a key typed ahead of the question is not its answer
+                        os.write(updated.fd, b"\x1b")
+                        time.sleep(0.5)
+                        os.write(updated.fd, b"\x15")  # zsh leaves the held line in its editor
+                        updated.wait_prompt()
+                        self.assertEqual(commits(), 1, updated.text())
+                    else:
+                        updated.run("git commit -qm two --allow-empty")
+                        self.assertEqual(commits(), 2, updated.text())
+
+                    # Once: not in a new window, and not after the box is run over it again.
+                    later = self.terminal(shell, "update", new_window=True)
+                    again, _ = self.paste(shell, [], release="update", new_window=True)
+                    for window in [updated, later, again]:
+                        self.assertNotIn("[y/N]", window.run("coswitch list"))
+                        self.assertIn(now, window.run("coswitch hold"))
+                    self.assertEqual(updated.text().count("[y/N]"), 1, updated.text())
 
     def test_no_to_the_program_of_0_2_1_writes_nothing(self):
         t, _ = self.paste("zsh", ["n"], release="old program")

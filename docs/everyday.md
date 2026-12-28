@@ -126,8 +126,8 @@ $ coswitch list
 ## Before a commit goes out with the wrong email
 
 You open a client's folder in a terminal you were using for another job. You type `git commit`, and only
-then remember which email that client's history carries. With hold on, the line does not run yet. In its
-place you see what it would have used:
+then remember which email that client's history carries. With hold, the line does not run yet. In its place
+you see what it would have used:
 
 ```text
   Not run yet. This folder belongs to bikes, but this terminal has not been switched.
@@ -138,17 +138,31 @@ place you see what it would have used:
     esc  don't run it
 ```
 
-Press `1`. The terminal switches to `bikes` and the commit is made with the client's address. A deploy about
-to use another project's settings is held the same way, and so is a script about to read the wrong data.
+Press `1`. The terminal switches to `bikes` and the commit is made with the client's address.
 
-Turn it on once, in zsh or Bash:
+A new install does this from the start, for commits, once you accept the setup that the installer and
+`coswitch init` offer. Only a commit that would carry another context's email, in a context's folder, waits.
+Everything else runs as it would without hold. The first time, the question ends with one more line:
 
-```sh
-coswitch hold on
+```text
+  To stop this for good: coswitch hold off. To hold deploys and scripts too:
+  coswitch hold on.
 ```
 
-It goes by folders, so give each context its `folder:` in [your contexts file](projects.md). On the right
-context it says nothing.
+If you had coswitch before, an update leaves hold off. When you next type a command such as `coswitch use` on
+its own, in a new terminal, coswitch asks once whether to hold commits, and Enter means no. A script is never
+asked.
+
+```sh
+coswitch hold           # what waits now
+coswitch hold commits   # commits only
+coswitch hold on        # commits, annotated tags, deploys and scripts
+coswitch hold off       # nothing
+```
+
+With `coswitch hold on`, a deploy about to use another project's settings is held the same way, and so is a
+script about to read the wrong data. Hold works in zsh and Bash. It goes by folders, so give each context its
+`folder:` in [your contexts file](projects.md). On the right context it says nothing.
 
 | Press | What happens |
 | --- | --- |
@@ -162,24 +176,33 @@ waits for your key. Enter is not an answer, and neither is anything typed before
 The folder's context may need something this machine does not have yet, such as a Kubernetes context or a
 Node version. The line still waits. The question says what is missing, and offers `r` and Esc.
 
-Git can be slow to answer, on a busy machine or a slow disk. `hold` gives it about a second and a half. If
-that is not enough, the commit runs and you are told, once for each line you type:
+Sometimes `hold` can't look at a line: git or coswitch is too slow to answer on a busy machine or a slow
+disk, or your contexts file can't be read. It doesn't keep you waiting. The line runs, and you are told,
+once for each line you type:
 
 ```text
 hold: this commit was not checked in time. See git log before you push.
 ```
 
-You don't get that message in a folder that no context names. Nor do you for a git alias, such as `git ci`,
-if git is too slow to say what the alias stands for: that commit runs without a word.
+With `coswitch hold on`, a deploy or a script says:
 
-`coswitch hold off` stops it in every open terminal. If a terminal was open when you updated, `hold on`
-prints the one line that starts it there.
+```text
+hold: this command was not checked in time. It runs as this terminal is set.
+```
+
+Lines such as `ls`, `cd` and `git status` say nothing. While coswitch can't read your folders it doesn't know
+which folder is whose, so you may see the message in a folder that no context names. You never do if none of
+your contexts has a `folder:`.
+
+`coswitch hold off` stops it in every open terminal, and it stays off after an update or a new install over
+this one. If a terminal was open when you updated, `hold on` prints the one line that starts it there.
 
 What it does not catch:
 
-- It reads what you type. A commit from your editor's button, what a script or an AI agent runs, and
-  `coswitch run` go ahead.
-- Of git it asks about what makes a commit or an annotated tag. `git push` goes ahead.
+- It reads what you type. A commit from your editor's button, what a script, a shell function of your own or
+  an AI agent runs, and `coswitch run` go ahead.
+- Of git it asks about the commands that can make a commit, and `git push` goes ahead. An annotated tag waits
+  only with `coswitch hold on`.
 - It goes by the folder the line runs in. `python3 ~/thesis/summary.py` typed at home goes ahead.
 - In Bash, `git -C site commit` and commands in brackets, such as `(cd site && ./deploy)`, go ahead wherever
   you type them. `cd site && ./deploy` and `cd site && git commit` go ahead too, unless you type them in a folder

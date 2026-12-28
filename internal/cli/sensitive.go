@@ -383,8 +383,9 @@ func (a *app) expandError(f terminal.Frame, raw config.Settings, err error) erro
 	}
 	hide := a.sensitive(raw, ref.Key) || len(plugins.Passwords(ref.Key, raw[ref.Key])) > 0
 	if !hide || !ref.Unknown && !a.mayBeText(raw, ref) {
-		if name := ref.Unset(); f.Context != "" && plugins.LooksSecret(name) {
-			return fmt.Errorf("%w\nstore it with `coswitch secret set %s -c %s`", err, name, shellWord(f.Context))
+		// For a lane taken from another context, the password belongs to that one.
+		if name, context := ref.Unset(), a.blame(f, raw, "", ref); context != "" && plugins.LooksSecret(name) {
+			return fmt.Errorf("%w\nstore it with `coswitch secret set %s -c %s`", err, name, shellWord(context))
 		}
 		return err
 	}

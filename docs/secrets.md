@@ -166,8 +166,13 @@ address is dots when
 - the whole of it is in the keychain,
 - it doesn't begin like `postgres://` or `https://`, or has a space or a `|` in it,
 - the secret is stuck to other text, as in `/shop-${DB_PASS}`,
+- it has two `@`, or a `/`, `?` or `#` before the `@`, since a password can hold those signs,
+- something that looks like a key is written in it as it is,
 - or coswitch can't be sure which part was the secret, as after you change a line while a terminal still has
   its old value.
+
+A value you had set before your first switch can be read this way only when your context keeps its own secret
+where a password or a `token=` goes. A secret kept in the path, for one, means the old value is all dots.
 
 In any other value, coswitch hides what signs you in and leaves the rest of the address to read. So you can
 share your screen and still see which server you're on:

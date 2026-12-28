@@ -110,6 +110,7 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		var broken []string
 		where := map[string][]string{}
 		cautions := map[string]bool{}
+		unstoredBy := map[string]unstored{} // by the message that was said
 		say := func(message, label string) {
 			if where[message] == nil {
 				broken = append(broken, message)
@@ -119,6 +120,9 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 		checkRefs := func(label string, f terminal.Frame, raw config.Settings) {
 			in, err := read.resolveSettings(f, raw, base, false)
 			if err != nil {
+				if u := (unstored{}); errors.As(err, &u) {
+					unstoredBy[err.Error()] = u
+				}
 				say(err.Error(), label)
 				return
 			}
@@ -167,7 +171,11 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 			if n := len(names); n > 1 && strings.HasPrefix(names[n-1], "this terminal (") {
 				names = names[:n-1]
 			}
-			line := strings.Join(names, ", ") + ": " + message
+			shown, fix := message, ""
+			if u, ok := unstoredBy[message]; ok {
+				shown, fix = u.err.Error(), u.command
+			}
+			line := strings.Join(names, ", ") + ": " + shown
 			switch {
 			case strings.HasPrefix(line, "this terminal ("):
 			case len(names) > 1:
@@ -178,7 +186,7 @@ func (a *app) doctorChecks(ctx context.Context) []func() (bool, string, string) 
 			if cautions[message] && a.width > 4 { // a sentence, not to be broken inside a word
 				line = strings.ReplaceAll(wrapWords(line, a.width-4), "\n", "\n    ")
 			}
-			checks = append(checks, func() (bool, string, string) { return false, line, "" })
+			checks = append(checks, func() (bool, string, string) { return false, line, fix })
 		}
 	}
 	cfg, err := aws.Load(a.home)

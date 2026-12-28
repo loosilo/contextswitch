@@ -374,6 +374,16 @@ func hideBare(text string, passwords []string) string {
 	return text
 }
 
+// unstored is a password that is not stored yet, and the command that stores it, which doctor prints
+// apart, as it prints its other commands.
+type unstored struct {
+	err     error
+	command string
+}
+
+func (u unstored) Error() string { return u.err.Error() + "\nstore it with `" + u.command + "`" }
+func (u unstored) Unwrap() error { return u.err }
+
 // expandError keeps a secret out of the error of its ${...}: a password with ${ in it would
 // otherwise have that part quoted back as the name of a setting or a variable.
 func (a *app) expandError(f terminal.Frame, raw config.Settings, err error) error {
@@ -385,7 +395,7 @@ func (a *app) expandError(f terminal.Frame, raw config.Settings, err error) erro
 	if !hide || !ref.Unknown && !a.mayBeText(raw, ref) {
 		// For a lane taken from another context, the password belongs to that one.
 		if name, context := ref.Unset(), a.blame(f, raw, "", ref); context != "" && plugins.LooksSecret(name) {
-			return fmt.Errorf("%w\nstore it with `coswitch secret set %s -c %s`", err, name, shellWord(context))
+			return unstored{err, "coswitch secret set " + name + " -c " + shellWord(context)}
 		}
 		return err
 	}

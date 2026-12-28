@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -135,10 +134,17 @@ func askNewGit(p *newPrompt, git newGitFacts) (string, error) {
 	if git.now != "" {
 		question = fmt.Sprintf("Git address for commits here [%s]: ", git.now)
 	}
+	var offered []string
 	if len(git.choices) > 0 {
 		p.say("Git address for commits here")
-		for i, choice := range git.choices {
-			p.say(fmt.Sprintf("  %d  %s", i+1, cmp.Or(choice.Address, "(no address)")))
+		for _, choice := range git.choices {
+			// Git uses its own address where a context has none: an empty one is shown, not offered.
+			if choice.Address == "" {
+				p.say("  -  (no address)")
+			} else {
+				offered = append(offered, choice.Address)
+				p.say(fmt.Sprintf("  %d  %s", len(offered), choice.Address))
+			}
 			p.say("     " + choice.Why)
 		}
 		question = "Choose a number or enter another address: "
@@ -152,8 +158,8 @@ func askNewGit(p *newPrompt, git newGitFacts) (string, error) {
 		if answer == "" && len(git.choices) == 0 {
 			return git.now, nil
 		}
-		if n, err := strconv.Atoi(answer); err == nil && n > 0 && n <= len(git.choices) {
-			return git.choices[n-1].Address, nil
+		if n, err := strconv.Atoi(answer); err == nil && n > 0 && n <= len(offered) {
+			return offered[n-1], nil
 		}
 		if newEmail(answer) {
 			return answer, nil

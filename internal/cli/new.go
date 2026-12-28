@@ -355,8 +355,8 @@ func (a *app) newVariables(p *newPrompt, d *newDraft, dir string) error {
 		}
 		v := newVariable{value: dotenvValue(written), quoted: strings.HasPrefix(strings.TrimSpace(written), "'")}
 		if name == "PATH" {
-			if _, ok := ownPath(v.value, v.quoted); !ok {
-				p.say(pathLeftOut)
+			if why := pathLeftOut(v.value, v.quoted); why != "" {
+				p.say(why)
 				continue
 			}
 		} else if ui.HoldsSecret(name, v.value) {
@@ -381,7 +381,16 @@ func mayBeSecret(name, value string) bool {
 	return ui.HoldsSecret(name, value)
 }
 
-const pathLeftOut = "PATH is left out: without $PATH in it, or with another $, this terminal would lose its programs."
+// pathLeftOut is why a PATH is not written in the file, or "" for one that is. It never quotes it.
+func pathLeftOut(value string, quoted bool) string {
+	if _, ok := ownPath(value, quoted); !ok {
+		return "PATH is left out: without $PATH in it, or with another $, this terminal would lose its programs."
+	}
+	if ui.PathHoldsSecret(value) {
+		return "PATH is left out: a part of it reads like a secret, and the file would keep it as plain text."
+	}
+	return ""
+}
 
 // ownPath is a PATH as the config writes it, with the terminal's own in it for coswitch to fill in. It is
 // not ok for one that would leave that out: a switch would take the terminal's programs from it.
@@ -428,10 +437,12 @@ func (a *app) unfinished(d newDraft, told map[string]bool) (notes, need []string
 			return keychainNote(d, need, told), need, nil
 		}
 	}
-	if _, ok := d.dotenv["PATH"]; ok && !told["PATH"] {
-		if _, set := im.a.cfg.Contexts[d.name].Settings["env.PATH"]; !set {
-			told["PATH"] = true
-			notes = append(notes, pathLeftOut+" Press Enter to go on.")
+	if path, ok := d.dotenv["PATH"]; ok && !told["PATH"] {
+		if why := pathLeftOut(path, d.quoted["PATH"]); why != "" {
+			if _, set := im.a.cfg.Contexts[d.name].Settings["env.PATH"]; !set { // one typed by hand takes its place
+				told["PATH"] = true
+				notes = append(notes, why+" Press Enter to go on.")
+			}
 		}
 	}
 	kept := slices.DeleteFunc(keptAsWritten(d, im), func(name string) bool { return told[name] })
@@ -524,7 +535,9 @@ func mayHoldSecret(d newDraft, im *envImport, name string) bool {
 		value = "https://" + rest
 	}
 	line := im.lines[name]
-	return line != nil && line.secret || plugins.LooksSecret(name) || ui.HoldsSecret(name, value)
+	// The plan judged the value as written: one that goes to the keychain is a secret here too.
+	kept := im.a.cfg.Contexts[d.name].Settings["secrets."+name] != ""
+	return kept || line != nil && line.secret || plugins.LooksSecret(name) || ui.HoldsSecret(name, value)
 }
 
 // keptBecause is why a value keeps its $.
@@ -605,7 +618,8 @@ func (a *app) prepareNew(cfg *config.Config, d newDraft) (*envImport, error) {
 	if v, typed := d.typed["PATH"]; typed {
 		path, quoted = v.value, v.quoted
 	}
-	if form, ok := ownPath(path, quoted); ok {
+	if pathLeftOut(path, quoted) == "" {
+		form, _ := ownPath(path, quoted)
 		saved["env.PATH"] = form
 		cfg.Set(d.name, "env.PATH", form)
 	}

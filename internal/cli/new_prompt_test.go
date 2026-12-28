@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/loosilo/contextswitch/internal/hold"
 )
 
 // typeByHand gives the prompt one byte at a time, so it draws after each key, and returns every frame.
@@ -192,5 +194,22 @@ func TestNewDrawsOrdinaryFoldersInPATH(t *testing.T) {
 		if _, err := p.line("  ", true); err != nil || strings.Contains(out.String(), "•") {
 			t.Errorf("%q: %v\n%q", folders, err, out.String())
 		}
+	}
+}
+
+// Git takes its own address for an empty one, so a number that stood for none would change nothing.
+func TestNewOffersNoEmptyAddressToChoose(t *testing.T) {
+	var out strings.Builder
+	p := &newPrompt{in: bufio.NewReader(strings.NewReader("2\r")), out: &out, width: 100}
+	got, err := askNewGit(p, newGitFacts{inside: true, now: "nia@bakery.example", choices: []hold.Choice{
+		{Address: "nia@bakery.example", Why: "2 commits here"},
+		{Address: "", Why: "1 commit here"},
+		{Address: "nia@elsewhere.example", Why: "1 commit here"},
+	}})
+	if err != nil || got != "nia@elsewhere.example" {
+		t.Errorf("2 chose %q, %v\n%s", got, err, out.String())
+	}
+	if !strings.Contains(out.String(), "(no address)") {
+		t.Errorf("the commits with no address are not shown:\n%s", out.String())
 	}
 }

@@ -8,10 +8,11 @@ terminal -tty zsh slow.sh 'Name [bakery]' '' 'Choose a number or enter another a
 stdout 'ADDRESS=nia@elsewhere.example'
 
 # Git records an address with no @, or none at all. Both count as another address, so Enter is no answer.
+# No number stands for none: git would go on with its own.
 mkdir home/florist
-terminal -tty zsh florist.sh 'Name [florist]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' '3' 'Enter on an empty line' '' 'Save and switch this terminal' ''
-stdout '\(no address\)'
-stdout 'nia-work'
+terminal -tty zsh florist.sh 'Name [florist]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' '3' 'an address such as you@example.com' '2' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+stdout '-  \(no address\)'
+stdout '2  nia-work'
 stdout 'ADDRESS=nia-work'
 grep 'git: nia-work' home/.config/coswitch/config.yaml
 

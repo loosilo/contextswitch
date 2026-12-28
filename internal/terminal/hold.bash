@@ -33,6 +33,29 @@ _coswitch_hold_bash_hook() {
   [[ $all == *"$nl$1$nl"* ]]
 }
 
+# Typed at the prompt, alone on its line: not by a script, a function, a startup file or a longer line.
+# The words are those coswitch was given.
+_coswitch_hold_typed() {
+  (( ${#FUNCNAME[@]} == 2 )) && [[ -o history ]] || return 1
+  local line number word alias_is
+  line=$(HISTTIMEFORMAT= builtin history 1)
+  line=${line#"${line%%[!\ ]*}"} # its number, a star on a line that was edited, and the line
+  number=${line%%[!0-9]*}
+  # HISTCMD tells a typed command from what PROMPT_COMMAND runs. From Bash 5.1 a typed one has the number
+  # of the last line in the history and a hook the one after; before that a hook has 1, a typed one more.
+  if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )); then
+    [[ $HISTCMD == "$number" ]] || return 1
+  else
+    (( HISTCMD > 1 )) || return 1
+  fi
+  line=${line#"$number"}
+  line=${line#\*}
+  line=${line#"${line%%[![:space:]]*}"}
+  word=${line%%[[:space:]]*}
+  alias_is=$(alias -- "$word" 2>/dev/null)
+  _coswitch_hold_asked "$line" "${alias_is#*=}" "$@"
+}
+
 # Returns 0 when the command may run.
 _coswitch_hold_bash_ask() {
   local _coswitch_hold_line=$1 _coswitch_hold_packet=''
@@ -42,6 +65,7 @@ _coswitch_hold_bash_ask() {
   [[ -z ${_coswitch_hold_bash_no-} ]] || return 1
   shopt -q extdebug && _coswitch_hold_enabled || return 0
   [[ -z ${_coswitch_hold_bash_switched-} ]] || return 0
+  [[ $_coswitch_hold_mode != commits ]] || _coswitch_hold_may_commit "$1" || return 0
   ! _coswitch_hold_bash_hook "$1" || return 0
   # A line that has been told a commit was not checked does not wait for git again, over another commit in
   # the same folder.

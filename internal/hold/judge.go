@@ -1,6 +1,6 @@
 // Package hold is what `coswitch hold` knows: which parts of a line are worth stopping for, what the
-// commits of a folder say about whose it is, and the message shown in the line's place. The shells hold no
-// list of their own.
+// commits of a folder say about whose it is, and the message shown in the line's place. The shells have one
+// list of their own, of git's words that commit nothing, and a test holds it to this package's.
 package hold
 
 import (

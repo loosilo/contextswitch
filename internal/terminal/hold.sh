@@ -21,9 +21,169 @@ _coswitch_hold_index() {
   [[ $_coswitch_hold_source == "$2" && $_coswitch_hold_exists == "$3" ]]
 }
 
+# The file holds one word: off, commits or all. Without it nobody has chosen, and nothing is held. It is
+# read for every line, so that `coswitch hold off` reaches the terminals already open.
 _coswitch_hold_enabled() {
-  [[ -z ${in_coswitch_plugin-}${in_coswitch_run-} &&
-     -f ${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled ]]
+  [[ -z ${in_coswitch_plugin-}${in_coswitch_run-} ]] || return 1
+  local file=${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled
+  [[ -f $file && -r $file ]] || return 1
+  _coswitch_hold_mode=
+  { IFS= read -r _coswitch_hold_mode <"$file"; } 2>/dev/null || :
+  [[ $_coswitch_hold_mode != off ]]
+}
+
+# A line without its quoting, so that g'i't is seen for the git it is. It is only looked at, never run.
+_coswitch_hold_plain() {
+  local b='\' q="'" d='"' s='$' nl=$'\n'
+  _coswitch_hold_bare=${1//"$b$nl"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$s$q"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$s$d"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$q"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$d"/}
+  _coswitch_hold_bare=${_coswitch_hold_bare//"$b"/}
+}
+
+# Whether the line somebody typed is the coswitch command that is running. A hook of the prompt or a file
+# that calls coswitch while their line runs is somebody else, and asks them nothing. $1 is the line, $2 what
+# its first word is an alias for, then the words coswitch was given.
+_coswitch_hold_asked() {
+  local line=$1 alias_is=$2 _coswitch_hold_bare
+  shift 2
+  [[ -n $line && $line != *[\;\&\|$'\n']* ]] || return 1
+  line=${line#"${line%%[![:space:]]*}"}
+  [[ -z $alias_is ]] || line="$alias_is ${line#"${line%%[[:space:]]*}"}"
+  _coswitch_hold_plain "$line"
+  line=$_coswitch_hold_bare
+  [[ ${line%%[[:space:]]*} == coswitch ]] || return 1
+  line=${line#coswitch}
+  line=${line#"${line%%[![:space:]]*}"}
+  if (( $# == 0 )); then [[ -z $line ]]; else [[ ${line%%[[:space:]]*} == "$1" ]]; fi
+}
+
+# Takes one word off the front of $rest into $word, without its quoting. Fails where it cannot tell where
+# the word ends: a name that may split, a pattern, a substitution, a quote left open.
+_coswitch_hold_word() {
+  local c piece
+  word=
+  while [[ -n $rest ]]; do
+    c=${rest:0:1}
+    case $c in
+      ' ' | ';' | '&' | '|' | '<' | '>' | '(' | ')' | "$nl") break ;;
+      "$q" | "$d")
+        piece=${rest:1}
+        case $piece in *"$c"*) ;; *) return 1 ;; esac
+        piece=${piece%%"$c"*}
+        if [[ $c == "$d" ]]; then
+          case $piece in *"$b"* | *'`'* | *'$('*) return 1 ;; esac
+          case $piece in *'$'*) case $piece in *@*) return 1 ;; esac ;; esac
+        fi
+        word+=$piece rest=${rest:${#piece}+2}
+        ;;
+      "$b")
+        (( ${#rest} > 1 )) || return 1
+        word+=${rest:1:1} rest=${rest:2}
+        ;;
+      '$' | '`' | '*' | '?' | '[' | '{' | '}') return 1 ;;
+      *) word+=$c rest=${rest:1} ;;
+    esac
+  done
+}
+
+# The line without what may stand between git and its command: -C and -c with their word, -P and
+# --no-pager. Quoted text is passed over whole, so that a part of it is never taken for a command. A line
+# that cannot be read for certain stays as it is, and is then asked about.
+_coswitch_hold_options() {
+  local tab=$'\t' nl=$'\n' b='\' q="'" d='"' rest done= chunk word piece c skipped
+  _coswitch_hold_short=$1
+  case $1 in *git*-*) ;; *) return ;; esac
+  case $1 in *'$'"$q"*) return ;; esac # $'...' has quoting of its own
+  rest=${1//"$tab"/ }
+  while [[ -n $rest ]]; do
+    chunk=${rest%%"$q"*}
+    chunk=${chunk%%"$d"*}
+    chunk=${chunk%%"$b"*}
+    case $chunk in
+      *'git '*)
+        chunk=${chunk%%'git '*}'git '
+        done+=$chunk rest=${rest#"$chunk"} skipped=
+        while :; do
+          rest=${rest#"${rest%%[! ]*}"}
+          case $rest in
+            '-P '* | '--no-pager '*) rest=${rest#* } ;;
+            '-C '* | '-c '*)
+              c=${rest:1:1} rest=${rest:2}
+              rest=${rest#"${rest%%[! ]*}"}
+              _coswitch_hold_word || return
+              # A setting can name a program to run, a pager say.
+              [[ $c == C || $word != *'git '* ]] || return
+              skipped=1
+              ;;
+            *) break ;;
+          esac
+        done
+        # The command itself has to be there to read: a substitution could give any.
+        [[ -z $skipped || $rest == [a-z]* ]] || return
+        continue
+        ;;
+    esac
+    done+=$chunk rest=${rest#"$chunk"}
+    [[ -n $rest ]] || break
+    c=${rest:0:1}
+    if [[ $c == "$b" ]]; then
+      done+=${rest:0:2} rest=${rest:2}
+    else
+      piece=${rest:1}
+      case $piece in *"$c"*) ;; *) return ;; esac
+      piece=${piece%%"$c"*}
+      # Inside double quotes a substitution has quotes of its own, and \" does not end them.
+      if [[ $c == "$d" ]]; then
+        case $piece in *'`'* | *'$('* | *"$b") return ;; esac
+      fi
+      done+=$c$piece$c rest=${rest:${#piece}+2}
+    fi
+  done
+  _coswitch_hold_short=$done
+}
+
+# With only commits held, most lines need no asking: those that name no git, and those where every git is a
+# command of its own with a word of git's that commits nothing. $1 is the line, its aliases opened up. A line
+# this cannot be sure of is asked about.
+_coswitch_hold_may_commit() {
+  local _coswitch_hold_bare _coswitch_hold_short rest part word nl=$'\n' tab=$'\t'
+  # Bash takes seconds to part a line of some thousand characters: the judge reads those.
+  (( ${#1} <= 1000 )) || return 0
+  _coswitch_hold_plain "$1"
+  case $_coswitch_hold_bare in *git*) ;; *) return 1 ;; esac
+  _coswitch_hold_options "$1"
+  _coswitch_hold_plain "$_coswitch_hold_short"
+  # &> and >& send output somewhere and part no commands.
+  rest=${_coswitch_hold_bare//'&>'/>}
+  rest=${rest//'>&'/>}
+  rest=${rest//"$tab"/ }
+  rest=${rest//[\;\&\|\(\)\{\}\`]/$nl}$nl
+  while [[ -n $rest ]]; do
+    part=${rest%%"$nl"*}
+    rest=${rest#*"$nl"}
+    case " $part " in *[\ /]git[\ \<\>]*) ;; *) continue ;; esac
+    part=${part#"${part%%[! ]*}"}
+    word=${part%%[\ \<\>]*}
+    case $word in git | */git) ;; *) return 0 ;; esac
+    part=${part#"$word"}
+    part=${part#"${part%%[! ]*}"}
+    case $part in '--no-pager '* | '-P '*) part=${part#* }; part=${part#"${part%%[! ]*}"} ;; esac
+    [[ -n $part ]] || continue
+    # A second git is one this command runs or names: coswitch can tell which.
+    case " $part " in *[\ /]git[\ \<\>]*) return 0 ;; esac
+    word=${part%%[\ \<\>]*}
+    case ' add apply archive bisect blame branch bundle checkout clean clone config describe diff fetch
+      format-patch gc grep init log ls-files ls-remote ls-tree merge-base mv notes push range-diff reflog
+      remote reset restore rev-list rev-parse rm shortlog show show-ref sparse-checkout stash status
+      submodule switch worktree cherry fsck maintenance name-rev prune var help version lfs ' in
+      *[[:space:]]"$word"[[:space:]]*) [[ -n $word ]] || return 0 ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 _coswitch_hold_locate() {
@@ -88,7 +248,9 @@ _coswitch_hold_unchecked() {
     'coswitch-hold-1 unchecked') ;;
     *)
       [[ -n ${_coswitch_hold_late-} && $_coswitch_hold_where == wrong ]] || return 1
-      case " ${1//[;&|()]/ } " in
+      local _coswitch_hold_bare
+      _coswitch_hold_plain "$1"
+      case " ${_coswitch_hold_bare//[\;\&\|\(\)]/ } " in
         *[\ /]'git commit '* | *[\ /]'git -'[cC]' '*' commit '*) ;;
         *) return 1 ;;
       esac

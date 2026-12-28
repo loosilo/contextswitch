@@ -14,6 +14,10 @@ Here is every release, newest first. A **context** is such a name with its setti
 
 ### Added
 
+- Run `coswitch new` in a work folder to name a context and switch to it. It offers the git address used
+  there and the variables in its `.env`, with possible secrets going to the keychain. Run `coswitch folder`
+  to give a context its folder. A `PATH` in `.env` is taken only with `$PATH` in it, so the terminal keeps
+  its programs.
 - Tab completes in zsh and bash with nothing to set up: commands, your context names wherever one goes, and
   what `lane` and `set` take, the names of your variables too. It comes with the line `coswitch init` added, so
   after updating you only open a new terminal. It also works in a zsh that never runs `compinit`, and in the

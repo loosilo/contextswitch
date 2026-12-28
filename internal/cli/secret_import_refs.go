@@ -188,12 +188,14 @@ func (im *envImport) completeLine(saved config.Settings, name string, seen map[s
 }
 
 // fillsItself are the lines of the file that import writes or stores filled: those made with something the
-// keychain holds, an address that would be hidden, and the lines these use.
+// keychain holds, an address that would be hidden, and the lines these use. A new context takes every line
+// that needs nothing from outside: there is no keychain item of the same name to stay with.
 func (im *envImport) fillsItself(saved config.Settings) map[string]*madeLine {
 	out := map[string]*madeLine{}
 	for name, value := range im.file {
 		m := im.made(saved, name, nil)
-		if m == nil || !m.secret && !(strings.Contains(value, "://") && (im.kept(saved, name) || ui.HoldsSecret(name, value))) {
+		made := im.draft && m != nil && len(m.needs) == 0
+		if m == nil || !made && !m.secret && !(strings.Contains(value, "://") && (im.kept(saved, name) || ui.HoldsSecret(name, value))) {
 			continue
 		}
 		for _, line := range append(m.uses, name) {

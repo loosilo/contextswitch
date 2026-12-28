@@ -73,7 +73,6 @@ func Choices(log []Logged, me, now string) []Choice {
 	}
 	order, count := tally(pool)
 	order = slices.DeleteFunc(order, func(a string) bool { return a == now })
-	order = order[:min(len(order), 3)]
 	if now != "" {
 		order = append(order, now)
 		slices.SortStableFunc(order, func(x, y string) int { return cmp.Compare(count[y], count[x]) })

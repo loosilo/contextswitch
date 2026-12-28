@@ -15,7 +15,8 @@ terminal -tty zsh FILE [SHOWN TYPED]...
                             each time the terminal shows SHOWN, type TYPED and Enter;
                             {up} {down} {right} {left} {esc} {enter} in TYPED are those keys;
                             a TYPED that starts with = is sent as it is, with no Enter (for a screen that
-                            stays open, where a key is a command)
+                            stays open, where a key is a command);
+                            {close} as the last answer closes the terminal instead of sending a key
 [floci] [kubectl] [keychain]
                             Floci is running; the sandbox has kubectl; secrets have a keychain
 [v0.2.1]                    the released 0.2.1 is at $WORLD/coswitch-0.2.1, built from its tag, and at

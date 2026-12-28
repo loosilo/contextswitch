@@ -261,20 +261,15 @@ func (a *app) finished(s setup, installer bool, changes []change, prompt, declin
 	return nil
 }
 
-// firstContextNext ends a first install on the way to a first context: the form behind +, and, in a
-// folder with a .env file, the command that makes one from it.
+// firstContextNext ends a first install on the way to a first context.
 func (a *app) firstContextNext() {
 	cfg, err := config.Load(config.DefaultPath(a.home))
 	if err != nil || len(cfg.Order) > 0 {
 		return
 	}
 	a.say("")
-	a.say("Next, go to a folder you work in and type: coswitch")
-	a.say("Press + to give that work a name and say what it needs.")
-	if info, err := os.Stat(".env"); err == nil && info.Mode().IsRegular() {
-		a.say("Or make one from the .env file here, with a name in place of NAME:")
-		fmt.Fprintln(a.stderr, "  coswitch secret import .env -c NAME")
-	}
+	a.say("Next, go to a folder you work in and type: coswitch new")
+	a.say("It gives that work a name and asks what it needs.")
 }
 
 // yes asks until it gets an answer: Enter is yes, and anything that is no answer is asked again.

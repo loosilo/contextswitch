@@ -81,7 +81,7 @@ func runCommand(a *app, args ...string) error {
 
 func TestDoctorSpeaksOnlyOfWhatThePersonUses(t *testing.T) {
 	const session = "[sso-session acme]\nsso_start_url = https://acme.awsapps.com/start\n"
-	const form = "next: no contexts yet; run `coswitch` and press +, or run `coswitch edit`\n"
+	const form = "next: no contexts yet; run `coswitch new` in a folder you work in, or run `coswitch edit`\n"
 	for _, tt := range []struct {
 		name, aws, kube, contexts string
 		tools                     []string
@@ -89,7 +89,7 @@ func TestDoctorSpeaksOnlyOfWhatThePersonUses(t *testing.T) {
 	}{
 		{name: "SSO session", aws: session, contexts: "contexts: {}\n", tools: []string{"aws", "kubectl"},
 			want: []string{"ok  AWS SSO sessions configured", "aws sso login --sso-session 'acme'",
-				"next: no contexts yet; run `coswitch` and press +, or run `coswitch edit`\n`coswitch discover` makes one for each"},
+				"next: no contexts yet; run `coswitch new` in a folder you work in, or run `coswitch edit`\n`coswitch discover` makes one for each"},
 			not: []string{"configure sso"}},
 		{name: "plain profiles", aws: plainProfiles, contexts: "contexts: {}\n", tools: []string{"aws", "kubectl"},
 			want: []string{"ok  3 AWS profiles in ~/.aws/config", form},
@@ -256,8 +256,8 @@ func TestEditLeavesAFileOfThePersonsOwn(t *testing.T) {
 
 func TestNoContextsYetPointsWhereThePersonCanGo(t *testing.T) {
 	for _, tt := range []struct{ aws, want string }{
-		{plainProfiles, "run `coswitch` and press +, or run `coswitch edit`"},
-		{"[sso-session acme]\n", "run `coswitch` and press +, or run `coswitch edit`\n`coswitch discover` makes one for each of your AWS SSO roles"},
+		{plainProfiles, "run `coswitch new` in a folder you work in, or run `coswitch edit`"},
+		{"[sso-session acme]\n", "run `coswitch new` in a folder you work in, or run `coswitch edit`\n`coswitch discover` makes one for each of your AWS SSO roles"},
 	} {
 		a, out := machine(t, tt.aws, "", "contexts: {}\n")
 		if err := runCommand(a, "list"); err != nil {
@@ -269,6 +269,9 @@ func TestNoContextsYetPointsWhereThePersonCanGo(t *testing.T) {
 		fromFile := "\nfrom a .env file: `coswitch secret import .env -c x`"
 		if _, err := a.findContext("x"); err == nil || err.Error() != "there are no contexts yet; "+tt.want+fromFile {
 			t.Errorf("use: %v", err)
+		}
+		if err := runCommand(a, "folder"); err == nil || err.Error() != "there are no contexts yet; "+tt.want {
+			t.Errorf("folder: %v", err)
 		}
 	}
 }

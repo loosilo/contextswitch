@@ -30,7 +30,7 @@ file="$HOME/.config/coswitch/config.yaml"
 # set -e: doctor must pass.
 report=$(coswitch doctor)
 printf '%s\n' "$report"
-printf '%s\n' "$report" | grep -Fx 'next: no contexts yet; run `coswitch` and press +, or run `coswitch edit`'
+printf '%s\n' "$report" | grep -Fx 'next: no contexts yet; run `coswitch new` in a folder you work in, or run `coswitch edit`'
 case $report in *SSO*) exit 8 ;; esac
 if [ "$ONLY" != kubectl ]; then
   printf '%s\n' "$report" | grep -Fx 'ok  2 AWS profiles in ~/.aws/config'

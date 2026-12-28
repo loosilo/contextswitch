@@ -265,6 +265,7 @@ versions, and the workspace, account or cluster each of your tools works on. A
 tool it does not know takes one line to add. It changes this terminal only,
 never on cd, and says what it changed.
 
+Run coswitch new in a folder you work in to name it and switch to it.
 Run coswitch alone to open Here: what this terminal has, checked as it is now,
 and the contexts to switch to. In Here, l switches one lane alone, s saves what
 you changed as a new context, and ? lists the keys.
@@ -296,7 +297,7 @@ Once its command starts, run returns that command's exit code.`,
 	}
 	add("switch", a.useCmd(), a.laneCmd(), a.takeCmd(), a.setCmd(), a.resetCmd(), a.saveCmd(), a.backCmd(), a.offCmd(), a.runCmd())
 	add("see", a.showCmd(), a.listCmd(), a.diffCmd(), a.historyCmd(), a.doctorCmd())
-	add("config", a.editCmd(), a.secretCmd(), a.pluginCmd(), a.discoverCmd(), a.holdCmd(), a.initCmd(), a.completionCmd(root))
+	add("config", a.newCmd(), a.folderCmd(), a.editCmd(), a.secretCmd(), a.pluginCmd(), a.discoverCmd(), a.holdCmd(), a.initCmd(), a.completionCmd(root))
 	root.SetHelpCommand(a.helpCmd(root))
 	root.SetHelpCommandGroupID("see")
 	plainUsageErrors(root)

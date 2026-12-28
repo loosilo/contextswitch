@@ -51,8 +51,8 @@ func partly(shown, whole string) string {
 
 // sensitive says whether setting key of s is sensitive: its own name looks like a secret's
 // (env.API_TOKEN, vault.token), as one of the variables it sets does, or its value refers, directly or through other settings, to a
-// setting or variable whose name does, or to a keychain secret. So is a plain value that took a
-// secret's place. The values under secrets: are only the names of items.
+// setting or variable whose name does, or to a keychain secret. So is a plain value that
+// Replaced was told of. The values under secrets: are only the names of items.
 func sensitive(s config.Settings, key string, reg *plugins.Registry) bool {
 	hidden := func(name string) bool { return reg.LooksSecret(name) || reg.TookSecretsPlace(name, s[name]) }
 	return hidden(key) || refersTo(s, key, reg, func(name string) bool {

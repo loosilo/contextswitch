@@ -19,13 +19,19 @@ type newPrompt struct {
 	in    *bufio.Reader
 	out   io.Writer
 	width int
+	// pasting is between the marks a terminal puts around a paste. byHand says the last line was ended
+	// by an Enter of its own: outside those marks, with no other input waiting.
+	pasting, byHand bool
 }
 
-func (p newPrompt) say(line string) {
+// What follows Escape where a paste starts and where it ends.
+const pasteStart, pasteEnd = "[200~", "[201~"
+
+func (p *newPrompt) say(line string) {
 	fmt.Fprint(p.out, strings.ReplaceAll(ansi.Wrap(line, p.width, ""), "\n", "\r\n")+"\r\n")
 }
 
-func (p newPrompt) line(question string, variable bool) (string, error) {
+func (p *newPrompt) line(question string, variable bool) (string, error) {
 	// Only the prompt for a value alone ends in = and says what the value is.
 	name, alone := strings.CutSuffix(strings.TrimSpace(question), "=")
 	if !alone {
@@ -37,6 +43,11 @@ func (p newPrompt) line(question string, variable bool) (string, error) {
 		question = "  "
 	}
 	fmt.Fprint(p.out, question)
+	// The mark that ended a paste may still be waiting: it is no input.
+	if rest, _ := p.in.Peek(p.in.Buffered()); bytes.HasPrefix(rest, []byte("\x1b"+pasteEnd)) {
+		p.drop(1 + len(pasteEnd))
+	}
+	waiting := p.in.Buffered() > 0
 	var input []rune
 	draw := func(entered bool) {
 		shown := string(input)
@@ -50,7 +61,7 @@ func (p newPrompt) line(question string, variable bool) (string, error) {
 				}
 			}
 			// Once dots, dots until the line is empty again: the rule may let a longer value through.
-			hidden = len(input) > 0 && (hidden || of != "PATH" && ui.HoldsSecret(of, strings.Trim(value, `"'`)))
+			hidden = len(input) > 0 && (hidden || mayBeSecret(of, strings.Trim(value, `"'`)))
 			if hidden {
 				shown = head + strings.Repeat("•", len([]rune(value)))
 			} else if at := ui.OpenSignIn(value); at >= 0 && !entered {
@@ -67,6 +78,7 @@ func (p newPrompt) line(question string, variable bool) (string, error) {
 		}
 		switch r {
 		case '\r', '\n':
+			p.byHand = !p.pasting && !waiting && p.in.Buffered() == 0
 			draw(true)
 			fmt.Fprint(p.out, "\r\n")
 			return string(input), nil
@@ -84,7 +96,6 @@ func (p newPrompt) line(question string, variable bool) (string, error) {
 			if err := p.skipKey(); err != nil {
 				return "", exitError(2)
 			}
-			continue
 		default:
 			if !unicode.IsPrint(r) || len(input) >= 65536 {
 				continue
@@ -97,8 +108,9 @@ func (p newPrompt) line(question string, variable bool) (string, error) {
 	}
 }
 
-// skipKey reads what follows Escape. Enter and ctrl-c pressed after Escape still count.
-func (p newPrompt) skipKey() error {
+// skipKey reads what follows Escape, and notes where a paste starts and ends. Enter and ctrl-c pressed
+// after Escape still count.
+func (p *newPrompt) skipKey() error {
 	next, err := p.in.ReadByte()
 	switch {
 	case err != nil:
@@ -108,21 +120,42 @@ func (p newPrompt) skipKey() error {
 	case next != '[' && next != 'O':
 		return nil
 	}
+	key := []byte{next}
 	for {
 		b, err := p.in.ReadByte()
-		if err != nil || b >= '@' && b <= '~' {
+		if err != nil {
 			return err
 		}
+		if key = append(key, b); b >= '@' && b <= '~' {
+			break
+		}
 	}
+	switch string(key) {
+	case pasteStart:
+		p.pasting = true
+	case pasteEnd:
+		p.pasting = false
+	}
+	return nil
+}
+
+// drop forgets the first n bytes that are waiting. A paste may begin or end in them.
+func (p *newPrompt) drop(n int) {
+	rest, _ := p.in.Peek(n)
+	start, end := bytes.LastIndex(rest, []byte("\x1b"+pasteStart)), bytes.LastIndex(rest, []byte("\x1b"+pasteEnd))
+	if start != end {
+		p.pasting = start > end
+	}
+	_, _ = p.in.Discard(n) // they were just peeked, so this cannot fail
 }
 
 // pasted says whether lines of NAME=value are already waiting: they were pasted with the one just read.
-func (p newPrompt) pasted() bool {
+func (p *newPrompt) pasted() bool {
 	rest, _ := p.in.Peek(p.in.Buffered())
 	return bytes.ContainsRune(rest, '=')
 }
 
-func (p newPrompt) yes(question string) (bool, error) {
+func (p *newPrompt) yes(question string) (bool, error) {
 	for {
 		// Drawn as a variable is: a paste can put one here.
 		answer, err := p.line(question+" [Y/n] ", true)
@@ -137,6 +170,18 @@ func (p newPrompt) yes(question string) (bool, error) {
 		}
 		if strings.Contains(answer, "=") {
 			p.say("That line was not added. Answer y or n first, then add it.")
+		}
+	}
+}
+
+// sure is yes for the question that writes. What was waiting before it was drawn is no answer, and
+// neither is anything pasted.
+func (p *newPrompt) sure(question string) (bool, error) {
+	for {
+		p.drop(p.in.Buffered())
+		yes, err := p.yes(question)
+		if err != nil || !yes || p.byHand {
+			return yes, err
 		}
 	}
 }

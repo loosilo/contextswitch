@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/loosilo/contextswitch/internal/config"
 	"github.com/loosilo/contextswitch/internal/secret"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
@@ -49,6 +50,20 @@ func TestNewRollsBackARefusedKeychainWrite(t *testing.T) {
 	}
 	if got := fileText(t, a.cfg.Path); got != original {
 		t.Fatalf("contexts file changed:\n%s", got)
+	}
+}
+
+// The address comes from a repository's log, so a ${ in it is text, not one of coswitch's references.
+func TestNewWritesAGitAddressAsItIs(t *testing.T) {
+	a, _, _ := importFixture(t, "contexts: {}\n", "", memorySecrets{})
+	const address = "${HOME}@bakery.example"
+	im, err := a.prepareNew(a.cfg, newDraft{name: "bakery", folder: "~/bakery", email: address})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Expand(im.a.cfg.Contexts["bakery"].Settings, "bakery", a.reg.Resolve, func(string) (string, bool) { return "filled", true })
+	if err != nil || settings["git.email"] != address {
+		t.Fatalf("git.email = %q, %v; want %q", settings["git.email"], err, address)
 	}
 }
 
@@ -181,5 +196,35 @@ func TestNewNamesWhatNeedsAKeychain(t *testing.T) {
 	}
 	if len(d.dotenv) != 4 {
 		t.Errorf("leaving changed the draft it was made from: %v", d.dotenv)
+	}
+}
+
+// A $ in what may be a secret may be part of it: no note names what follows one.
+func TestNewNamesNothingInsideAPossibleSecret(t *testing.T) {
+	for _, line := range [][2]string{
+		{"DB_PASSWORD", "Zq9vK${FRAG9}x"},
+		{"DB_PASSWORD", "Zq9vK$FRAG9"},
+		{"API_TOKEN", "pa$FRAG9"},
+		{"DB_URL", "postgres://app:${FRAG9}@db.example/app"},
+		{"DB_URL", "postgres://app:Zq9v$FRAG9@db.example/app"},
+		{"SIGNING", "Qx7pLm2R$FRAG9"},
+		{"SIGNING", "Qx7pLm2R${FRAG9}"},
+		{"API_TOKEN", "Qx7p${FRAG9}"},
+		{"DB_PASSWORD", "${FRAG9}"},
+		{"STORE", "postgres://app:Zq9v${FRAG9}@db.example/app"},
+		{"STORE", "https://db.example/q?token=Zq9v${FRAG9}"},
+	} {
+		a, _, _ := importFixture(t, "contexts: {}\n", "", memorySecrets{})
+		d := newDraft{name: "bakery", folder: "~/bakery", dotenv: map[string]string{
+			line[0]: line[1], "GREETING": "hello ${WHO}",
+		}}
+		notes, _, err := a.unfinished(d, map[string]bool{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := strings.Join(notes, "\n")
+		if strings.Contains(said, "FRAG9") || !strings.Contains(said, "WHO") {
+			t.Errorf("%s=%s: said %q", line[0], line[1], said)
+		}
 	}
 }

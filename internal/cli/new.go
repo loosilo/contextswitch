@@ -127,6 +127,12 @@ func (a *app) newContext(ctx context.Context) error {
 	a.cfg = im.a.cfg
 	seeContexts(a.cfg)
 	a.say("Saved " + draft.name + " in " + a.short(cfg.Path))
+	// What may be a secret and is in the file all the same was never drawn, so the switch masks it too.
+	for key, value := range a.cfg.Contexts[draft.name].Settings {
+		if name, ok := strings.CutPrefix(key, "env."); ok && mayBeSecret(name, value) {
+			a.reg.Replaced(key, value)
+		}
+	}
 	if err := a.useIn(draft.name, nil, "", nil, true); !switched(err) {
 		return fmt.Errorf("saved %s; this terminal did not switch: %w", draft.name, err)
 	} else {
@@ -140,14 +146,17 @@ func (a *app) askNew(dir string, git newGitFacts) (newDraft, error) {
 	if err != nil {
 		return newDraft{}, fmt.Errorf("read answers from this terminal: %w", err)
 	}
-	draft, askErr := a.newQuestions(dir, git, newPrompt{bufio.NewReader(os.Stdin), a.stderr, max(20, a.width)})
+	// The terminal marks what is pasted, so that no pasted Enter ends the variables or saves.
+	fmt.Fprint(a.stderr, "\x1b[?2004h")
+	draft, askErr := a.newQuestions(dir, git, &newPrompt{in: bufio.NewReader(os.Stdin), out: a.stderr, width: max(20, a.width)})
+	fmt.Fprint(a.stderr, "\x1b[?2004l")
 	if err := term.Restore(fd, state); err != nil && askErr == nil {
 		return newDraft{}, fmt.Errorf("restore this terminal before saving: %w", err)
 	}
 	return draft, askErr
 }
 
-func (a *app) newQuestions(dir string, git newGitFacts, p newPrompt) (newDraft, error) {
+func (a *app) newQuestions(dir string, git newGitFacts, p *newPrompt) (newDraft, error) {
 	draft := newDraft{folder: a.short(dir)}
 	p.say("A context for " + cleanPromptText(draft.folder))
 	p.say("")
@@ -243,7 +252,7 @@ func (a *app) newQuestions(dir string, git newGitFacts, p newPrompt) (newDraft, 
 		switch {
 		case v.secret:
 			shown = "in your keychain"
-		case name != "PATH" && ui.HoldsSecret(name, v.value):
+		case mayBeSecret(name, v.value):
 			shown = mask + "  in the file, readable"
 		case v.value == "":
 			shown = "(empty)"
@@ -251,7 +260,7 @@ func (a *app) newQuestions(dir string, git newGitFacts, p newPrompt) (newDraft, 
 		p.say("  " + name + "  " + shown + note(name))
 	}
 	p.say("File  " + cleanPromptText(a.short(cfg.Path)))
-	save, err := p.yes("Save and switch this terminal?")
+	save, err := p.sure("Save and switch this terminal?")
 	if err == nil && !save {
 		p.say("Nothing was saved.")
 		err = exitError(2)
@@ -259,7 +268,7 @@ func (a *app) newQuestions(dir string, git newGitFacts, p newPrompt) (newDraft, 
 	return draft, err
 }
 
-func (a *app) newNameTaken(p newPrompt, name, folder string) bool {
+func (a *app) newNameTaken(p *newPrompt, name, folder string) bool {
 	if a.cfg.Contexts[name] == nil {
 		return false
 	}
@@ -275,7 +284,7 @@ func (a *app) newNameTaken(p newPrompt, name, folder string) bool {
 	return true
 }
 
-func (a *app) newVariables(p newPrompt, d *newDraft, dir string) error {
+func (a *app) newVariables(p *newPrompt, d *newDraft, dir string) error {
 	p.say("")
 	values, quoted, err := readNewDotenv(dir)
 	_, author := values["GIT_AUTHOR_EMAIL"]
@@ -303,8 +312,8 @@ func (a *app) newVariables(p newPrompt, d *newDraft, dir string) error {
 			return err
 		}
 		line = strings.TrimSpace(line)
-		if line == "" && p.pasted() {
-			continue // a blank line inside what was pasted
+		if line == "" && !p.byHand {
+			continue // a blank line of what was pasted
 		}
 		if line == "" {
 			d.dotenv, d.quoted = values, quoted
@@ -364,6 +373,14 @@ func (a *app) newVariables(p newPrompt, d *newDraft, dir string) error {
 	}
 }
 
+// mayBeSecret says whether a typed value may be a secret, and so is never drawn.
+func mayBeSecret(name, value string) bool {
+	if name == "PATH" {
+		return ui.PathHoldsSecret(value)
+	}
+	return ui.HoldsSecret(name, value)
+}
+
 const pathLeftOut = "PATH is left out: without $PATH in it, or with another $, this terminal would lose its programs."
 
 // ownPath is a PATH as the config writes it, with the terminal's own in it for coswitch to fill in. It is
@@ -420,20 +437,33 @@ func (a *app) unfinished(d newDraft, told map[string]bool) (notes, need []string
 	kept := slices.DeleteFunc(keptAsWritten(d, im), func(name string) bool { return told[name] })
 	for _, name := range kept {
 		told[name] = true
-		notes = append(notes, name+" keeps its $ as written: "+keptBecause(d, name))
+		notes = append(notes, name+" keeps its $ as written: "+keptBecause(d, im, name))
 	}
 	if len(kept) > 0 {
 		notes = append(notes, "Type NAME=value to give another value, or press Enter to go on.")
 	}
-	if len(im.needy) > 0 {
-		var needs []string
-		for _, name := range im.needy {
-			needs = append(needs, im.lines[name].needs...)
+	var needs, unsaid []string
+	for _, name := range im.needy {
+		for _, used := range im.lines[name].needs {
+			// Inside what may be a secret, only a name that .env has a line for is surely a variable.
+			if _, line := d.dotenv[used]; !line && mayHoldSecret(d, im, name) {
+				unsaid = append(unsaid, name)
+			} else {
+				needs = append(needs, used)
+			}
 		}
-		slices.Sort(needs)
-		needs = slices.Compact(needs)
+	}
+	slices.Sort(needs)
+	needs = slices.Compact(needs)
+	slices.Sort(unsaid)
+	unsaid = slices.Compact(unsaid)
+	if len(needs) > 0 {
 		notes = append(notes, ".env uses "+strings.Join(needs, ", ")+" and does not set "+plural(len(needs), "it", "them")+".",
 			"Type "+strings.Join(needs, "=value, ")+"=value, or skip to leave .env out.")
+	}
+	if len(unsaid) > 0 {
+		notes = append(notes, strings.Join(unsaid, ", ")+plural(len(unsaid), " uses", " use")+" a variable that .env does not set.",
+			"Look at the line, then type that variable as NAME=value, or skip to leave .env out.")
 	}
 	return notes, nil, nil
 }
@@ -485,12 +515,25 @@ func keychainNote(d newDraft, need []string, told map[string]bool) []string {
 	return notes
 }
 
+// mayHoldSecret says whether a line of .env may be a secret. What follows a $ in it may then be a part
+// of that, and is never said.
+func mayHoldSecret(d newDraft, im *envImport, name string) bool {
+	value := wholeReference.ReplaceAllString(d.dotenv[name], "x")
+	// Judged as a web address: a database's without a sign-in or a query is no more secret than one.
+	if _, rest, address := strings.Cut(value, "://"); address {
+		value = "https://" + rest
+	}
+	line := im.lines[name]
+	return line != nil && line.secret || plugins.LooksSecret(name) || ui.HoldsSecret(name, value)
+}
+
 // keptBecause is why a value keeps its $.
-func keptBecause(d newDraft, name string) string {
-	if plugins.LooksSecret(name) {
+func keptBecause(d newDraft, im *envImport, name string) string {
+	_, typed := d.typed[name]
+	if plugins.LooksSecret(name) || !typed && mayHoldSecret(d, im, name) {
 		return "it may be part of the password."
 	}
-	if _, typed := d.typed[name]; !typed {
+	if !typed {
 		for _, m := range reference.FindAllStringSubmatch(d.dotenv[name], -1) {
 			used := m[1] + m[2]
 			_, inFile := d.dotenv[used]
@@ -549,7 +592,7 @@ func readNewDotenv(dir string) (map[string]string, map[string]bool, error) {
 func (a *app) prepareNew(cfg *config.Config, d newDraft) (*envImport, error) {
 	cfg.SetContextKey(d.name, "folder", d.folder)
 	if d.email != "" {
-		cfg.Set(d.name, "git.email", d.email)
+		cfg.Set(d.name, "git.email", asText(d.email))
 	}
 	draftApp := *a
 	draftApp.cfg = cfg

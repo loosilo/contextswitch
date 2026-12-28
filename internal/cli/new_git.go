@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,9 +90,10 @@ func (a *app) readNewGit(ctx context.Context, dir string) (newGitFacts, error) {
 	if err != nil && !errors.As(err, &exit) {
 		return none, err
 	}
-	now := holdAddress(ident)
+	// An address counts however it is written: git records one without an @, and none at all.
+	now := cleanPromptText(holdAddress(ident))
 	me, _, _ := strings.Cut(ident, " <")
-	out, err := git("log", "-500", "--no-show-signature", "--format=%ae%x09%an")
+	out, err := git("log", "-500", "--no-show-signature", "--format=%ae%x00%an") // a tab before an empty address would be trimmed away
 	if errors.As(err, &exit) {
 		// An unborn branch has no log. Other failures must not make Enter accept the current address.
 		if _, headErr := git("rev-parse", "--verify", "--quiet", "HEAD"); !errors.As(headErr, &exit) || exit.ExitCode() != 1 {
@@ -102,12 +104,9 @@ func (a *app) readNewGit(ctx context.Context, dir string) (newGitFacts, error) {
 	}
 	var log []hold.Logged
 	for _, line := range strings.Split(out, "\n") {
-		if address, author, ok := strings.Cut(line, "\t"); ok && newEmail(address) {
-			log = append(log, hold.Logged{Address: address, Author: cleanPromptText(author)})
+		if address, author, ok := strings.Cut(line, "\x00"); ok {
+			log = append(log, hold.Logged{Address: cleanPromptText(address), Author: cleanPromptText(author)})
 		}
-	}
-	if !newEmail(now) {
-		now = ""
 	}
 	return newGitFacts{inside: true, now: now, choices: hold.Choices(log, me, now)}, nil
 }
@@ -128,7 +127,7 @@ func inRepository(dir string) bool {
 	}
 }
 
-func askNewGit(p newPrompt, git newGitFacts) (string, error) {
+func askNewGit(p *newPrompt, git newGitFacts) (string, error) {
 	if !git.inside {
 		return "", nil
 	}
@@ -139,7 +138,7 @@ func askNewGit(p newPrompt, git newGitFacts) (string, error) {
 	if len(git.choices) > 0 {
 		p.say("Git address for commits here")
 		for i, choice := range git.choices {
-			p.say(fmt.Sprintf("  %d  %s", i+1, choice.Address))
+			p.say(fmt.Sprintf("  %d  %s", i+1, cmp.Or(choice.Address, "(no address)")))
 			p.say("     " + choice.Why)
 		}
 		question = "Choose a number or enter another address: "

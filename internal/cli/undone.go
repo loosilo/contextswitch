@@ -109,7 +109,8 @@ func (a *app) saidByLane(r *hereReport, p *plan, c terminal.Change, key string) 
 	}
 	l := &r.lanes[i]
 	switch {
-	case secret && (l.Was == "" || l.Was == mask):
+	// What the terminal had stays dots where it may be the secret, though the config's line would draw it.
+	case secret && (l.Was == "" || l.Was == mask || l.Was != "not set" && c.Old != nil && mayBeSecret(c.Name, *c.Old)):
 		l.Value = dots(c.New)
 		if c.Old != nil { // one that only now appears says no "was", like any new line
 			l.Was = mask

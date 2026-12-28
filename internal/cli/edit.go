@@ -31,33 +31,15 @@ edit a copy: it replaces the file only when it reads correctly, and coswitch
 then prints what changed. With no config yet, it starts from one that explains
 every key, and so it does from the empty one init writes, which stays as it was
 if you change nothing. With --dry-run, edit a temporary copy and preview changes
-without saving the config. In a terminal, coswitch offers to reopen a kept edit
-and asks before replacing the config. Use --yes to skip both questions.`,
+without saving the config. In a terminal, coswitch offers to reopen or discard
+a kept edit and asks before saving. For a reopened edit, it shows a preview
+first and requires an explicit yes. With --yes, edit the saved config without
+prompts.`,
 		Example:           "  coswitch edit",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeContext,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			path := config.DefaultPath(a.home)
-			if !dryRun {
-				lock, err := lockEditDir(filepath.Dir(path))
-				if err != nil {
-					return err
-				}
-				defer lock.Close() // Closing the directory releases the edit lock.
-			}
-			old, err := config.Load(path)
-			if err != nil {
-				// Start from the broken file so the editor can repair it.
-				fmt.Fprintf(a.stderr, "coswitch: %s\n", a.shortValue(err.Error()))
-				old = nil
-			}
-			line := 0
-			if len(args) == 1 && old != nil {
-				if ctx := old.Contexts[args[0]]; ctx != nil {
-					line = ctx.Line
-				}
-			}
-			return a.editOptions(path, old, line, dryRun, yes)
+			return a.editOptions(config.DefaultPath(a.home), args, dryRun, yes)
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "preview an edited copy without saving the config")
@@ -65,21 +47,45 @@ and asks before replacing the config. Use --yes to skip both questions.`,
 	return cmd
 }
 
-func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes bool) error {
-	orig, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) || err == nil && blank(orig) {
+func (a *app) editOptions(path string, args []string, dryRun, yes bool) error {
+	dir := filepath.Dir(path)
+	if !dryRun {
+		lock, err := lockEditDir(dir)
+		if err != nil {
+			return err
+		}
+		defer lock.Close() // Closing the directory releases the edit lock.
+	}
+	saved, err := os.ReadFile(path)
+	exists := err == nil
+	if !exists && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	old, err := config.Parse(path, saved)
+	line := 0
+	if err != nil {
+		// Start from the broken file so the editor can repair it.
+		fmt.Fprintf(a.stderr, "coswitch: %s\n", a.shortValue(err.Error()))
+		old = nil
+	} else {
+		old.Exists = exists
+		if len(args) == 1 && old.Contexts[args[0]] != nil {
+			line = old.Contexts[args[0]].Line
+		}
+	}
+	orig := saved
+	if blank(orig) {
 		orig = []byte(a.defaultConfig())
 		// On the last line of the example, so that all of it is on the screen.
 		if before, _, found := strings.Cut(string(orig), "  #\n"+everyKey); found {
 			line = 1 + strings.Count(before, "\n") - 1
 		}
-	} else if err != nil {
-		return err
 	}
 	in := bufio.NewReader(os.Stdin)
 	interactive := !yes && isTerminal()
-	dir, prefix := filepath.Dir(path), editPrefix(path)
+	prefix := editPrefix(path)
 	var tmp string
+	var reopened bool
 	if dryRun {
 		dir = ""
 	} else if interactive {
@@ -88,14 +94,18 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 			return err
 		}
 		if tmp != "" {
-			reopen, err := a.askEdit(in, "Open the kept edit at "+a.short(tmp)+"? [Y/n] ")
+			reopened, err = a.askEdit(in, "Open the kept edit at "+a.short(tmp)+"? [Y/n] (n discards it) ", true)
 			if err != nil {
 				fmt.Fprintln(a.stderr)
 				return exitError(2)
 			}
-			if reopen {
+			if reopened {
 				line = 0
 			} else {
+				if err := os.Remove(tmp); err != nil {
+					return fmt.Errorf("discard the kept edit at %s: %w", a.short(tmp), err)
+				}
+				fmt.Fprintf(a.stderr, "Discarded the kept edit at %s.\n", a.short(tmp))
 				tmp = ""
 			}
 		}
@@ -123,14 +133,15 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 			fmt.Fprintln(a.stderr, "No changes.")
 			return nil
 		}
-		kept := a.short(path) + " is unchanged and your edit is in " + a.short(tmp) + "."
+		recovery := "your edit is in " + a.short(tmp) + "."
 		if !dryRun {
 			command := "coswitch edit"
 			if override := os.Getenv("COSWITCH_CONFIG"); override != "" {
 				command = "COSWITCH_CONFIG=" + shellWord(override) + " " + command
 			}
-			kept += " Run `" + command + "` to reopen it."
+			recovery += " Run `" + command + "` to reopen it."
 		}
+		kept := a.short(path) + " is unchanged and " + recovery
 		if editorErr != nil {
 			return fmt.Errorf("%w\n%s", editorErr, kept)
 		}
@@ -147,7 +158,14 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 				return os.Remove(tmp)
 			}
 			if interactive {
-				save, err := a.askEdit(in, "Save changes to "+a.short(path)+"? [Y/n] ")
+				prompt := "Save changes to " + a.short(path) + "? "
+				if reopened {
+					a.printConfigChanges(old, next, true)
+					prompt += "[y/N] "
+				} else {
+					prompt += "[Y/n] "
+				}
+				save, err := a.askEdit(in, prompt, !reopened)
 				if !save || err != nil {
 					if err != nil {
 						fmt.Fprintln(a.stderr)
@@ -155,6 +173,13 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 					fmt.Fprintln(a.stderr, kept)
 					return exitError(2)
 				}
+			}
+			current, err := os.ReadFile(path)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("check the config before saving: %w\n%s", err, kept)
+			}
+			if exists != (err == nil) || !bytes.Equal(saved, current) {
+				return fmt.Errorf("%s changed while this edit was open and %s", a.short(path), recovery)
 			}
 			if err := safefile.Write(path, edited, 0o600); err != nil {
 				return fmt.Errorf("%w\n%s", err, kept)
@@ -174,7 +199,7 @@ func (a *app) editOptions(path string, old *config.Config, line int, dryRun, yes
 		}
 		fmt.Fprintf(a.stderr, "coswitch: %v\n", strings.ReplaceAll(err.Error(), filepath.Base(tmp), filepath.Base(path)))
 		if interactive {
-			again, err := a.askEdit(in, "Edit it again? [Y/n] ")
+			again, err := a.askEdit(in, "Edit it again? [Y/n] ", true)
 			if err == nil && again {
 				continue
 			}
@@ -198,7 +223,7 @@ func lockEditDir(dir string) (*os.File, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close() // The caller needs the lock error.
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errors.New("an edit is already open in this config folder")
+			return nil, errors.New("an edit is already open in this config folder. Finish or close it, then try again")
 		}
 		return nil, fmt.Errorf("lock the config folder for editing: %w", err)
 	}
@@ -262,7 +287,7 @@ func keptEdit(dir, prefix string, legacy bool, orig []byte) (string, error) {
 	return newest, nil
 }
 
-func (a *app) askEdit(in *bufio.Reader, prompt string) (bool, error) {
+func (a *app) askEdit(in *bufio.Reader, prompt string, defaultYes bool) (bool, error) {
 	for {
 		fmt.Fprint(a.stderr, prompt)
 		answer, err := in.ReadString('\n')
@@ -270,7 +295,9 @@ func (a *app) askEdit(in *bufio.Reader, prompt string) (bool, error) {
 			return false, err
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "", "y", "yes":
+		case "":
+			return defaultYes, nil
+		case "y", "yes":
 			return true, nil
 		case "n", "no":
 			return false, nil
@@ -376,8 +403,11 @@ func (a *app) printConfigChanges(old, next *config.Config, preview bool) {
 			continue
 		}
 		// Each value is judged with what its context inherits: a reference may lead there.
-		_, before, _ := old.Resolve(name)
-		_, after, _ := next.Resolve(name)
+		previous, before, _ := old.Resolve(name)
+		current, after, _ := next.Resolve(name)
+		if previous.Folder != current.Folder {
+			fmt.Fprintf(a.stderr, "  %s: folder %q → %q\n", name, a.short(previous.Folder), a.short(current.Folder))
+		}
 		for _, k := range sortedKeys(union(o.Settings, n.Settings)) {
 			ov, oOK := o.Settings[k]
 			nv, nOK := n.Settings[k]
@@ -397,10 +427,15 @@ func (a *app) printConfigChanges(old, next *config.Config, preview bool) {
 			}
 		}
 	}
+	removed := false
 	for _, name := range old.Order {
 		if next.Contexts[name] == nil {
+			removed = true
 			fmt.Fprintf(a.stderr, "  %s context %s\n", a.paint("31", "-"), name)
 		}
+	}
+	if preview && removed {
+		fmt.Fprintln(a.stderr, "Saving also deletes keychain items used only by removed contexts.")
 	}
 	if touched {
 		fmt.Fprintf(a.stderr, "This terminal uses %s and still has the old values; `coswitch use %s` applies the new ones.\n", a.state.Context, terminal.Quote(a.state.Context))

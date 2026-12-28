@@ -57,8 +57,9 @@ coswitch writes:
 - its config, when you `edit`, `save`, use `secret set`, `secret import` or `secret rm`, create or edit
   a context in Here, or run `discover` and it writes its plan (see below). `edit` works on a copy,
   `.edit-*.yaml` beside it. A changed copy stays there if the editor fails, the edit does not parse or
-  you leave without saving it. The next interactive edit offers to reopen it. With `--dry-run` the
-  copy goes in the system temporary directory.
+  you leave without saving it. The next interactive edit offers to reopen or discard it. A reopened
+  copy needs an explicit yes after the preview before it replaces the saved config. With `--dry-run`
+  the copy goes in the system temporary directory.
 - `~/.config/coswitch/plugins/<name>`, on `plugin new`: a file for you to edit, and never over one that is there
 - on `init`, which the installer runs, and only once you agree to the lines it shows: the coswitch line and,
   where `PATH` lacks it, a `PATH` line in `~/.zshrc` or `~/.bashrc`, and on a Mac with bash a line in your

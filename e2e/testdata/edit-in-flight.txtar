@@ -1,0 +1,24 @@
+# A save made while a kept copy is open survives confirmation of that copy.
+terminal -tty zsh reopen.sh 'Open the kept edit' 'y' 'Save changes to' 'y'
+cmp home/.config/coswitch/config.yaml concurrent.yaml
+cmp home/.config/coswitch/.edit-103.yaml draft.yaml
+stdout 'changed while this edit was open'
+stdout '^edit exit 1$'
+
+-- reopen.sh --
+EDITOR='sh change-config.sh' coswitch edit
+echo "edit exit $?"
+-- change-config.sh --
+cp concurrent.yaml "$HOME/.config/coswitch/config.yaml"
+-- concurrent.yaml --
+contexts:
+  bikehire: {LABELS_TRAY: 4}
+-- home/.config/coswitch/config.yaml --
+contexts:
+  bikehire: {LABELS_TRAY: 2}
+-- home/.config/coswitch/.edit-103.yaml --
+contexts:
+  bikehire: {LABELS_TRAY: 1}
+-- draft.yaml --
+contexts:
+  bikehire: {LABELS_TRAY: 1}

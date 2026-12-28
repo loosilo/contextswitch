@@ -92,9 +92,11 @@ jobs:
         name: Download Go modules
         run: |
           bash .github/scripts/retry go mod download
-          # Builds in throwaway homes use the downloaded modules too.
-          cache=$(go env GOMODCACHE)
-          echo "GOMODCACHE=$cache" >> "$GITHUB_ENV"
+          # Builds in throwaway homes use the downloaded modules and what is already compiled. Without
+          # these, each of them compiles everything again.
+          modules=$(go env GOMODCACHE)
+          compiled=$(go env GOCACHE)
+          printf 'GOMODCACHE=%s\nGOCACHE=%s\n' "$modules" "$compiled" >> "$GITHUB_ENV"
       - run: python3 tests/install_test.py
   linux-analysis:
     needs: changes

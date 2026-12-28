@@ -50,10 +50,10 @@ Here is every release, newest first. A **context** is such a name with its setti
 ### Fixed
 
 - `coswitch edit` asks again when it cannot read the answer to the save question. The next interactive
-  edit offers to reopen a kept copy, and saving reports any context with a missing folder.
+  edit offers to reopen or discard a kept copy. Reopening shows a preview before saving, and saving
+  reports any context with a missing folder.
 - `coswitch run` names the working folder on stderr when the requested context has a folder and the
   current folder belongs to another context.
-
 - With `gh` older than 2.75, a context's `github` folder does not choose the account by itself: `gh` can go on
   as whoever signed in last. coswitch now says so at your first switch to such a context, and keeps saying it in
   `show` (under `cautions` with `--json`), on Here and in `doctor`, where the line also loses its check. Update

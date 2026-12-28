@@ -8,6 +8,16 @@ stdout '^Saved '
 cmp home/.config/coswitch/config.yaml after.yaml
 exec sh -c 'test -z "$(find home/.config/coswitch -name ".edit-*.yaml" -print)"'
 
+# Declining to reopen a legacy copy discards just that copy and opens the saved config.
+cp before.yaml home/.config/coswitch/.edit-101.yaml
+cp before.yaml home/.config/coswitch/.edit-other.yaml-102.yaml
+terminal -tty zsh again.sh 'Open the kept edit' 'n'
+! exists home/.config/coswitch/.edit-101.yaml
+cmp home/.config/coswitch/.edit-other.yaml-102.yaml before.yaml
+cmp home/.config/coswitch/config.yaml after.yaml
+stdout 'n discards it'
+stdout '^No changes\.$'
+
 -- first.sh --
 EDITOR='cp after.yaml' coswitch edit
 echo "edit exit $?"

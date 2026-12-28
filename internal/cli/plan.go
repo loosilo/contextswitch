@@ -24,6 +24,7 @@ type plan struct {
 	effect     plugins.Effect
 	input      *plugins.Input
 	reg        *plugins.Registry
+	address    func(s config.Settings, key, context string) (address, bool)
 	asIs       func(string) bool        // of a quiet plan: whether a value a script was given is in a secret's variable here
 	kubeIs     string                   // where kubectl is again, leaving a terminal that had no cluster
 	cd         *folderMove              // set when the terminal changes folder
@@ -73,7 +74,7 @@ func (a *app) plan(f terminal.Frame, base func(string) (string, bool), id string
 	if err := a.load(); err != nil {
 		return nil, err
 	}
-	p := &plan{frame: f, saved: config.Settings{}, reg: a.reg}
+	p := &plan{frame: f, saved: config.Settings{}, reg: a.reg, address: a.addressOf}
 	if f.Context != "" {
 		ctx, s, err := a.cfg.Resolve(f.Context)
 		if err != nil {

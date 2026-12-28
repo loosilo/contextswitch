@@ -193,6 +193,29 @@ func (a *app) warn(said string) {
 	}
 }
 
+// markReplaced gives a variable's line the value it replaces where no line of the terminal's had it:
+// one that was there before coswitch.
+func (a *app) markReplaced(lanes []ui.HereLane, changes []terminal.Change) {
+	for i := range lanes {
+		l := &lanes[i]
+		plugin, name, _ := strings.Cut(l.Key, ".")
+		if (plugin != "env" && plugin != "secrets") || l.Was != "" || name == "PATH" {
+			continue
+		}
+		j := slices.IndexFunc(changes, func(c terminal.Change) bool { return c.Name == name })
+		if j < 0 {
+			continue
+		}
+		if c := changes[j]; c.Old != nil && c.New != nil && *c.Old != *c.New {
+			was := a.said(name, *c.Old, c.Secret || mayBeSecret(name, *c.Old))
+			// Where the old one is all dots, or both read alike, markHidden says "changed".
+			if !strings.Contains(l.Value, mask) || was != mask && was != l.Value {
+				l.Was = beside(was, l.Value)
+			}
+		}
+	}
+}
+
 // markHidden says of each hidden value of a list whether the terminal has it for the first time, has
 // another than it had, or the same: dots look alike. changes are what the switch does to the variables,
 // and behind the setting behind each of them.

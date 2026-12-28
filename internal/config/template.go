@@ -60,6 +60,15 @@ func (e *ReferenceError) Error() string {
 
 const notSet = "which is not set"
 
+// Unset is the variable or secret that Ref names, when all that is wrong is that nothing sets it.
+func (e *ReferenceError) Unset() string {
+	name := strings.TrimPrefix(strings.TrimPrefix(refName(e.Ref), "env."), "secrets.")
+	if e.Why != notSet || !isVariable(name) {
+		return ""
+	}
+	return name
+}
+
 // SecretReference is the keychain setting that a reference names, or "" for another kind of reference.
 // ${env.NAME} is one when the secret NAME took the variable's place.
 func SecretReference(s Settings, name string) string {

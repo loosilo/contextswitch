@@ -1,4 +1,5 @@
-# The terminal and its children get the completed URL. Reports, files and saved state get no password.
+# The terminal and its children get the completed URL. Reports show the address around the password, and
+# neither they, the files nor the saved state get the password.
 [!keychain] skip 'needs the macOS keychain or isolated Secret Service'
 chmod 755 check-url
 chmod 755 home/.config/coswitch/plugins/refuse
@@ -7,20 +8,20 @@ stdout '^use: program received both URLs$'
 stdout '^run: program received both URLs$'
 stdout '^take: program received both URLs$'
 stdout '^back: program received both URLs$'
-stdout '^  DATABASE_URL +••••••$'
-stdout '^  DATABASE_URL +•••••• +was http://localhost$'
-stdout '^  KEYCHAIN_URL +••••••$'
-stdout '"env.DATABASE_URL": "••••••"'
-stdout '"env.KEYCHAIN_URL": "••••••"'
-stdout '^DATABASE_URL +•••••• +http://localhost$'
+stdout '^  DATABASE_URL +postgres://parcels:••••••@db\.example/parcels$'
+stdout '^  DATABASE_URL +postgres://parcels:••••••@db\.example/parcels\n +was http://localhost$'
+stdout '^  KEYCHAIN_URL +https://••••••@api\.example$'
+stdout '"env.DATABASE_URL": "postgres://parcels:••••••@db\.example/parcels"'
+stdout '"env.KEYCHAIN_URL": "https://••••••@api\.example"'
+stdout '^DATABASE_URL +postgres://parcels:••••••@db\.example/parcels +http://localhost$'
 stdout 'plugin refuse .* failed: cannot use ••••••'
 stdout '^coswitch: unsafe: git.ssh_key cannot use a keychain value'
-stdout 'CONFIG_URL +••••••'
+stdout 'CONFIG_URL +https://••••••@api\.example'
 ! stdout 'copper-violet-73|amber-harbor-92'
 grep '"DATABASE_URL":"sha256:' state
 ! grep 'copper-violet-73|amber-harbor-92' state
 ! grep 'copper-violet-73|amber-harbor-92' home/.config/coswitch/config.yaml
-grep '"env.DATABASE_URL":"••••••"' home/.local/state/coswitch/history.jsonl
+grep '"env.DATABASE_URL":"postgres://parcels:••••••@db\.example/parcels\?schema=orders"' home/.local/state/coswitch/history.jsonl
 ! grep 'copper-violet-73|amber-harbor-92' home/.local/state/coswitch/history.jsonl
 
 # The inherited plain setting has no row of its own. Its parent and its file entry are untouched.
@@ -35,7 +36,7 @@ grep 'DATABASE_URL: ''http://localhost''' home/.config/coswitch/config.yaml
 terminal zsh took-place.sh
 stdout '^plain: program received the plain password$'
 stdout '^secret: program received the keychain password$'
-stdout -count=1 '"env.LOCAL_URL": "••••••"'
+stdout -count=1 '"env.LOCAL_URL": "postgres://parcels:••••••@localhost/parcels"'
 ! stdout 'amber-harbor-92'
 ! grep 'amber-harbor-92' home/.config/coswitch/config.yaml
 ! grep 'amber-harbor-92' home/.local/state/coswitch/history.jsonl
@@ -49,7 +50,7 @@ stdout '^after failure: local http://localhost$'
 # Here's actual screen gets the same mask.
 env TERMINAL_COLUMNS=80
 terminal -tty zsh here.sh 'CONFIG_URL' '=q'
-stdout 'CONFIG_URL +••••••'
+stdout 'CONFIG_URL +https://••••••@api\.example'
 ! stdout 'copper-violet-73|amber-harbor-92'
 
 # An item named for each context is stored, listed and removed under the name a switch reads, and the

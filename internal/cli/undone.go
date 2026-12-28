@@ -91,11 +91,12 @@ func (a *app) saidByLane(r *hereReport, p *plan, c terminal.Change, key string) 
 	if _, plain := a.part(plugin).(plainPart); !plain { // its lanes speak for all its settings
 		return slices.ContainsFunc(r.lanes, func(l ui.HereLane) bool { return strings.HasPrefix(l.Key, plugin+".") })
 	}
-	dots := func(v *string) string {
+	// A secret, or as much of an address as may be shown.
+	hidden := func(v *string) string {
 		if v == nil {
 			return "not set"
 		}
-		return mask
+		return a.said(c.Name, *v, true)
 	}
 	i := slices.IndexFunc(r.lanes, func(l ui.HereLane) bool { return l.Key == key })
 	secret := sensitiveVar(c.Name, c.Secret)
@@ -111,9 +112,9 @@ func (a *app) saidByLane(r *hereReport, p *plan, c terminal.Change, key string) 
 	switch {
 	// What the terminal had stays dots where it may be the secret, though the config's line would draw it.
 	case secret && (l.Was == "" || l.Was == mask || l.Was != "not set" && c.Old != nil && mayBeSecret(c.Name, *c.Old)):
-		l.Value = dots(c.New)
+		l.Value = hidden(c.New)
 		if c.Old != nil { // one that only now appears says no "was", like any new line
-			l.Was = mask
+			l.Was = beside(hidden(c.Old), l.Value)
 		}
 	case !secret && l.Was != mask && l.Value != mask:
 		if old, told := a.terminalHad(key, c); told {

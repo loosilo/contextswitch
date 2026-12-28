@@ -1,0 +1,70 @@
+# A switch says it replaced a value you had exported yourself, and shows of it what may be shown.
+
+terminal zsh replaced.sh
+stdout '^  PRINTER_TRAY +1 +was 9$'
+stdout '^  SHOP_DB +postgres://app@localhost/museum\s+was postgres://app:••••••@old\.example/shop$'
+# A key under a name that does not say so, and a name that does, are not quoted.
+stdout '^  CHECKOUT +none\s+was ••••••$'
+stdout '^  MAIL_TOKEN +••••••\s+changed$'
+# What was not there before has no "was", and what is the same has none either.
+stdout '^  PRINTER_TONE +2$'
+stdout '^  PRINTER_SIDE +left$'
+! stdout 'zz'
+
+# What comes back when a context does not set an address is what you had typed, and a password typed
+# with a / or a ? in it cannot be told from the rest: all dots.
+terminal zsh left.sh
+stdout '^  DATABASE_URL +••••••\s+was postgres://app:••••••@db\.florist\.example/shop$'
+! stdout 'zz-|old\.example'
+
+# Going back to the same database with your own password reads alike, and is still said to move.
+terminal zsh own.sh
+stdout '^== leave\n(.*\n)*?  DATABASE_URL +postgres://app:••••••@db\.florist\.example/shop +changed$'
+! stdout 'zz-'
+
+# `coswitch` says which database after a change by hand and after an edit of the context.
+terminal zsh changed.sh
+stdout '== hand\n(.*\n)*.*DATABASE_URL +••••••\s+should be postgres://app:••••••@db\.florist\.example/shop'
+stdout '== password\n(.*\n)*.*DATABASE_URL +postgres://app:••••••@db\.florist\.example/shop\s+changed outside coswitch'
+stdout '== edited\n(.*\n)*.*DATABASE_URL .*context now says postgres://app:••••••@db\.new\.example/shop'
+# One typed by hand that ends like the address of the context goes somewhere else: all dots.
+stdout '== trick\n(.*\n)*.*DATABASE_URL +••••••\s+should be postgres://app:••••••@db\.florist\.example/shop'
+! stdout 'zz-|other\.example'
+
+-- replaced.sh --
+export PRINTER_TRAY=9 PRINTER_SIDE=left MAIL_TOKEN=zz-old
+export SHOP_DB=postgres://app:zz-old@old.example/shop
+export CHECKOUT=sk_live_zzfake0
+coswitch use museum
+
+-- left.sh --
+export DATABASE_URL='postgres://app:zz-pa/ss?w@old.example/shop'
+coswitch use florist
+coswitch use museum
+-- own.sh --
+export DATABASE_URL=postgres://app:zz-own@db.florist.example/shop
+coswitch use florist >/dev/null 2>&1
+echo '== leave'; coswitch use museum
+-- changed.sh --
+coswitch use florist >/dev/null 2>&1
+export DATABASE_URL=postgres://app:zz-mine@other.example/shop
+echo '== hand'; coswitch
+export DATABASE_URL=postgres://app:zz-mine@db.florist.example/shop
+echo '== password'; coswitch
+export DATABASE_URL='postgres://app:zz-mine@other.example/#@db.florist.example/shop'
+echo '== trick'; coswitch
+coswitch use florist >/dev/null 2>&1
+sed -i.bak 's/db.florist.example/db.new.example/' "$HOME/.config/coswitch/config.yaml"
+echo '== edited'; coswitch
+-- home/.config/coswitch/config.yaml --
+contexts:
+  florist:
+    env: {DB_PASS: zz-florist, DATABASE_URL: "postgres://app:${env.DB_PASS}@db.florist.example/shop"}
+  museum:
+    env:
+      PRINTER_TRAY: "1"
+      PRINTER_TONE: "2"
+      PRINTER_SIDE: left
+      SHOP_DB: postgres://app@localhost/museum
+      CHECKOUT: none
+      MAIL_TOKEN: zz-new

@@ -169,6 +169,7 @@ func (a *app) switchTo(f terminal.Frame, o switchOpts) error {
 				}
 			}
 		}
+		a.markReplaced(o.report.lanes, changes)
 		a.markHidden(o.report.lanes, changes, behind)
 		a.printReport(o.report, notes)
 	} else {

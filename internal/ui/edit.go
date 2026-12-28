@@ -776,8 +776,12 @@ func (m *editor) View() tea.View {
 			typedAt := !m.saved && strings.Contains(value, "@")
 			if other != "" || (m.saved || value != "") && (stored || !madeLine(name, value) && (typedAt || holdsSecret(name, value))) {
 				value = "••••"
+			} else if at := OpenSignIn(value); at >= 0 && !m.saved && !madeLine(name, value) {
+				value = value[:at] + "••••"
 			}
 			shown = name + "=" + value
+		} else if at := OpenSignIn(shown); at >= 0 && (!strings.Contains(shown[at:], ":") || holdsSecret("", strings.Split(shown[at:], ":")[0])) {
+			shown = shown[:at] + "••••"
 		} else {
 			shown = plugins.HideTyped("", shown)
 		}

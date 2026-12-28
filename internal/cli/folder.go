@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/spf13/cobra"
+
 	"github.com/loosilo/contextswitch/internal/config"
+	"github.com/loosilo/contextswitch/internal/hold"
 	"github.com/loosilo/contextswitch/internal/terminal"
 )
 
@@ -135,4 +138,71 @@ func within(dir, folder string) bool {
 	}
 	rel, err := filepath.Rel(f, d)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (a *app) folderCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "folder [CONTEXT [DIR]]",
+		Short: "Give a saved context its folder",
+		Long: `Save a folder for a context so use goes there and hold knows which work belongs
+there. With no arguments, give the context of this terminal the current folder.
+With just a name, give that context the current folder.`,
+		Example: "  coswitch folder    # give the current context this folder",
+		Args:    cobra.MaximumNArgs(2),
+		RunE:    func(_ *cobra.Command, args []string) error { return a.saveFolder(args) },
+	}
+}
+
+func (a *app) saveFolder(args []string) error {
+	if err := a.load(); err != nil {
+		return err
+	}
+	if len(args) == 0 && len(a.cfg.Order) == 0 {
+		return fmt.Errorf("there are no contexts yet; %s", a.firstContextHint())
+	}
+	name := a.state.Context
+	if len(args) > 0 {
+		var err error
+		name, err = a.findContext(args[0])
+		if err != nil {
+			return err
+		}
+	}
+	if name == "" || a.cfg.Contexts[name] == nil {
+		return errors.New("name a saved context with `coswitch folder CONTEXT`")
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("read the current folder: %w", err)
+	}
+	folder := cwd
+	if len(args) == 2 {
+		folder = args[1]
+	}
+	dir := hold.Directory(cwd, folder, a.home)
+	if dir == "" || !holdField(dir) {
+		return fmt.Errorf("%s is not a folder that can be used; give a folder that exists", a.short(folder))
+	}
+	// A new terminal starts at home: hold would take every repository under it for this context's.
+	if len(args) < 2 && sameDir(dir, a.home) {
+		return fmt.Errorf("this is your home folder; go to the folder %s works in, or give it: coswitch folder %s DIR", name, shellWord(name))
+	}
+	ctx, _, err := a.cfg.Resolve(name)
+	if err != nil {
+		return err
+	}
+	if ctx.Folder != "" && sameDir(a.folderPath(ctx.Folder), dir) {
+		a.say("The folder for " + name + " is already " + a.short(dir))
+		return nil
+	}
+	was := ""
+	if ctx.Folder != "" {
+		was = " (was " + ctx.Folder + ")"
+	}
+	a.cfg.SetContextKey(name, "folder", a.short(dir))
+	if err := a.cfg.Save(); err != nil {
+		return fmt.Errorf("save the folder for %s: %w", name, err)
+	}
+	a.say("Saved " + a.short(dir) + " as the folder for " + name + " in " + a.short(a.cfg.Path) + was)
+	return nil
 }

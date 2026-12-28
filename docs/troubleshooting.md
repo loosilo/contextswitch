@@ -107,7 +107,7 @@ coswitch run bakery -- ./deploy.sh
 ## there are no contexts yet
 
 ```text
-coswitch: there are no contexts yet; run `coswitch` and press +, or run `coswitch edit`
+coswitch: there are no contexts yet; run `coswitch new` in a folder you work in, or run `coswitch edit`
 ```
 
 You haven't saved one, or coswitch reads another file than you think: `coswitch show` begins with the file it

@@ -714,12 +714,17 @@ func TestWhatMayBeASecretIsNeitherDrawnNorSavedWithoutAsking(t *testing.T) {
 		m := newEditor(EditDraft{Name: "local"}, nil)
 		m.width, m.height = 80, 24
 		m.mode, m.input = "variable", typed
-		if drawn := strings.Contains(m.View().Content, typed); drawn == secret {
+		// An @ may still follow an address with nothing after its host, so that one is readable only once entered.
+		open := !secret && OpenSignIn(typed) >= 0
+		if drawn := strings.Contains(m.View().Content, typed); drawn == (secret || open) {
 			t.Errorf("%s drawn: %v", typed, drawn)
 		}
 		editKeys(m, "enter")
 		if asked := m.mode == "secret"; asked != secret {
 			t.Errorf("%s asked about: %v", typed, asked)
+		}
+		if _, value, _ := strings.Cut(typed, "="); open && !strings.Contains(ansi.Strip(m.View().Content), value) {
+			t.Errorf("%s not readable after Enter:\n%s", typed, ansi.Strip(m.View().Content))
 		}
 	}
 }

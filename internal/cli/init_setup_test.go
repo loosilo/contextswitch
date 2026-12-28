@@ -103,7 +103,7 @@ func TestSetupAsksTwoThingsAndShowsEveryLineFirst(t *testing.T) {
 	for _, said := range []string{
 		"So that every new terminal has it, this goes at the end of ~/.zshrc:\n",
 		"Added. If coswitch is not found here, type: exec \"$SHELL\"\ncoswitch never switches by itself.\n",
-		"Next, go to a folder you work in and type: coswitch\nPress + to give that work a name and say what it needs.\n",
+		"Next, go to a folder you work in and type: coswitch new\nIt gives that work a name and asks what it needs.\n",
 	} {
 		if !strings.Contains(out, said) {
 			t.Errorf("missing %q in: %s", said, out)
@@ -117,12 +117,12 @@ func TestSetupAsksTwoThingsAndShowsEveryLineFirst(t *testing.T) {
 	}
 }
 
-func TestSetupEndsOnTheEnvFileWhenThereIsOne(t *testing.T) {
+func TestSetupPointsToNewWhenThereIsAnEnvFile(t *testing.T) {
 	home := freshHome(t, "zsh")
 	t.Setenv(fromInstaller, "1")
 	putFile(t, ".env", "A=1\n")
 	out, err := atTerminal(t, home, "linux", "\n\n")
-	if err != nil || !strings.Contains(out, "Press + to give that work a name") || !strings.Contains(out, "\n  coswitch secret import .env -c NAME\n") {
+	if err != nil || !strings.Contains(out, "type: coswitch new") || strings.Contains(out, "coswitch secret import") {
 		t.Fatalf("%v: %s", err, out)
 	}
 }

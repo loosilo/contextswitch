@@ -27,7 +27,7 @@ func (a *app) kubeContexts() kube.Files {
 
 // firstContextHint is how this person can get a first context. discover needs an [sso-session].
 func (a *app) firstContextHint() string {
-	hint := "run `coswitch` and press +, or run `coswitch edit`"
+	hint := "run `coswitch new` in a folder you work in, or run `coswitch edit`"
 	if cfg, err := aws.Load(a.home); err == nil && len(cfg.Sessions) > 0 {
 		hint += "\n`coswitch discover` makes one for each of your AWS SSO roles"
 	}

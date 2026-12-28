@@ -42,6 +42,7 @@ func TestChoices(t *testing.T) {
 		{"my name was written otherwise there", history(times(1, h), times(3, Logged{yoga, "Noor Haddad"})), "Noor", haddad, []string{yoga, haddad}},
 		{"another name, the same part before the @", history(times(1, h), times(3, Logged{yoga, "nh"})), "Noor", haddad, []string{yoga, haddad}},
 		{"only a colleague's", times(3, a), "Noor", haddad, []string{anna, haddad}},
+		{"each differing address is shown", []Logged{h, y, {bikes, "Noor"}, {"noor@museum.example", "Noor"}, {"noor@print.example", "Noor"}}, "Noor", haddad, []string{yoga, bikes, "noor@museum.example", "noor@print.example", haddad}},
 		{"git has no address", times(3, y), "", "", []string{yoga}},
 	} {
 		var got []string

@@ -824,7 +824,7 @@ func (m *here) lower(w, window int) []string {
 	}
 	if len(m.all) == 0 {
 		return []string{"A context is everything a terminal needs for", "one piece of work: variables, secrets, a git",
-			"identity, a tool's version, a cloud account.", "Switch to it, and all of it is there at once."}
+			"identity, or which version of a tool.", "In a work folder, run coswitch new."}
 	}
 	var cells []string
 	width := 0

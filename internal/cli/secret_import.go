@@ -34,6 +34,7 @@ type envImport struct {
 
 	added, hidden, moved, unchanged, different []string
 	repairs                                    []string // how to take the file's value, for those in different
+	draft                                      bool     // new context: allocate items without opening the keychain
 	edit                                       bool     // one of them is a variable written in the config
 
 	// Lines made with other values; see secret_import_refs.go.
@@ -394,17 +395,9 @@ func (im *envImport) whole(saved config.Settings, value string) string {
 
 // hide has the context name a keychain item for a value, and no longer write it itself.
 func (im *envImport) hide(name, value string, parent config.Settings) error {
-	store, err := im.open()
+	item, err := im.hiddenItem(name, value)
 	if err != nil {
 		return err
-	}
-	item, present, err := importItem(store, im.context+"/"+name, value, im.used)
-	if err != nil {
-		return err
-	}
-	im.used[item] = true
-	if !present {
-		im.values = append(im.values, itemValue{name, item, value})
 	}
 	cfg := im.a.cfg
 	cfg.Set(im.context, "secrets."+name, item)
@@ -417,6 +410,25 @@ func (im *envImport) hide(name, value string, parent config.Settings) error {
 		cfg.Clear(im.context, "env."+name)
 	}
 	return nil
+}
+
+func (im *envImport) hiddenItem(name, value string) (string, error) {
+	if im.draft {
+		return im.stageNewSecret(name, value), nil
+	}
+	store, err := im.open()
+	if err != nil {
+		return "", err
+	}
+	item, present, err := importItem(store, im.context+"/"+name, value, im.used)
+	if err != nil {
+		return "", err
+	}
+	im.used[item] = true
+	if !present {
+		im.values = append(im.values, itemValue{name, item, value})
+	}
+	return item, nil
 }
 
 func (im *envImport) differs(name string, hidden bool) {

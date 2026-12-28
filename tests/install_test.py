@@ -813,7 +813,7 @@ exec "$FIXTURE_CURL" "$@"
         t, _ = self.paste("zsh", ["", ""], columns=60)
         said = " ".join(t.text().split())
         for sentence in ["Its checksum matches the release. " + UNCHECKED, "show it in the prompt:",
-                         "Press + to give that work a name and say what it needs."]:
+                         "It gives that work a name and asks what it needs."]:
             self.assertIn(sentence, said)
         for word in ["checked.", "prompt:", "switches", "folder"]:
             self.assertRegex(t.text(), r"(?<![a-z])%s" % re.escape(word))

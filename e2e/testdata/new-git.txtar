@@ -7,6 +7,14 @@ chmod 755 stand/git
 terminal -tty zsh slow.sh 'Name [bakery]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' '2' 'Enter on an empty line' '' 'Save and switch this terminal' ''
 stdout 'ADDRESS=nia@elsewhere.example'
 
+# Git records an address with no @, or none at all. Both count as another address, so Enter is no answer.
+mkdir home/florist
+terminal -tty zsh florist.sh 'Name [florist]' '' 'Choose a number or enter another address' '' 'Choose a number or enter another address' '3' 'Enter on an empty line' '' 'Save and switch this terminal' ''
+stdout '\(no address\)'
+stdout 'nia-work'
+stdout 'ADDRESS=nia-work'
+grep 'git: nia-work' home/.config/coswitch/config.yaml
+
 # Refusing: said before anything is asked, and nothing is saved.
 rm home/.config/coswitch/config.yaml
 terminal -tty zsh refused.sh
@@ -31,6 +39,17 @@ git config user.email nia@bakery.example
 git -c commit.gpgsign=false commit --allow-empty -qm one
 git -c commit.gpgsign=false commit --allow-empty -qm two
 git -c commit.gpgsign=false -c user.email=nia@elsewhere.example commit --allow-empty -qm three
+-- florist.sh --
+cd "$HOME/florist"
+git init -q
+git config user.name "Nia Patel"
+git config user.email nia@florist.example
+git -c commit.gpgsign=false commit --allow-empty -qm one
+git -c commit.gpgsign=false commit --allow-empty -qm two
+git -c commit.gpgsign=false -c user.email=nia-work commit --allow-empty -qm three
+git -c commit.gpgsign=false -c user.email= commit --allow-empty -qm four
+coswitch new || exit
+echo "ADDRESS=$(git var GIT_AUTHOR_IDENT | sed 's/.*<\(.*\)>.*/\1/')"
 -- stand/git --
 #!/bin/sh
 sleep 0.4

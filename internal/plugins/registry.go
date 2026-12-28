@@ -166,7 +166,8 @@ func (r *Registry) LooksSecret(full string) bool {
 	return LooksSecret(name)
 }
 
-// Replaced notes a plain value that took a keychain secret's place.
+// Replaced notes a plain value that is hidden as a secret is: one that took a keychain secret's place,
+// or one that `coswitch new` has just kept off the screen.
 func (r *Registry) Replaced(full, value string) {
 	if r.replaced == nil {
 		r.replaced = map[[2]string]bool{}

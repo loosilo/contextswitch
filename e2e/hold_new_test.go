@@ -144,3 +144,30 @@ func TestHoldAfterAnUpdateIsOnAfterAYes(t *testing.T) {
 		}
 	})
 }
+
+// The history of an earlier session ends in the very line a prompt hook runs. The hook is still not
+// somebody typing, and the question comes at the first line that is.
+func TestHoldAfterAnUpdateAsksAtTheFirstLineTypedNotAtThePrompt(t *testing.T) {
+	t.Parallel()
+	eachShell(t, func(t *testing.T, shell string) {
+		rc := "precmd() { coswitch list; }"
+		if shell == "bash" {
+			rc = "HISTCONTROL=ignoreboth\nPROMPT_COMMAND='coswitch list'"
+		}
+		h := newHoldTerminal(t, shell, "")
+		h.after(t, rc+"\nalias cs=coswitch")
+		h.write(t, ".bash_history", "cd lindgren-bikes\ncoswitch list\n", 0600)
+		out := h.timed(t, []at{
+			{after: holdPrompt, send: "cs list\r"},
+			{after: "[y/N] ", send: "\r"},
+			{after: "not asked again"},
+			{after: holdPrompt, send: "exit 0\r"},
+		})
+		if n := strings.Count(out, "[y/N]"); n != 1 {
+			t.Errorf("asked %d times:\n%s", n, out)
+		}
+		if typedAt, asked := strings.Index(out, "cs list"), strings.Index(out, "[y/N]"); typedAt < 0 || asked < typedAt {
+			t.Errorf("asked before anything was typed:\n%s", out)
+		}
+	})
+}

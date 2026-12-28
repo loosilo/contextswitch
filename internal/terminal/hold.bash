@@ -36,12 +36,19 @@ _coswitch_hold_bash_hook() {
 # Typed at the prompt, alone on its line: not by a script, a function, a startup file or a longer line.
 # The words are those coswitch was given.
 _coswitch_hold_typed() {
-  # Bash numbers a typed command for its history; what PROMPT_COMMAND runs has the number 1.
-  (( ${#FUNCNAME[@]} == 2 && HISTCMD > 1 )) || return 1
-  local line word alias_is
+  (( ${#FUNCNAME[@]} == 2 )) && [[ -o history ]] || return 1
+  local line number word alias_is
   line=$(HISTTIMEFORMAT= builtin history 1)
   line=${line#"${line%%[!\ ]*}"} # its number, a star on a line that was edited, and the line
-  line=${line#"${line%%[!0-9]*}"}
+  number=${line%%[!0-9]*}
+  # HISTCMD tells a typed command from what PROMPT_COMMAND runs. From Bash 5.1 a typed one has the number
+  # of the last line in the history and a hook the one after; before that a hook has 1, a typed one more.
+  if (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )); then
+    [[ $HISTCMD == "$number" ]] || return 1
+  else
+    (( HISTCMD > 1 )) || return 1
+  fi
+  line=${line#"$number"}
   line=${line#\*}
   line=${line#"${line%%[![:space:]]*}"}
   word=${line%%[[:space:]]*}

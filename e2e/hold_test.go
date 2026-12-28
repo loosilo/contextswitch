@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1331,5 +1332,157 @@ func TestHoldSaysWhenNothingAnswers(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+const holdUncheckedCommand = "hold: this command was not checked in time. It runs as this terminal is set."
+
+// breakLooks puts a coswitch in front of the built one. While ~/broken is there, the hold command named
+// by look does what instead says before the answer, or in place of it.
+func (h holdTerminal) breakLooks(t *testing.T, look, instead string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(h.home, "bin", "coswitch")); err != nil { // a link to the built one
+		t.Fatal(err)
+	}
+	h.write(t, "bin/coswitch", fmt.Sprintf(`#!/bin/sh
+if [ "$1 $2" = "hold %s" ] && [ -f "$HOME/broken" ]; then %s; fi
+exec %q "$@"
+`, look, instead, filepath.Join(world, "bin", "coswitch")), 0700)
+}
+
+// marked types line and then prints name on a line of its own, so that what the line said can be told
+// from what the others said.
+func marked(name, line string) string { return line + "; printf '\\n== " + name + " ==\\n'\r" }
+
+// said splits out at the marks, one part for each name: what was shown up to its mark.
+func said(t *testing.T, out string, names ...string) map[string]string {
+	t.Helper()
+	parts := map[string]string{}
+	for _, name := range names {
+		before, after, found := strings.Cut(out, "\n== "+name+" ==")
+		if !found {
+			t.Fatalf("no %q line:\n%s", name, out)
+		}
+		parts[name], out = before, after
+	}
+	return parts
+}
+
+// The shell reads which folders have a context before it can tell whether a line needs a look. When that
+// read is slow or fails, a line hold would have looked at must not run without a word.
+func TestHoldSaysWhenTheFoldersAreNotRead(t *testing.T) {
+	t.Parallel()
+	for _, how := range []struct{ name, instead string }{{"slow", "/bin/sleep 3"}, {"fails", "exit 1"}} {
+		t.Run(how.name, func(t *testing.T) {
+			t.Parallel()
+			eachShell(t, func(t *testing.T, shell string) {
+				h := newHoldTerminal(t, shell, "")
+				h.breakLooks(t, "places", how.instead)
+				names := []string{"edited", "listed", "status", "one", "two", "checked"}
+				var asked, answered time.Time
+				out := h.timed(t, started(
+					// An edit makes the kept list of folders old. Bash 3.2 compares whole seconds.
+					at{after: holdPrompt, send: marked("edited", "sleep 1.1; echo >>~/.config/coswitch/config.yaml; : >~/broken")},
+					at{after: "\n== edited ==", send: ""},
+					at{after: holdPrompt, send: marked("listed", "ls")},
+					at{after: "\n== listed ==", send: ""},
+					at{after: holdPrompt, send: marked("status", "git status --short"), when: &asked},
+					at{after: "\n== status ==", send: "", when: &answered},
+					at{after: holdPrompt, send: marked("one", "git commit -qm one --allow-empty")},
+					at{after: "\n== one ==", send: ""},
+					at{after: holdPrompt, send: marked("two", "git commit -qm two --allow-empty")},
+					at{after: "\n== two ==", send: ""},
+					at{after: holdPrompt, send: marked("checked", "./check")},
+					at{after: "\n== checked ==", send: ""},
+					// Once the list is read again, hold asks as before.
+					at{after: holdPrompt, send: "rm ~/broken\r"},
+					at{after: holdPrompt, send: "git commit -qm three --allow-empty\r"},
+					at{after: "don't run it", pause: 300 * time.Millisecond, send: "\x1b"},
+					at{after: holdPrompt, send: clearLine(shell) + "exit\r"},
+				))
+				parts := said(t, out, names...)
+				for name, want := range map[string]string{"edited": "", "listed": "", "status": "", "one": holdUnchecked, "two": holdUnchecked, "checked": holdUncheckedCommand} {
+					n := strings.Count(parts[name], "was not checked")
+					if want == "" && n != 0 || want != "" && (n != 1 || !strings.Contains(parts[name], want)) {
+						t.Errorf("at %q want %q, got:\n%s", name, want, parts[name])
+					}
+				}
+				if waited := answered.Sub(asked); how.name == "slow" && waited > 1500*time.Millisecond {
+					t.Errorf("an ordinary line waited %s for a list that was slow before", waited.Round(time.Millisecond))
+				}
+				if n := h.commits(t, "lindgren-bikes"); n != "3" {
+					t.Errorf("want commits one and two to run and three to wait, got %s commits", n)
+				}
+				if !strings.Contains(out, "Not run yet.") {
+					t.Errorf("no question once the list is read again:\n%s", out)
+				}
+			})
+		})
+	}
+}
+
+// The look at a line itself can fail too: coswitch does not answer, cannot read the contexts, finds them
+// changed under it, or git is slow to say what an alias is.
+func TestHoldSaysWhenTheLineIsNotLookedAt(t *testing.T) {
+	t.Parallel()
+	for _, how := range []struct {
+		name, before, ask, git string
+		lines                  []string // what is typed, each with the notice it must get
+		want                   []string
+	}{
+		{name: "no answer", before: ": >~/broken", ask: "/bin/sleep 5",
+			lines: []string{"./check", "git merge -q HEAD"}, want: []string{holdUncheckedCommand, holdUnchecked}},
+		{name: "fails", before: ": >~/broken", ask: "exit 1",
+			lines: []string{"ls", "git status --short", "./check", "git commit -qm x --allow-empty"},
+			want:  []string{"", "", holdUncheckedCommand, holdUnchecked}},
+		// A plugin that a context uses is gone: the contexts file is the same and can no longer be read.
+		{name: "plugin gone", before: "rm ~/.config/coswitch/plugins/shipit.yaml",
+			lines: []string{"ls", "./check", "git commit -qm x --allow-empty"},
+			want:  []string{"", holdUncheckedCommand, holdUnchecked}},
+		// coswitch is still installed, and a PATH set since the terminal opened no longer leads to it.
+		{name: "off the PATH", before: "PATH=/usr/bin:/bin",
+			lines: []string{"ls", "./check", "git commit -qm x --allow-empty"},
+			want:  []string{"", holdUncheckedCommand, holdUnchecked}},
+		{name: "off the PATH after an edit", before: "sleep 1.1; echo >>~/.config/coswitch/config.yaml; PATH=/usr/bin:/bin",
+			lines: []string{"ls", "git commit -qm x --allow-empty"}, want: []string{"", holdUnchecked}},
+		// Uninstalled with the terminal still open: there is nothing left to speak of.
+		{name: "removed", before: "rm ~/bin/coswitch",
+			lines: []string{"./check", "git commit -qm x --allow-empty"}, want: []string{"", ""}},
+		{name: "contexts change", git: `case " $* " in *" var "*) echo >>"$HOME/.config/coswitch/config.yaml" ;; esac`,
+			lines: []string{"git commit -qm x --allow-empty"}, want: []string{holdUnchecked}},
+		{name: "slow alias", before: "git config --global alias.ci commit", git: `case " $* " in *" --get alias.ci "*) /bin/sleep 20 ;; esac`,
+			lines: []string{"git ci -qm x --allow-empty"}, want: []string{holdUnchecked}},
+	} {
+		t.Run(how.name, func(t *testing.T) {
+			t.Parallel()
+			eachShell(t, func(t *testing.T, shell string) {
+				h := newHoldTerminal(t, shell, "")
+				if how.ask != "" {
+					h.breakLooks(t, "ask", how.ask)
+				}
+				if how.git != "" {
+					h.standInGit(t, how.git)
+				}
+				steps := []at{{after: holdPrompt, send: marked("before", cmp.Or(how.before, ":"))}, {after: "\n== before ==", send: ""}}
+				names := []string{"before"}
+				for i, line := range how.lines {
+					name := fmt.Sprint("line", i)
+					names = append(names, name)
+					steps = append(steps, at{after: holdPrompt, send: marked(name, line)}, at{after: "\n== " + name + " ==", send: ""})
+				}
+				out := h.timed(t, started(append(steps, at{after: holdPrompt, send: "exit\r"})...))
+				parts := said(t, out, names...)
+				for i, want := range how.want {
+					part := parts[fmt.Sprint("line", i)]
+					n := strings.Count(part, "was not checked")
+					if want == "" && n != 0 || want != "" && (n != 1 || !strings.Contains(part, want)) {
+						t.Errorf("%s: want %q, got:\n%s", how.lines[i], want, part)
+					}
+				}
+				if strings.Contains(out, "Not run yet.") {
+					t.Errorf("held a line that nothing could look at:\n%s", out)
+				}
+			})
+		})
 	}
 }

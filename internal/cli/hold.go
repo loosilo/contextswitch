@@ -355,8 +355,11 @@ func (a *app) holdAsk(ctx context.Context, in io.Reader, args []string) (string,
 	// The line and aliases can contain secrets. They arrive by pipe and are never echoed.
 	const maxInput = 256 << 10
 	b, err := io.ReadAll(io.LimitReader(in, maxInput+1))
-	if err != nil || len(b) > maxInput {
+	if err != nil {
 		return "", err
+	}
+	if len(b) > maxInput {
+		return holdUnchecked(false), nil
 	}
 	line, aliases := string(b), map[string]string{}
 	if at := bytes.IndexByte(b, 0); at >= 0 {
@@ -383,14 +386,12 @@ func (a *app) holdAsk(ctx context.Context, in io.Reader, args []string) (string,
 	}
 	commitsOnly := a.holdMode() == holdCommits
 	answer := a.judgeHold(ctx, where, on, line, args[0] == "zsh", commitsOnly, aliases, args[3:])
-	if answer == nil || !a.holdReady() || a.holdRevision() != revision {
+	if answer == nil || !a.holdReady() {
 		return "", nil
 	}
-	if answer.unchecked {
-		return holdWire + " unchecked", nil
-	}
-	if ctx.Err() != nil {
-		return "", nil
+	// An answer about contexts that have changed since, or one that came too late, is not asked about.
+	if answer.unchecked || a.holdRevision() != revision || ctx.Err() != nil {
+		return holdUnchecked(answer.commit), nil
 	}
 	// A choice name travels through the same masked output as the question.
 	// Keep its exact spelling or leave that choice out.
@@ -408,6 +409,14 @@ func (a *app) holdAsk(ctx context.Context, in io.Reader, args []string) (string,
 	}
 	packet.WriteString(answer.message.Text(width, args[2] == "color"))
 	return packet.String(), nil
+}
+
+// holdUnchecked is the answer that has the shell say a line went unlooked at.
+func holdUnchecked(commit bool) string {
+	if commit {
+		return holdWire + " unchecked"
+	}
+	return holdWire + " unchecked command"
 }
 
 // asksAboutHold says whether this is the moment to ask somebody who updated: nothing was chosen yet,

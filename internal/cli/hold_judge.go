@@ -22,8 +22,10 @@ import (
 type heldLine struct {
 	key     string
 	message hold.Message
-	// unchecked stands instead of a question: nothing could look at a commit of the line in time.
+	// unchecked stands instead of a question: nothing could look at the line. commit says whether what
+	// went unchecked is a commit.
 	unchecked bool
+	commit    bool
 }
 
 // holdGitTime is all git gets for one line: cold, it takes far less, and nobody waits longer without
@@ -32,6 +34,12 @@ const holdGitTime = 1400 * time.Millisecond
 
 func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commitsOnly bool, aliases map[string]string, quiet []string) *heldLine {
 	if a.load() != nil {
+		// Without the contexts nothing can be told, so a line that would have been looked at is said.
+		for _, command := range (&hold.Judge{Aliases: aliases}).Line(line) {
+			if _, verb, _ := hold.Git(command.Words); !commitsOnly || command.Commit && verb != "tag" {
+				return &heldLine{unchecked: true, commit: command.Commit}
+			}
+		}
 		return nil
 	}
 	directory := func(dirs []string) string {
@@ -45,6 +53,8 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commit
 	}
 	asking, cancel := context.WithTimeout(ctx, holdGitTime)
 	defer cancel()
+	// Folders where git was too slow to say what a word stands for.
+	var unread []string
 	judge := hold.Judge{
 		Aliases: aliases,
 		GitAlias: func(dirs []string, name string) string {
@@ -54,13 +64,16 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commit
 			}
 			out, err := holdGit(asking, dir, nil, nil, "config", "--get", "alias."+name)
 			if err != nil {
+				if asking.Err() != nil {
+					unread = append(unread, dir)
+				}
 				return ""
 			}
 			return out
 		},
 	}
 	commands := judge.Line(line)
-	if len(commands) == 0 {
+	if len(commands) == 0 && len(unread) == 0 {
 		return nil
 	}
 	places := a.holdPlaces()
@@ -70,7 +83,7 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commit
 	}
 
 	// Address and other settings each get their own answer. A whole zsh line shows the address first.
-	var unchecked bool
+	var unchecked, commits bool
 	kinds := []bool{true, false}
 	if commitsOnly {
 		kinds = kinds[:1]
@@ -78,7 +91,7 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commit
 	for _, commit := range kinds {
 		for _, command := range commands {
 			// A commit is looked at however late it is, so that it can be said that nothing did.
-			if command.Commit != commit || !commit && ctx.Err() != nil || !zsh && len(command.Dirs) != 0 {
+			if command.Commit != commit || !zsh && len(command.Dirs) != 0 {
 				continue
 			}
 			// An annotated tag carries an address and is no commit.
@@ -107,17 +120,27 @@ func (a *app) judgeHold(ctx context.Context, where, on, line string, zsh, commit
 			}
 			message := hold.Message{On: on, OnProduction: onProduction}
 			if commit {
-				unchecked = a.holdCommit(asking, &message, command, names, dir) || unchecked
+				late := a.holdCommit(asking, &message, command, names, dir)
+				unchecked, commits = unchecked || late, commits || late
+			} else if ctx.Err() != nil {
+				unchecked = true
+				continue
 			} else {
 				a.holdSettings(&message, command, names, dir, line)
 			}
 			if len(message.Rows)+len(message.Cannot) > 0 {
-				return &heldLine{key: key, message: message}
+				return &heldLine{key: key, message: message, commit: commit}
 			}
 		}
 	}
+	// An alias nobody could open may stand for a commit.
+	for _, dir := range unread {
+		if folder, names := hold.At(places, dir); folder != "" && !slices.Contains(names, on) {
+			unchecked, commits = true, true
+		}
+	}
 	if unchecked {
-		return &heldLine{unchecked: true}
+		return &heldLine{unchecked: true, commit: commits}
 	}
 	return nil
 }

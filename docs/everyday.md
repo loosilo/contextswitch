@@ -145,7 +145,8 @@ A new install does this from the start, for commits, once you accept the setup t
 Everything else runs as it would without hold. The first time, the question ends with one more line:
 
 ```text
-  coswitch hold off ends it for good; deploys and scripts too: coswitch hold on
+  To stop this for good: coswitch hold off. To hold deploys and scripts too:
+  coswitch hold on.
 ```
 
 If you had coswitch before, an update leaves hold off. When you next type a command such as `coswitch use` on
@@ -175,15 +176,23 @@ waits for your key. Enter is not an answer, and neither is anything typed before
 The folder's context may need something this machine does not have yet, such as a Kubernetes context or a
 Node version. The line still waits. The question says what is missing, and offers `r` and Esc.
 
-Git can be slow to answer, on a busy machine or a slow disk. `hold` gives it about a second and a half. If
-that is not enough, the commit runs and you are told, once for each line you type:
+Sometimes `hold` can't look at a line: git or coswitch is too slow to answer on a busy machine or a slow
+disk, or your contexts file can't be read. It doesn't keep you waiting. The line runs, and you are told,
+once for each line you type:
 
 ```text
 hold: this commit was not checked in time. See git log before you push.
 ```
 
-You don't get that message in a folder that no context names. Nor do you for a git alias, such as `git ci`,
-if git is too slow to say what the alias stands for: that commit runs without a word.
+With `coswitch hold on`, a deploy or a script says:
+
+```text
+hold: this command was not checked in time. It runs as this terminal is set.
+```
+
+Lines such as `ls`, `cd` and `git status` say nothing. While coswitch can't read your folders it doesn't know
+which folder is whose, so you may see the message in a folder that no context names. You never do if none of
+your contexts has a `folder:`.
 
 `coswitch hold off` stops it in every open terminal, and it stays off after an update or a new install over
 this one. If a terminal was open when you updated, `hold on` prints the one line that starts it there.

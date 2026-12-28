@@ -1,9 +1,11 @@
 package hold
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +14,12 @@ import (
 
 // asked runs the shell's own filter, which says with only commits held which lines are sent to the judge.
 func asked(t *testing.T, shell string, lines []string) []bool {
+	t.Helper()
+	return filtered(t, shell, "_coswitch_hold_may_commit", lines)
+}
+
+// filtered says for which lines a function of the shell's own says yes.
+func filtered(t *testing.T, shell, filter string, lines []string) []bool {
 	t.Helper()
 	code, err := terminal.Init(shell)
 	if err != nil {
@@ -26,7 +34,7 @@ func asked(t *testing.T, shell string, lines []string) []bool {
 		flags = []string{"-f"}
 	}
 	cmd := exec.Command(shell, append(flags, append([]string{"-c",
-		`source "$0"; for line; do if _coswitch_hold_may_commit "$line"; then echo yes; else echo no; fi; done`,
+		`source "$0"; for line; do if ` + filter + ` "$line"; then echo yes; else echo no; fi; done`,
 		script}, lines...)...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -185,6 +193,62 @@ func TestTheShellLeavesAVeryLongLineToTheJudge(t *testing.T) {
 	for _, shell := range []string{"zsh", "bash"} {
 		if !asked(t, shell, []string{long})[0] {
 			t.Errorf("%s reads a line of %d characters itself", shell, len(long))
+		}
+	}
+}
+
+// With the folders not read or coswitch not heard from, the shell alone says which lines it would have
+// been asked about: those are told they were not checked, and no ordinary one is.
+func TestTheShellSaysWhichLinesItWouldHaveAskedAbout(t *testing.T) {
+	commits := []string{`git commit -m x`, `git -C ../other commit -m x`, `cd ../other && git commit`, `git ci`, `git pull`}
+	ordinary := []string{`ls`, `ls -la 2>&1`, `cd ../other`, `git status`, `git log --oneline | head`, `cat .git/config`,
+		`grep -E "commit|push" notes`, `echo "a; ./deploy"`, `echo a\;b`, `(( i++ ))`, `[[ -n $x && -f y ]]`,
+		`find . -name '*.go'`, `source ~/.zshrc`, `. .venv/bin/activate`, `node --version`, `command -v node`,
+		`FOO=1`, `vim deploy.sh`, `coswitch hold off`, `for f in *; do cat "$f"; done`, `git tag`, `git tag -l 'v1*'`,
+		`git tag -d v1`}
+	for _, shell := range []string{"zsh", "bash"} {
+		for _, c := range []struct {
+			mode  string
+			lines []string
+			want  bool
+		}{
+			{"all", slices.Concat(heldLines, commits), true},
+			{"commits", commits, true},
+			{"all", ordinary, false},
+			{"commits", slices.Concat(ordinary, []string{`npm run deploy`, `git tag -a v1 -m one`}), false},
+		} {
+			got := filtered(t, shell, "_coswitch_hold_mode="+c.mode+" _coswitch_hold_looks", c.lines)
+			for i, yes := range got {
+				if yes != c.want {
+					t.Errorf("%s with %s held says %v of %q", shell, c.mode, yes, c.lines[i])
+				}
+			}
+		}
+	}
+}
+
+func TestTheShellsListOfHarmlessCommandsIsTheJudges(t *testing.T) {
+	code, err := terminal.Init("zsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, found := strings.Cut(code, "case ' cd ")
+	list, _, ends := strings.Cut(list, "' in")
+	if !found || !ends {
+		t.Fatal("the shell's list is gone")
+	}
+	want := maps.Clone(harmless)
+	delete(want, "find") // both look at what these run
+	delete(want, "fd")
+	got := set("cd " + list)
+	for word := range want {
+		if !got[word] {
+			t.Errorf("the shell takes %q to do something", word)
+		}
+	}
+	for word := range got {
+		if !want[word] {
+			t.Errorf("the judge does not know %q to be harmless", word)
 		}
 	}
 }

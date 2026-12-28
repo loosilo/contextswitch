@@ -15,8 +15,8 @@ _coswitch_hold_read_index() {
   _coswitch_hold_generation=$generation
 }
 
+# Whether the index $1 is that of the contexts file $2, which exists or not as $3 says.
 _coswitch_hold_index() {
-  [[ -f $1 && ! $2 -nt $1 ]] || return 1
   _coswitch_hold_read_index 2>/dev/null <"$1" || return 1
   [[ $_coswitch_hold_source == "$2" && $_coswitch_hold_exists == "$3" ]]
 }
@@ -28,7 +28,7 @@ _coswitch_hold_enabled() {
   local file=${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/hold-enabled
   [[ -f $file && -r $file ]] || return 1
   _coswitch_hold_mode=
-  { IFS= read -r _coswitch_hold_mode <"$file"; } 2>/dev/null || :
+  { IFS=$' \t\r' read -r _coswitch_hold_mode <"$file"; } 2>/dev/null || :
   [[ $_coswitch_hold_mode != off ]]
 }
 
@@ -186,6 +186,29 @@ _coswitch_hold_may_commit() {
   return 1
 }
 
+# Whether coswitch is still installed: on the PATH, or where it was when this was read, since a PATH can
+# change under a terminal. One that was removed says nothing more in the terminals left open.
+if [[ -n ${ZSH_VERSION-} ]]; then _coswitch_hold_bin=$(whence -p coswitch) || :
+else _coswitch_hold_bin=$(type -P coswitch) || :; fi
+
+_coswitch_hold_there() {
+  [[ ! -x ${_coswitch_hold_bin-} ]] || return 0
+  if [[ -n ${ZSH_VERSION-} ]]; then (rehash; whence -p coswitch) >/dev/null 2>&1
+  else (hash -r; type -P coswitch) >/dev/null 2>&1; fi
+}
+
+# With the folders not read, whether anything could be held. Nothing is where there is no contexts file,
+# where it has no word of a folder, or once coswitch is gone. $1 is the contexts file.
+_coswitch_hold_unread() {
+  [[ -e $1 ]] || return 1
+  [[ ! -r $1 || $(<"$1") == *folder* ]] || return 1
+  _coswitch_hold_there
+}
+
+# Where this terminal stands among the folders, in _coswitch_hold_where: outside, right or wrong. Returns 1
+# where nothing is held, and 2 where the folders could not be read and something might be. $1 is where arrays
+# start, $2 the line, empty at a prompt. After a look has failed, only a line hold would be asked about pays
+# for another one.
 _coswitch_hold_locate() {
   _coswitch_hold_enabled || return 1
   local index=${XDG_STATE_HOME:-$HOME/.local/state}/coswitch/places
@@ -193,10 +216,17 @@ _coswitch_hold_locate() {
   local exists=false
   [[ $source == /* ]] || source=$PWD/$source
   [[ -e $source ]] && exists=true
-  if ! _coswitch_hold_index "$index" "$source" "$exists"; then
-    _coswitch_hold_query places && [[ $_coswitch_hold_packet == coswitch-hold-1 ]] || return 1
-    _coswitch_hold_index "$index" "$source" "$exists" || return 1
+  if [[ ! -f $index || $source -nt $index ]] || ! _coswitch_hold_index "$index" "$source" "$exists"; then
+    # What was just written is used, also when the contexts file has a time later than now.
+    if [[ -n ${_coswitch_hold_blind-} ]] && ! { [[ -n ${2-} ]] && _coswitch_hold_looks "$2"; } ||
+       ! { _coswitch_hold_query places && [[ $_coswitch_hold_packet == coswitch-hold-1 ]] &&
+           _coswitch_hold_index "$index" "$source" "$exists"; }; then
+      _coswitch_hold_blind=1
+      _coswitch_hold_unread "$source" && return 2
+      return 1
+    fi
   fi
+  _coswitch_hold_blind=
   if [[ ${_coswitch_hold_pwd-} != "$PWD" ]]; then
     if [[ -n ${ZSH_VERSION-} ]]; then
       _coswitch_hold_real=${PWD:A}
@@ -241,23 +271,156 @@ _coswitch_hold_stop_probe() {
   kill -KILL -- "-$1" 2>/dev/null || kill -KILL "$1" 2>/dev/null
 }
 
-# Whether to say that a commit goes out unchecked: coswitch could not hear from git in time, or could not be
-# heard from itself about a commit in another context's folder. $1 is the command.
-_coswitch_hold_unchecked() {
-  case $_coswitch_hold_packet in
-    'coswitch-hold-1 unchecked') ;;
-    *)
-      [[ -n ${_coswitch_hold_late-} && $_coswitch_hold_where == wrong ]] || return 1
-      local _coswitch_hold_bare
-      _coswitch_hold_plain "$1"
-      case " ${_coswitch_hold_bare//[\;\&\|\(\)]/ } " in
-        *[\ /]'git commit '* | *[\ /]'git -'[cC]' '*' commit '*) ;;
-        *) return 1 ;;
+# The line with what is quoted made one word of, in _coswitch_hold_bare: nothing in quotes parts commands.
+# A substitution runs inside double quotes too, so a piece with one stays as it is.
+_coswitch_hold_quoted() {
+  local b='\' q="'" d='"' rest=$1 done= chunk piece c
+  while [[ -n $rest ]]; do
+    chunk=${rest%%"$q"*}
+    chunk=${chunk%%"$d"*}
+    chunk=${chunk%%"$b"*}
+    done+=$chunk rest=${rest#"$chunk"}
+    [[ -n $rest ]] || break
+    c=${rest:0:1}
+    if [[ $c == "$b" ]]; then
+      piece=${rest:1:1} rest=${rest:2}
+      case $piece in [[:space:]] | ';' | '&' | '|' | '(' | ')' | '<' | '>') piece=_ ;; esac
+    else
+      piece=${rest:1}
+      case $piece in *"$c"*) ;; *) done+=$rest; break ;; esac
+      piece=${piece%%"$c"*}
+      rest=${rest:${#piece}+2}
+      case $c$piece in
+        "$d"*'`'* | "$d"*'$('*) ;;
+        *) piece=${piece//[[:space:]\;\&\|\(\)\<\>]/_} ;;
       esac
-      ;;
+    fi
+    done+=$piece
+  done
+  _coswitch_hold_bare=$done
+}
+
+# With everything held: whether one command does more than look, edit and move about. The words are those
+# of the list in coswitch itself, and a test holds the two together.
+_coswitch_hold_acts() {
+  local part=$1 word arg
+  while :; do
+    part=${part#"${part%%[! ]*}"}
+    word=${part%%[\ \<\>]*}
+    case $word in
+      command) case $part in 'command -'[vV]*) return 1 ;; esac ;;
+      [A-Za-z_]*=* | sudo | env | nice | xargs | time | exec | builtin | noglob | nocorrect | nohup) ;;
+      if | then | elif | else | while | until | do | '!' | '{' | coproc) ;;
+      *) break ;;
+    esac
+    part=${part#"$word"}
+    while :; do
+      part=${part#"${part%%[! ]*}"}
+      case $part in -?*) part=${part#"${part%%[ ]*}"} ;; *) break ;; esac
+    done
+  done
+  part=${part%"${part##*[! ]}"}
+  case $word in /bin/* | /usr/bin/*) word=${word##*/} ;; esac
+  case $word in
+    '' | '#'* | -* | done | fi | esac | for | select | case | function | '}') return 1 ;;
   esac
+  # A folder typed alone, and the end of a test that was cut at its "and".
+  [[ $part != "$word" || ($word != */ && $word == *[!.]*) ]] || return 1
+  case $part in *' ]]') return 1 ;; esac
+  case $word in
+    find | fd)
+      case " $part " in
+        *' -exec '*) _coswitch_hold_acts "${part#*-exec }" ;;
+        *' -execdir '*) _coswitch_hold_acts "${part#*-execdir }" ;;
+        *' -ok '*) _coswitch_hold_acts "${part#*-ok }" ;;
+        *' -x '* | *' -X '*) [[ $word == fd ]] ;;
+        *) return 1 ;;
+      esac ;;
+    . | source) # a startup file or a venv, not a script that does the work
+      arg=${part#"$word"}
+      arg=${arg#"${arg%%[! ]*}"}
+      arg=${arg%%[ ]*}
+      arg=${arg##*/}
+      case $arg in .* | activate*) return 1 ;; esac ;;
+    git)
+      case " $part " in
+        *' --abort '* | *' --quit '* | *' --dry-run '* | *' --help '* | *' -h '*) return 1 ;;
+        *' git tag '*) # only a tag with a message carries an address
+          case " ${part#*git tag} " in
+            *' -'[asmuF]* | *' -'[a-z][am]' '* | *' -'[a-z][a-z][am]' '*) return 0 ;;
+            *' --annotate'* | *' --sign'* | *' --message'* | *' --file'* | *' --local-user'*) return 0 ;;
+          esac
+          return 1 ;;
+      esac
+      _coswitch_hold_may_commit "$part" ;;
+    *)
+      case ' cd pushd popd dirs pwd z zi j autojump ls ll la l eza exa lsd tree stat file du df
+        cat bat less more head tail tac nl grep egrep fgrep rg ag wc sort uniq cut tr paste join column comm rev
+        fold fmt split diff cmp sdiff delta sed awk gawk jq yq xxd od hexdump strings md5 md5sum shasum sha256sum
+        cksum base64 echo printf print seq yes true false : test [ [[ expr bc cal date sleep basename dirname
+        realpath readlink mktemp mkdir rmdir touch cp mv rm ln chmod chown tee tar zip unzip gzip gunzip pbcopy
+        pbpaste env printenv export unset set setopt unsetopt typeset declare local read alias unalias hash rehash
+        bindkey ulimit umask type which whence where whatis man tldr help info history fc clear reset tput stty
+        exit logout return trap shopt bind ps top htop pgrep kill pkill killall jobs fg bg wait disown lsof uptime
+        uname hostname whoami who w id groups sw_vers open xdg-open code cursor subl vi vim nvim nano emacs micro
+        hx tmux screen brew direnv coswitch ' in
+        *[[:space:]]"$word"[[:space:]]*) return 1 ;;
+      esac
+      case ${part#"$word"} in ' --version' | ' --help' | ' -V' | ' -h' | ' -v' | ' version' | ' help') return 1 ;; esac ;;
+  esac
+}
+
+# Whether hold would ask coswitch about a line, as far as a shell can tell without it. $1 is the line, the
+# alias it starts with opened up.
+_coswitch_hold_looks() {
+  [[ -n $1 ]] || return 1
+  (( ${#1} <= 1000 )) || return 0
+  if [[ $_coswitch_hold_mode == commits ]]; then
+    _coswitch_hold_may_commit "${1//git tag/git status}" # a tag makes no commit
+    return
+  fi
+  local _coswitch_hold_bare rest part nl=$'\n' tab=$'\t'
+  _coswitch_hold_quoted "$1"
+  # &> and >& send output somewhere and part no commands, and (( )) is arithmetic.
+  rest=${_coswitch_hold_bare//'&>'/>}
+  rest=${rest//'>&'/>}
+  rest=${rest//'<&'/<}
+  rest=${rest//'(('/ : }
+  rest=${rest//"$tab"/ }
+  rest=${rest//[\;\&\|\(\)\`]/$nl}$nl
+  while [[ -n $rest ]]; do
+    part=${rest%%"$nl"*}
+    rest=${rest#*"$nl"}
+    ! _coswitch_hold_acts "$part" || return 0
+  done
+  return 1
+}
+
+# Whether to say that a line goes out unchecked, and if so what, in _coswitch_hold_notice. coswitch says so
+# itself when git or the contexts file let it down. When it was not heard from ($2 is 1), it is said of a
+# line it would have been asked about. $1 is the command.
+_coswitch_hold_unchecked() {
+  local what=command
+  if [[ -z ${2-} ]]; then
+    case $_coswitch_hold_packet in
+      'coswitch-hold-1 unchecked') what=commit ;;
+      'coswitch-hold-1 unchecked command') ;;
+      *) return 1 ;;
+    esac
+  else
+    _coswitch_hold_looks "$1" && _coswitch_hold_there || return 1
+    local _coswitch_hold_bare
+    _coswitch_hold_plain "$1"
+    case " ${_coswitch_hold_bare//[\;\&\|\(\)]/ } " in
+      *[\ /]'git commit '* | *[\ /]'git merge '* | *[\ /]'git rebase '* | *[\ /]'git pull '*) what=commit ;;
+      *[\ /]'git cherry-pick '* | *[\ /]'git revert '* | *[\ /]'git am '*) what=commit ;;
+      *[\ /]'git -'[cC]' '*' commit '*) what=commit ;;
+    esac
+  fi
   _coswitch_hold_enabled || return 1
-  _coswitch_hold_notice='hold: this commit was not checked in time. See git log before you push.'
+  _coswitch_hold_notice='hold: this command was not checked in time. It runs as this terminal is set.'
+  [[ $what != commit ]] ||
+    _coswitch_hold_notice='hold: this commit was not checked in time. See git log before you push.'
 }
 
 _coswitch_hold_decode() {

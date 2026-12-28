@@ -94,6 +94,24 @@ func TestASecretOfAToolIsNotDrawnWhileItIsTyped(t *testing.T) {
 	}
 }
 
+// addressForm is a form whose saved variable is an address with its password in the keychain.
+type addressForm struct{ editFixture }
+
+const shownAddress = "postgres://app:" + plugins.Mask + "@db.florist.example/shop"
+
+func (addressForm) Shown(string, map[string]string) string   { return shownAddress }
+func (addressForm) Address(string, map[string]string) string { return shownAddress }
+
+func TestASavedAddressIsDrawnWhereItIsRetyped(t *testing.T) {
+	m := newEditor(EditDraft{Name: "florist", Values: map[string]string{"env.DATABASE_URL": "postgres://app:${DB_PASS}@db.florist.example/shop"}}, addressForm{})
+	m.width = 80
+	editRow(m, "variables")
+	editKeys(m, "enter")
+	if s := ansi.Strip(m.View().Content); !strings.Contains(s, "› DATABASE_URL="+shownAddress) {
+		t.Fatalf("the box does not say which database:\n%s", s)
+	}
+}
+
 func TestEditCancelDoesNotSave(t *testing.T) {
 	m := newEditor(EditDraft{Name: "local", Values: map[string]string{"env.APP_ENV": "dev"}}, nil)
 	editKeys(m, "esc")
@@ -160,6 +178,7 @@ func (editFixture) Choices(string, map[string]string) ([]Item, error) {
 	return []Item{{Value: "harbor-prod/ReadOnly"}, {Value: "harbor-dev/Developer"}}, nil
 }
 func (editFixture) Shown(key string, values map[string]string) string { return values[key] }
+func (editFixture) Address(string, map[string]string) string          { return "" }
 func (editFixture) Save(EditDraft) error                              { return nil }
 
 func TestEditKubeAsksNamespaceBeforeChangingSelection(t *testing.T) {

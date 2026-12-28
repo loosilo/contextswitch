@@ -103,6 +103,7 @@ func (h holdTerminal) env() []string {
 	return []string{
 		"HOME=" + h.home, "ZDOTDIR=" + h.home, "SHELL=" + h.shell, "TERM=xterm-256color",
 		"NO_COLOR=1", "LANG=en_US.UTF-8", "GIT_CONFIG_NOSYSTEM=1", "BASH_SILENCE_DEPRECATION_WARNING=1",
+		"GIT_PAGER=cat",          // less, on its way out, can take the first key of the next line a test types
 		"skip_global_compinit=1", // as sandbox.sh: Ubuntu's compinit can stop a new zsh at a question
 		"PATH=" + filepath.Join(h.home, "bin") + ":" + filepath.Join(h.home, "sidequest") + ":/usr/local/bin:/usr/bin:/bin",
 	}
@@ -141,9 +142,12 @@ func TestHoldAccidents(t *testing.T) {
 					holdPrompt, scene.command, "don't run it", "=1"}
 				if scene.after != "" {
 					// Wait for output from the original commit and then ask Git what it recorded.
-					answers = append(answers, "\n== commit-finished ==\n", scene.after)
+					answers = append(answers, "\n== commit-finished ==\n", scene.after,
+						scene.result+"\n2\n", "=", // "=" sends nothing: the prompt after the count is awaited too
+						holdPrompt, "exit")
+				} else {
+					answers = append(answers, scene.result, "exit")
 				}
-				answers = append(answers, scene.result, "exit")
 				out := h.run(t, answers)
 				t.Logf("\n%s", out)
 				for _, want := range []string{"Not run yet.", scene.title, scene.result} {

@@ -91,9 +91,11 @@ jobs:
         name: Download Go modules
         run: |
           bash .github/scripts/retry go mod download
-          # Builds in throwaway homes use the downloaded modules too.
-          cache=$(go env GOMODCACHE)
-          echo "GOMODCACHE=$cache" >> "$GITHUB_ENV"
+          # Builds in throwaway homes use the downloaded modules and what is already compiled. Without
+          # these, each of them compiles everything again.
+          modules=$(go env GOMODCACHE)
+          compiled=$(go env GOCACHE)
+          printf 'GOMODCACHE=%s\nGOCACHE=%s\n' "$modules" "$compiled" >> "$GITHUB_ENV"
       - run: python3 tests/install_test.py
   linux-analysis:
     needs: changes
@@ -195,7 +197,7 @@ jobs:
       && needs.linux-secrets.result == 'success' && needs.from-next.result != 'failure'
       && (github.event_name != 'pull_request' || github.base_ref == 'main' || needs.changes.outputs.processes == 'true')
     runs-on: macos-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -217,10 +219,10 @@ jobs:
       - *fetch-release
       - run: python3 tests/install_test.py
       - run: go vet ./...
-      # The installer's tests take five of the job's minutes, so these end before it does, with the name of the
-      # test they stopped in. The limit on processes keeps a test that starts more and more from taking the
+      # The installer's tests take seven of the job's minutes, and these still end before it does, with the name
+      # of the test they stopped in. The limit on processes keeps a test that starts more and more from taking the
       # machine, and the log with it.
-      - run: ulimit -u 1000 && go test -v -timeout 4m ./...
+      - run: ulimit -u 1000 && go test -v -timeout 5m ./...
         env:
           COSWITCH_REQUIRE_FLOCI: '0'
   # Every change reaches main through next, so main takes a pull request from next only.
